@@ -3,9 +3,13 @@
 import json,logging,os,shutil,subprocess,threading,time
 from pathlib import Path
 import chess,requests
-API="https://lichess.org";TOKEN=(os.environ.get("LICHESS_TOKEN") or "").strip()
+API="https://lichess.org"
+raw_token=(os.environ.get("LICHESS_TOKEN") or "").strip()
+if raw_token.lower().startswith("bearer "):raw_token=raw_token[7:]
+TOKEN="".join(raw_token.split())
 if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Check the GitHub Actions secret.")
-ENGINE=os.environ.get("MARLIN_ENGINE_PATH","build/marlin");
+if any(ord(ch)<33 or ord(ch)>126 for ch in TOKEN):raise SystemExit("LICHESS_TOKEN contains invalid non-ASCII or control characters. Replace the GitHub secret with the raw Lichess BOT token, without quotes or a Bearer prefix.")
+ENGINE=os.environ.get("MARLIN_ENGINE_PATH","build/marlin")
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Marlin-2.0 chess bot"})
 LOG=logging.getLogger("marlin");ACTIVE=set();LOCK=threading.Lock()
 def post(path):
@@ -63,7 +67,7 @@ def main():
  p=S.get(f"{API}/api/account",timeout=20)
  if p.status_code == 401: raise SystemExit("Lichess rejected LICHESS_TOKEN (HTTP 401). Replace the GitHub secret with a fresh BOT token, pasted without quotes or spaces.")
  p.raise_for_status();a=p.json();bid=a["id"]
- LOG.info("Marlin online as %s; engine=%s depth=%s",a.get("username",bid),ENGINE,DEPTH)
+ LOG.info("Marlin online as %s; engine=%s",a.get("username",bid),ENGINE)
  while True:
   try:
    with S.get(f"{API}/api/stream/event",stream=True,timeout=(20,90)) as stream:
