@@ -106,31 +106,69 @@ def parse(fen,moves):
  return b
 def game(gid,botid):
  with LOCK:
-  if gid in ACTIVE:return
+  if gid in ACTIVE:
+   LOG.warning("Ignoring duplicate gameStart for %s",gid)
+   return
   ACTIVE.add(gid)
  try:
-  r=S.get(f"{API}/api/bot/game/stream/{gid}",stream=True,timeout=(20,90));r.raise_for_status()
-  fen="startpos";color=None;last=-1
-  for e in iter_json_events(r,f"game {gid}"):
-   if e.get("type")=="gameFull":
-    fen=e.get("initialFen","startpos");w=(e.get("white") or {}).get("id","").lower();color=chess.WHITE if w==botid.lower() else chess.BLACK;st=e.get("state",{})
-   elif e.get("type")=="gameState":st=e
-   else:continue
-   if st.get("status") not in (None,"started"):break
-   moves=st.get("moves","");n=len(moves.split())
-   if color is None or n==last:continue
-   last=n;b=parse(fen,moves)
-   if b.turn!=color or b.is_game_over(claim_draw=True):continue
-   try:m=choose(b,st)
-   except (OSError,subprocess.SubprocessError,RuntimeError) as ex:LOG.exception("C++ search failed: %s",ex);break
-   if m is not None:LOG.info("Shadowbot plays %s",m.uci());post(f"/api/bot/game/{gid}/move/{m.uci()}")
-  r.close()
- except (requests.RequestException,ValueError,KeyError,chess.InvalidMoveError,chess.IllegalMoveError):LOG.exception("Game stream failed")
+  LOG.info("Opening game stream: %s",gid)
+  with S.get(f"{API}/api/bot/game/stream/{gid}",stream=True,timeout=(20,90)) as r:
+   r.raise_for_status()
+   LOG.info("Game stream connected: game=%s HTTP=%s content-type=%s",
+            gid,r.status_code,r.headers.get("Content-Type","unknown"))
+   fen="startpos";color=None;last=-1
+   for e in iter_json_events(r,f"game {gid}"):
+    event_type=e.get("type")
+    if event_type=="gameFull":
+     fen=e.get("initialFen","startpos")
+     w=(e.get("white") or {}).get("id","").lower()
+     black=(e.get("black") or {}).get("id","").lower()
+     if botid.lower()==w:color=chess.WHITE
+     elif botid.lower()==black:color=chess.BLACK
+     else:
+      raise RuntimeError(f"Bot account {botid} is not a player in game {gid}")
+     st=e.get("state") or {}
+     LOG.info("Game ready: game=%s bot_color=%s opponent=%s",
+              gid,"white" if color==chess.WHITE else "black",
+              (e.get("black") or {}).get("name") if color==chess.WHITE else (e.get("white") or {}).get("name"))
+    elif event_type=="gameState":
+     st=e
+    else:
+     continue
+    if st.get("status") not in (None,"started"):
+     LOG.info("Game ended: game=%s status=%s",gid,st.get("status"))
+     break
+    moves=st.get("moves","")
+    n=len(moves.split())
+    if color is None or n==last:
+     continue
+    b=parse(fen,moves)
+    last=n
+    if b.turn!=color:
+     continue
+    if b.is_game_over(claim_draw=True):
+     LOG.info("No move needed: game=%s position is already over",gid)
+     continue
+    LOG.info("Thinking: game=%s ply=%d legal_moves=%d",gid,n,len(list(b.legal_moves)))
+    try:
+     m=choose(b,st)
+     if m is None:
+      LOG.error("Engine returned no move: game=%s ply=%d fen=%s",gid,n,b.fen())
+      continue
+     if m not in b.legal_moves:
+      raise RuntimeError("Selected move is illegal: "+m.uci())
+     LOG.info("Playing: game=%s move=%s",gid,m.uci())
+     post(f"/api/bot/game/{gid}/move/{m.uci()}")
+     LOG.info("Move submitted: game=%s move=%s",gid,m.uci())
+    except Exception:
+     LOG.exception("Move failed: game=%s ply=%d",gid,n)
+     break
+ except Exception:
+  LOG.exception("Game worker stopped: game=%s",gid)
  finally:
   with LOCK:ACTIVE.discard(gid)
 def main():
- LOG.info("LICHESS_TOKEN startup check: present=%s length=%d prefix=%s...",
-          bool(TOKEN),len(TOKEN),TOKEN[:4] if TOKEN else "none")
+ LOG.info("LICHESS_TOKEN startup check: present=%s", bool(TOKEN))
  p=S.get(f"{API}/api/account",timeout=20)
  if p.status_code == 401:
   raise SystemExit("Lichess rejected the Railway LICHESS_TOKEN (HTTP 401). Replace the value in Railway > Marlin-2.0 > Variables with a fresh Lichess BOT token.")
@@ -152,11 +190,23 @@ def main():
      k=e.get("type")
      if k=="challenge":
       c=e.get("challenge",{});cid=c.get("id");tc=c.get("timeControl") or {}
-      if (c.get("variant") or {}).get("key")=="standard" and not c.get("rated",True) and (tc.get("limit") or 0)>=60:post(f"/api/challenge/{cid}/accept")
-      elif cid:post(f"/api/challenge/{cid}/decline")
+      variant=(c.get("variant") or {}).get("key")
+      rated=c.get("rated",True);limit=tc.get("limit") or 0
+      if variant=="standard" and not rated and limit>=60:
+       LOG.info("Accepting challenge: id=%s variant=%s rated=%s limit=%s",
+                cid,variant,rated,limit)
+       post(f"/api/challenge/{cid}/accept")
+      elif cid:
+       LOG.info("Declining challenge: id=%s variant=%s rated=%s limit=%s",
+                cid,variant,rated,limit)
+       post(f"/api/challenge/{cid}/decline")
      elif k=="gameStart":
       gid=(e.get("game") or {}).get("id")
-      if gid:threading.Thread(target=game,args=(gid,bid),daemon=True).start()
-  except (requests.RequestException,RuntimeError) as ex:LOG.warning("Event stream disconnected: %s; retrying in %ss",ex,retry_delay);time.sleep(retry_delay);retry_delay=min(retry_delay*2,60)
+      if gid:
+       LOG.info("Game started: %s",gid)
+       threading.Thread(target=game,args=(gid,bid),daemon=True).start()
+  except Exception as ex:
+   LOG.exception("Lichess event stream disconnected: %s; retrying in %ss",ex,retry_delay)
+   time.sleep(retry_delay);retry_delay=min(retry_delay*2,60)
 if __name__=="__main__":
  logging.basicConfig(level=os.environ.get("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(message)s");main()
