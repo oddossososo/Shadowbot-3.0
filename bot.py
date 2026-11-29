@@ -45,7 +45,7 @@ def get_online_tablebase_move(board):
   response=requests.get(
    "https://tablebase.lichess.ovh/standard",
    params={"fen":board.fen()},
-   timeout=(0.25,0.5),
+   timeout=(2,4),
   )
   response.raise_for_status()
   data=response.json()
@@ -119,7 +119,7 @@ def main():
  if p.status_code == 401: raise SystemExit("Lichess rejected LICHESS_TOKEN (HTTP 401). Replace the GitHub secret with a fresh BOT token, pasted without quotes or spaces.")
  p.raise_for_status();a=p.json();bid=a["id"]
  retry_delay=2
- LOG.info("Marlin online as %s; engine=%s",a.get("username",bid),ENGINE)
+ LOG.info("Marlin online as %s; engine=%s; Komodo book=%s",a.get("username",bid),ENGINE,BOOK)
  while True:
   try:
    with S.get(f"{API}/api/stream/event",stream=True,timeout=(20,90)) as stream:
