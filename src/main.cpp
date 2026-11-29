@@ -10,6 +10,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 #include "chess.hpp"
 #include "polyglot_random.h"
@@ -656,8 +657,8 @@ void go(const std::string& command) {
     if(own_book&&!depth_limited&&!infinite) {
         chess::Move book_move{chess::Move::NO_MOVE};
         if(choose_book_move(board,legal,book_move)) {
-            std::cout<<"info string Polyglot book move\\n";
-            std::cout<<"bestmove "<<chess::uci::moveToUci(book_move)<<"\\n";
+            std::cout<<"info string Polyglot book move\n";
+            std::cout<<"bestmove "<<chess::uci::moveToUci(book_move)<<"\n";
             return;
         }
     }
@@ -761,10 +762,10 @@ int main() {
         } else if(line.rfind("setoption name BookFile value ",0)==0) {
             marlin::book_file=line.substr(std::string("setoption name BookFile value ").size());
             const bool ok=marlin::load_book(marlin::book_file);
-            std::cout<<"info string Polyglot book "<<(ok?"loaded":"not loaded")<<"\\n";
+            std::cout<<"info string Polyglot book "<<(ok?"loaded":"not loaded")<<"\n";
         } else if(line.rfind("setoption name Move Overhead value ",0)==0) {
             try { marlin::move_overhead_ms=std::clamp(std::stoi(line.substr(std::string("setoption name Move Overhead value ").size())),0,1000); }
-            catch(...) { std::cout<<"info string invalid Move Overhead value\\n"; }
+            catch(...) { std::cout<<"info string invalid Move Overhead value\n"; }
         } else if (line.rfind("setoption name Hash value ", 0) == 0) {
             try {
                 std::istringstream option(line.substr(std::string("setoption name Hash value ").size()));
