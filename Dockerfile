@@ -26,7 +26,7 @@ RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build --config Release --parallel 2
 
 COPY bot.py .
-ENV MARLIN_ENGINE_PATH=/app/build/marlin
-ENV MARLIN_BOOK_PATH=/app/book.bin
+ENV SHADOWBOT_ENGINE_PATH=/app/build/shadowbot
+ENV SHADOWBOT_BOOK_PATH=/app/book.bin
 
 CMD ["python", "-u", "bot.py"]
