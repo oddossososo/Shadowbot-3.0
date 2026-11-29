@@ -7,6 +7,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <vector>
 #include "chess.hpp"
 
 namespace marlin {
@@ -19,6 +20,21 @@ std::uint64_t nodes = 0;
 bool stopped = false;
 std::chrono::steady_clock::time_point deadline;
 bool use_deadline = false;
+
+enum : std::uint8_t { TT_EXACT = 0, TT_LOWER = 1, TT_UPPER = 2 };
+struct TTEntry { std::uint64_t key = 0; std::int32_t score = 0; std::uint16_t move = 0; std::int8_t depth = -1; std::uint8_t bound = TT_EXACT; };
+static_assert(sizeof(TTEntry) == 16);
+constexpr std::size_t TT_ENTRIES = (64ULL * 1024 * 1024) / sizeof(TTEntry);
+std::vector<TTEntry> transposition_table(TT_ENTRIES);
+inline int score_to_tt(int score, int ply) { if (score > MATE - MAX_PLY) return score + ply; if (score < -MATE + MAX_PLY) return score - ply; return score; }
+inline int score_from_tt(int score, int ply) { if (score > MATE - MAX_PLY) return score - ply; if (score < -MATE + MAX_PLY) return score + ply; return score; }
+inline TTEntry* tt_entry(std::uint64_t key) { return &transposition_table[key & (TT_ENTRIES - 1)]; }
+void tt_store(std::uint64_t key, int depth, int score, int ply, std::uint8_t bound, chess::Move move) {
+    TTEntry* e = tt_entry(key);
+    if (e->depth > depth && e->key != key) return;
+    e->key = key; e->depth = static_cast<std::int8_t>(std::min(depth, 127));
+    e->score = score_to_tt(score, ply); e->move = move.move(); e->bound = bound;
+}
 
 int evaluate(const chess::Board& b) {
     int score = 0;
@@ -48,13 +64,18 @@ inline bool time_up() {
 int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     ++nodes;
     if (time_up()) return evaluate(b);
+    const bool in_check = b.inCheck();
     const int stand_pat = evaluate(b);
     if (ply >= MAX_PLY - 1) return stand_pat;
-    if (stand_pat >= beta) return stand_pat;
-    if (stand_pat > alpha) alpha = stand_pat;
+    if (!in_check) {
+        if (stand_pat >= beta) return stand_pat;
+        if (stand_pat > alpha) alpha = stand_pat;
+    }
 
     chess::Movelist moves;
-    chess::movegen::legalmoves<chess::movegen::MoveGenType::CAPTURE>(moves, b);
+    if (in_check) chess::movegen::legalmoves(moves, b);
+    else chess::movegen::legalmoves<chess::movegen::MoveGenType::CAPTURE>(moves, b);
+    if (in_check && moves.empty()) return -MATE + ply;
     for (const auto& move : moves) {
         b.makeMove(move);
         const int score = -quiescence(b, -beta, -alpha, ply + 1);
@@ -69,22 +90,39 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
 int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_node) {
     ++nodes;
     if (time_up()) return evaluate(b);
-    if (b.isHalfMoveDraw() || b.isInsufficientMaterial()) return 0;
+    if (b.isHalfMoveDraw() || b.isInsufficientMaterial() || b.isRepetition(1)) return 0;
     if (ply >= MAX_PLY - 1) return evaluate(b);
 
+    const int alpha_original = alpha;
+    const std::uint64_t key = b.hash();
+    TTEntry* entry = tt_entry(key);
+    const bool tt_hit = entry->depth >= 0 && entry->key == key;
+    chess::Move tt_move;
+    if (tt_hit) {
+        if (entry->move != chess::Move::NO_MOVE) tt_move = chess::Move(entry->move);
+        if (entry->depth >= depth) {
+            const int tt_score = score_from_tt(entry->score, ply);
+            if (entry->bound == TT_EXACT) return tt_score;
+            if (entry->bound == TT_LOWER && tt_score >= beta) return tt_score;
+            if (entry->bound == TT_UPPER && tt_score <= alpha) return tt_score;
+        }
+    }
     const bool in_check = b.inCheck();
     if (in_check && depth > 0) ++depth;
-    if (depth <= 0) return quiescence(b, alpha, beta, 0);
+    if (depth <= 0) return quiescence(b, alpha, beta, ply);
 
     chess::Movelist moves;
     chess::movegen::legalmoves(moves, b);
     if (moves.empty()) return in_check ? -MATE + ply : 0;
 
     std::stable_sort(moves.begin(), moves.end(), [&](const chess::Move& x, const chess::Move& y) {
+        if (tt_hit && x == tt_move && y != tt_move) return true;
+        if (tt_hit && y == tt_move && x != tt_move) return false;
         return b.isCapture(x) && !b.isCapture(y);
     });
 
     int best_score = -INF;
+    chess::Move best_move;
     int move_count = 0;
     for (const auto& move : moves) {
         b.makeMove(move);
@@ -99,10 +137,13 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         b.unmakeMove(move);
         if (stopped) return best_score == -INF ? evaluate(b) : best_score;
         ++move_count;
-        best_score = std::max(best_score, score);
+        if (score > best_score) { best_score = score; best_move = move; }
         alpha = std::max(alpha, score);
         if (alpha >= beta) break;
     }
+    const std::uint8_t bound = best_score <= alpha_original ? TT_UPPER :
+                               best_score >= beta ? TT_LOWER : TT_EXACT;
+    tt_store(key, depth, best_score, ply, bound, best_move);
     return best_score;
 }
 
@@ -247,6 +288,7 @@ int main() {
             marlin::go(line);
         } else if (line == "ucinewgame") {
             marlin::board = chess::Board();
+            std::fill(marlin::transposition_table.begin(), marlin::transposition_table.end(), marlin::TTEntry{});
         } else if (line == "quit") {
             break;
         }
