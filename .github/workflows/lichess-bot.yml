@@ -13,7 +13,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install C++ build tools
-        run: sudo apt-get update && sudo apt-get install -y cmake g++
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ unzip
+      - name: Extract Komodo Polyglot opening book
+        run: |
+          unzip -o komodo.zip -d komodo-book
+          BOOK_FILE="$(find komodo-book -type f -name '*.bin' -print -quit)"
+          if [ -z "$BOOK_FILE" ]; then
+            echo "No .bin Polyglot book found inside komodo.zip"
+            exit 1
+          fi
+          cp "$BOOK_FILE" book.bin
+          ls -lh book.bin
       - name: Build Marlin C++ engine
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --parallel 2
       - uses: actions/setup-python@v5
