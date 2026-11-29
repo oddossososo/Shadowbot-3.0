@@ -83,25 +83,24 @@ def choose(b,state):
    LOG.info("Syzygy tablebase (endgame priority 1) plays %s",tb_move.uci())
    return tb_move
 
- # Reuse a move only when repeated completed games show it performs well.
- # Tablebases remain the highest priority in solved endgames.
- if len(b.move_stack) < 40:
-  learned_move=suggest_move(b)
-  if learned_move is not None:
-   LOG.info("Learned move from completed-game results: %s",learned_move.uci())
-   return learned_move
-
- # Priority 1 in the opening: use Komodo's Polyglot book before engine
- # search. Keep it out of tablebase endgames, where Syzygy has priority.
- if len(b.move_stack)<40 and b.occupied.bit_count() > 7:
+ # Komodo is always checked before learned moves and engine search.
+ # The book naturally stops contributing when it has no entry for a position.
+ # Syzygy remains higher priority in solved endgames.
+ if b.occupied.bit_count() > 7:
   try:
    with chess.polyglot.open_reader(BOOK) as reader:
     book_move=reader.choice(b).move
     if book_move in b.legal_moves:
-     LOG.info("Komodo Polyglot book (opening priority 1) plays %s",book_move.uci())
+     LOG.info("KOMODO BOOK plays %s (ply=%d)",book_move.uci(),len(b.move_stack))
      return book_move
   except (OSError,ValueError,IndexError,chess.polyglot.PolyglotError):
-   LOG.warning("Komodo Polyglot book unavailable at %s; using search",BOOK)
+   LOG.info("Komodo book has no usable move for this position; continuing to learning/search")
+
+ # Only use learned moves after Komodo has no book entry.
+ learned_move=suggest_move(b)
+ if learned_move is not None:
+  LOG.info("Learned move from completed-game results: %s",learned_move.uci())
+  return learned_move
 
  exe=shutil.which(ENGINE)
  if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
