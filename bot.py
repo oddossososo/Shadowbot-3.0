@@ -5,7 +5,7 @@ from pathlib import Path
 import chess,requests
 API="https://lichess.org";TOKEN=(os.environ.get("LICHESS_TOKEN") or "").strip()
 if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Check the GitHub Actions secret.")
-ENGINE=os.environ.get("MARLIN_ENGINE_PATH","build/marlin");DEPTH=max(1,min(8,int(os.environ.get("MARLIN_DEPTH","4"))))
+ENGINE=os.environ.get("MARLIN_ENGINE_PATH","build/marlin");
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Marlin-2.0 chess bot"})
 LOG=logging.getLogger("marlin");ACTIVE=set();LOCK=threading.Lock()
 def post(path):
@@ -16,7 +16,11 @@ def choose(b,state):
  if exe is None:raise RuntimeError("C++ Marlin executable missing: "+ENGINE)
  wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
  winc=int(state.get("winc",0));binc=int(state.get("binc",0))
- inp=("uci\nisready\nposition fen "+b.fen()+
+ root=b.root()
+ position="position startpos" if root.fen()==chess.STARTING_FEN else "position fen "+root.fen()
+ history=" ".join(m.uci() for m in b.move_stack)
+ if history:position+=" moves "+history
+ inp=("uci\nisready\n"+position+
       f"\ngo wtime {wtime} btime {btime} winc {winc} binc {binc}\nquit\n")
  r=subprocess.run([exe],input=inp,text=True,capture_output=True,timeout=120)
  if r.returncode:raise RuntimeError(r.stderr[-1000:])
