@@ -45,9 +45,14 @@ def _save(data):
             pass
 
 
+def _position_key(fen):
+    # Ignore move counters so the same chess position can learn across games.
+    return " ".join(fen.split()[:4])
+
+
 def suggest_move(board):
-    """Return a proven, legal move for this exact position, otherwise None."""
-    key = board.fen()
+    """Return a proven, legal move for this position, otherwise None."""
+    key = _position_key(board.fen())
     with _LOCK:
         data = _load()
     entries = data.get(key, {})
@@ -80,7 +85,8 @@ def record_game(positions, result):
     with _LOCK:
         data = _load()
         for fen, uci in positions:
-            moves = data.setdefault(fen, {})
+            key = _position_key(fen)
+            moves = data.setdefault(key, {})
             stats = moves.setdefault(uci, {"w": 0, "d": 0, "l": 0})
             stats[field] = int(stats.get(field, 0)) + 1
         _save(data)
