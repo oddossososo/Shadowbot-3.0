@@ -556,6 +556,15 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     if (in_check && depth > 0) ++depth;
     if (depth <= 0) return quiescence(b, alpha, beta, ply);
 
+    // Selective pruning: reverse futility at shallow non-PV nodes. Never
+    // prune while in check or at PV nodes, where tactical accuracy matters.
+    const int static_eval = evaluate(b);
+    if (!pv_node && !in_check && depth <= 3) {
+        const int margin = 90 * depth;
+        if (static_eval - margin >= beta)
+            return static_eval - margin;
+    }
+
     chess::Movelist moves;
     chess::movegen::legalmoves(moves, b);
     if (moves.empty()) return in_check ? -MATE + ply : 0;
@@ -569,13 +578,41 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     chess::Move best_move{chess::Move::NO_MOVE};
     int move_count = 0;
     for (const auto& move : moves) {
+        const bool quiet = !b.isCapture(move) && !is_promotion(move);
+
+        // Late-move pruning: after good moves have been searched, skip a few
+        // low-priority quiet moves at shallow non-PV nodes.
+        if (!in_check && !pv_node && depth <= 3 && quiet &&
+            move_count >= (depth == 1 ? 8 : depth == 2 ? 12 : 16))
+            continue;
+
+        // Static futility pruning for late quiet moves. The first move is
+        // always searched so this cannot leave a non-terminal node unsearched.
+        if (!in_check && !pv_node && depth <= 2 && move_count > 0 && quiet &&
+            static_eval + 110 * depth <= alpha)
+            continue;
+
+        // SEE pruning avoids spending search time on clearly losing captures.
+        if (!in_check && depth <= 3 && move_count > 0 &&
+            b.isCapture(move) && !is_promotion(move) && !see_ge(b, move, -80 * depth))
+            continue;
+
         previous_moves[ply] = move;
         make_move(b, move);
+        const bool gives_check = b.inCheck();
         int score;
         if (move_count == 0) {
             score = -search(b, depth - 1, -beta, -alpha, ply + 1, pv_node);
         } else {
-            score = -search(b, depth - 1, -alpha - 1, -alpha, ply + 1, false);
+            // Late-move reductions: reduce quiet, late moves, then re-search
+            // at full depth if the reduced search raises alpha.
+            const bool reduce = depth >= 3 && move_count >= 3 && quiet &&
+                                !in_check && !gives_check;
+            const int reduction = reduce ? (depth >= 6 && move_count >= 8 ? 2 : 1) : 0;
+            score = -search(b, depth - 1 - reduction,
+                            -alpha - 1, -alpha, ply + 1, false);
+            if (!stopped && reduce && score > alpha)
+                score = -search(b, depth - 1, -alpha - 1, -alpha, ply + 1, false);
             if (!stopped && score > alpha && score < beta)
                 score = -search(b, depth - 1, -beta, -alpha, ply + 1, pv_node);
         }
