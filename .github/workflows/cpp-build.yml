@@ -1,0 +1,24 @@
+name: Marlin C++ Build
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake g++
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Compile
+        run: cmake --build build --config Release --parallel 2
+      - name: UCI smoke test
+        run: |
+          printf 'uci\nisready\nposition startpos\ngo depth 2\nquit\n' | build/marlin | tee engine-output.txt
+          grep -q '^uciok$' engine-output.txt
+          grep -q '^readyok$' engine-output.txt
+          grep -q '^bestmove [a-h][1-8][a-h][1-8]' engine-output.txt
