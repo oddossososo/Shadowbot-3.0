@@ -137,6 +137,35 @@ inline bool see_ge(const chess::Board& b, const chess::Move& move, int threshold
     return side != us;
 }
 
+/*
+ * After a candidate move, inspect the opponent's legal captures. If one can
+ * take one of our pieces without losing the exchange, treat that piece as
+ * hanging. This is used as a root-move safety check, not at every search node.
+ */
+int free_piece_hanging_penalty(const chess::Board& b) {
+    chess::Movelist replies;
+    chess::movegen::legalmoves(replies, b);
+
+    int largest_hanging_piece = 0;
+    for (const auto& reply : replies) {
+        if (!b.isCapture(reply) || reply.typeOf() == chess::Move::ENPASSANT)
+            continue;
+
+        const chess::Piece victim = b.at(reply.to());
+        if (victim == chess::Piece::NONE || victim.color() == b.sideToMove())
+            continue;
+
+        if (see_ge(b, reply, 0)) {
+            const int value = VALUES[static_cast<int>(victim.type())];
+            largest_hanging_piece = std::max(largest_hanging_piece, value);
+        }
+    }
+
+    // The normal search already sees tactical replies. A partial extra
+    // penalty makes the root prefer safer moves without double-counting fully.
+    return largest_hanging_piece * 3 / 4;
+}
+
 std::uint64_t polyglot_hash(const chess::Board& b) {
     std::uint64_t key=0;
     for(int sq=0;sq<64;++sq) {
@@ -710,9 +739,15 @@ void go(const std::string& command) {
     if(own_book&&!depth_limited&&!infinite) {
         chess::Move book_move{chess::Move::NO_MOVE};
         if(choose_book_move(board,legal,book_move)) {
-            std::cout<<"info string Polyglot book move\n";
-            std::cout<<"bestmove "<<chess::uci::moveToUci(book_move)<<"\n";
-            return;
+            make_move(board, book_move);
+            const int hanging_penalty = free_piece_hanging_penalty(board);
+            unmake_move(board, book_move);
+            if (hanging_penalty == 0) {
+                std::cout<<"info string Polyglot book move (safe)\n";
+                std::cout<<"bestmove "<<chess::uci::moveToUci(book_move)<<"\n";
+                return;
+            }
+            std::cout<<"info string skipped book move: leaves a free piece\n";
         }
     }
     chess::Move best_move=legal[0];
@@ -748,6 +783,7 @@ void go(const std::string& command) {
                 if (time_up(true)) break;
                 previous_moves[0] = move;
                 make_move(board, move);
+                const int hanging_penalty = free_piece_hanging_penalty(board);
                 int score;
                 if (best == -INF) {
                     score = -search(board, depth - 1, -beta, -a, 1, true);
@@ -758,6 +794,7 @@ void go(const std::string& command) {
                 }
                 unmake_move(board, move);
                 if (stopped) break;
+                score -= hanging_penalty;
                 if (score > best) {
                     best = score;
                     iteration_best = move;
