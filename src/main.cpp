@@ -44,6 +44,85 @@ std::array<chess::Move, MAX_PLY> previous_moves{};
 inline bool is_promotion(const chess::Move& move) {
     return move.typeOf() == chess::Move::PROMOTION;
 }
+
+// Threshold Static Exchange Evaluation. This models captures on one square
+// using occupancy bitboards only; it never makes or unmakes a board move.
+constexpr int SEE_VALUE[7] = {100, 320, 330, 500, 900, 20000, 0};
+
+inline bool see_ge(const chess::Board& b, const chess::Move& move, int threshold) {
+    // Promotions and en-passant alter material/occupancy in special ways.
+    // Keep them out of SEE pruning; they are rare and should be searched.
+    if (move.typeOf() != chess::Move::NORMAL) return threshold <= 0;
+
+    const chess::Square from = move.from();
+    const chess::Square to = move.to();
+    const chess::Piece moving = b.at(from);
+    const chess::Piece captured = b.at(to);
+    if (moving == chess::Piece::NONE) return false;
+
+    const int captured_value = captured == chess::Piece::NONE
+        ? 0 : SEE_VALUE[static_cast<int>(captured.type())];
+    int swap = captured_value - threshold;
+    if (swap < 0) return false;
+
+    const int moving_value = SEE_VALUE[static_cast<int>(moving.type())];
+    swap = moving_value - swap;
+    if (swap <= 0) return true;
+
+    chess::Bitboard occupied = b.occ()
+        ^ chess::Bitboard::fromSquare(from)
+        ^ chess::Bitboard::fromSquare(to);
+    const chess::Color us = b.sideToMove();
+    chess::Color side = ~us;
+
+    const chess::Bitboard pawns = b.pieces(chess::PieceType::PAWN);
+    const chess::Bitboard knights = b.pieces(chess::PieceType::KNIGHT);
+    const chess::Bitboard bishops = b.pieces(chess::PieceType::BISHOP,
+                                               chess::PieceType::QUEEN);
+    const chess::Bitboard rooks = b.pieces(chess::PieceType::ROOK,
+                                             chess::PieceType::QUEEN);
+    chess::Bitboard attackers =
+        (chess::attacks::pawn(chess::Color::BLACK, to) &
+             b.pieces(chess::PieceType::PAWN, chess::Color::WHITE)) |
+        (chess::attacks::pawn(chess::Color::WHITE, to) &
+             b.pieces(chess::PieceType::PAWN, chess::Color::BLACK)) |
+        (chess::attacks::knight(to) & knights) |
+        (chess::attacks::bishop(to, occupied) & bishops) |
+        (chess::attacks::rook(to, occupied) & rooks) |
+        (chess::attacks::king(to) & b.pieces(chess::PieceType::KING));
+    attackers &= occupied;
+
+    while (true) {
+        const chess::Bitboard side_attackers = attackers & b.us(side);
+        if (side_attackers.empty()) break;
+
+        chess::PieceType attacker_type = chess::PieceType::NONE;
+        chess::Square attacker_square = chess::Square::NO_SQ;
+        for (int p = 0; p <= 5; ++p) {
+            const auto candidate = static_cast<chess::PieceType>(p);
+            const chess::Bitboard candidates = side_attackers & b.pieces(candidate);
+            if (!candidates.empty()) {
+                attacker_type = candidate;
+                attacker_square = static_cast<chess::Square>(candidates.lsb());
+                break;
+            }
+        }
+        if (attacker_type == chess::PieceType::NONE) break;
+
+        occupied ^= chess::Bitboard::fromSquare(attacker_square);
+
+        // Any removed blocker can uncover either diagonal or orthogonal rays.
+        attackers |= chess::attacks::bishop(to, occupied) & bishops;
+        attackers |= chess::attacks::rook(to, occupied) & rooks;
+        attackers &= occupied;
+
+        side = ~side;
+        swap = SEE_VALUE[static_cast<int>(attacker_type)] - swap;
+        if (swap < (side == us ? 1 : 0)) break;
+    }
+
+    return side != us;
+}
 inline int move_order_score(const chess::Board& b, const chess::Move& move,
                             int ply, const chess::Move& tt_move, bool has_tt_move) {
     if (has_tt_move && move == tt_move) return 30000;
@@ -60,7 +139,8 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
         const chess::Piece attacker = b.at(move.from());
         const int attacker_value = attacker == chess::Piece::NONE
             ? 100 : VALUES[static_cast<int>(attacker.type())];
-        return 20000 + victim * 16 - attacker_value;
+        const int mvv_lva = victim * 16 - attacker_value;
+        return (see_ge(b, move, 0) ? 100000 : -100000) + mvv_lva;
     }
     if (is_promotion(move))
         return 19000 + VALUES[static_cast<int>(move.promotionType())];
@@ -313,6 +393,8 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     else chess::movegen::legalmoves<chess::movegen::MoveGenType::CAPTURE>(moves, b);
     if (in_check && moves.empty()) return -MATE + ply;
     for (const auto& move : moves) {
+        if (!in_check && b.isCapture(move) && !see_ge(b, move, 0))
+            continue;
         make_move(b, move);
         const int score = -quiescence(b, -beta, -alpha, ply + 1);
         unmake_move(b, move);
