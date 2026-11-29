@@ -62,35 +62,39 @@ def get_online_tablebase_move(board):
   LOG.warning("Online tablebase lookup failed; using C++ search",exc_info=True)
  return None
 def choose(b,state):
- # Try the Komodo Polyglot book first. A missing/invalid book never stops
- # the bot; the compiled C++ engine remains the search fallback.
- try:
-  with chess.polyglot.open_reader(BOOK) as reader:
-   book_move=reader.choice(b).move
-   if book_move in b.legal_moves:
-    LOG.info("Komodo Polyglot book plays %s",book_move.uci())
-    return book_move
- except (OSError,ValueError,IndexError,chess.polyglot.PolyglotError):
-  pass
+ # Exact Syzygy result takes priority over any opening-book suggestion.
+ tb_move=get_online_tablebase_move(b)
+ if tb_move is not None:
+  LOG.info("Syzygy tablebase plays %s",tb_move.uci())
+  return tb_move
+
+ # Use Komodo's Polyglot book for opening positions; if no entry exists,
+ # continue with the C++ search engine.
+ if len(b.move_stack)<40:
+  try:
+   with chess.polyglot.open_reader(BOOK) as reader:
+    book_move=reader.choice(b).move
+    if book_move in b.legal_moves:
+     LOG.info("Komodo Polyglot book plays %s",book_move.uci())
+     return book_move
+  except (OSError,ValueError,IndexError,chess.polyglot.PolyglotError):
+   LOG.warning("Komodo Polyglot book unavailable at %s; using search",BOOK)
+
  exe=shutil.which(ENGINE)
  if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
  if exe is None:raise RuntimeError("C++ Shadowbot executable missing: "+ENGINE)
- tb_move=get_online_tablebase_move(b)
- if tb_move is not None:
-  LOG.info("Lichess tablebase plays %s",tb_move.uci())
-  return tb_move
  wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
  winc=int(state.get("winc",0));binc=int(state.get("binc",0))
  root=b.root()
  position="position startpos" if root.fen()==chess.STARTING_FEN else "position fen "+root.fen()
  history=" ".join(m.uci() for m in b.move_stack)
  if history:position+=" moves "+history
- inp=("uci\nisready\nsetoption name Hash value 32\n"+f"setoption name BookFile value {BOOK}\n"+
+ inp=("uci\nisready\nsetoption name Hash value 64\n"+f"setoption name BookFile value {BOOK}\n"+
       "setoption name OwnBook value true\n"+position+
       f"\ngo wtime {wtime} btime {btime} winc {winc} binc {binc}\nquit\n")
  r=subprocess.run([exe],input=inp,text=True,capture_output=True,timeout=120)
  if r.returncode:raise RuntimeError(r.stderr[-1000:])
- if "Polyglot book move" in r.stdout:LOG.info("Shadowbot used the Komodo Polyglot opening book")
+ if "Polyglot book move" in r.stdout:LOG.info("C++ engine used the Komodo Polyglot book")
  best=next((x.split()[1] for x in reversed(r.stdout.splitlines()) if x.startswith("bestmove ")),None)
  if not best or best=="0000":return None
  m=chess.Move.from_uci(best)
