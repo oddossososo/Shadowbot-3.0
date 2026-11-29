@@ -3,8 +3,8 @@
 import json,logging,os,shutil,subprocess,threading,time
 from pathlib import Path
 import chess,requests
-API="https://lichess.org";TOKEN=os.environ.get("LICHESS_TOKEN")
-if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing.")
+API="https://lichess.org";TOKEN=(os.environ.get("LICHESS_TOKEN") or "").strip()
+if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Check the GitHub Actions secret.")
 ENGINE=os.environ.get("MARLIN_ENGINE_PATH","build/marlin");DEPTH=max(1,min(8,int(os.environ.get("MARLIN_DEPTH","4"))))
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Marlin-2.0 chess bot"})
 LOG=logging.getLogger("marlin");ACTIVE=set();LOCK=threading.Lock()
@@ -53,7 +53,9 @@ def game(gid,botid):
  finally:
   with LOCK:ACTIVE.discard(gid)
 def main():
- p=S.get(f"{API}/api/account",timeout=20);p.raise_for_status();a=p.json();bid=a["id"]
+ p=S.get(f"{API}/api/account",timeout=20)
+  if p.status_code == 401: raise SystemExit("Lichess rejected LICHESS_TOKEN (HTTP 401). Replace the GitHub secret with a fresh BOT token, pasted without quotes or spaces.")
+  p.raise_for_status();a=p.json();bid=a["id"]
  LOG.info("Marlin online as %s; engine=%s depth=%s",a.get("username",bid),ENGINE,DEPTH)
  while True:
   try:
