@@ -112,7 +112,7 @@ inline bool see_ge(const chess::Board& b, const chess::Move& move, int threshold
         chess::PieceType attacker_type = chess::PieceType::NONE;
         chess::Square attacker_square = chess::Square::NO_SQ;
         for (int p = 0; p <= 5; ++p) {
-            const auto candidate = static_cast<chess::PieceType>(p);
+            const auto candidate = chess::PieceType(static_cast<chess::PieceType::underlying>(p));
             const chess::Bitboard candidates = side_attackers & b.pieces(candidate);
             if (!candidates.empty()) {
                 attacker_type = candidate;
@@ -152,7 +152,7 @@ std::uint64_t polyglot_hash(const chess::Board& b) {
     if(rights.has(chess::Color::WHITE,Side::QUEEN_SIDE)) key^=POLYGLOT_RANDOM[769];
     if(rights.has(chess::Color::BLACK,Side::KING_SIDE)) key^=POLYGLOT_RANDOM[770];
     if(rights.has(chess::Color::BLACK,Side::QUEEN_SIDE)) key^=POLYGLOT_RANDOM[771];
-    const int ep=static_cast<int>(b.enpassantSq());
+    const int ep=b.enpassantSq().index();
     if(ep>=0&&ep<64) {
         const int rank=ep/8+(b.sideToMove()==chess::Color::WHITE?-1:1);
         bool can_capture=false;
@@ -293,10 +293,10 @@ inline void record_quiet_cutoff(const chess::Board& b, const chess::Move& move, 
     if (ply > 0) {
         const chess::Move& previous = previous_moves[ply - 1];
         if (previous != chess::Move::NO_MOVE)
-            counter_moves[static_cast<int>(previous.from())][static_cast<int>(previous.to())] = move;
+            counter_moves[previous.from().index()][previous.to().index()] = move;
     }
     const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
-    const int from = static_cast<int>(move.from()), to = static_cast<int>(move.to());
+    const int from = move.from().index(), to = move.to().index();
     const int bonus = std::min(2048, depth * depth * 16);
     int& score = history_scores[side][from][to];
     score += bonus - score * bonus / 16384;
