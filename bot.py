@@ -2,13 +2,13 @@
 """Python handles Lichess; original C++ Marlin search chooses every move."""
 import json,logging,os,shutil,subprocess,threading,time
 from pathlib import Path
-import chess,requests
+import chess, chess.polyglot, requests
 API="https://lichess.org"
-raw_token=(os.environ.get("LICHESS_TOKEN") or "").strip()
-if raw_token.lower().startswith("bearer "):raw_token=raw_token[7:]
+raw_token=os.environ.get("LICHESS_TOKEN", "").strip().strip('"').strip("'").strip()
+if raw_token.lower().startswith("bearer "):raw_token=raw_token[7:].strip()
 TOKEN="".join(raw_token.split())
-if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Add it as a service environment variable in your hosting provider.")
-if any(ord(ch)<33 or ord(ch)>126 for ch in TOKEN):raise SystemExit("LICHESS_TOKEN contains invalid non-ASCII or control characters. Replace the GitHub secret with the raw Lichess BOT token, without quotes or a Bearer prefix.")
+if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Set the raw Lichess BOT token in Railway > Marlin-2.0 > Variables.")
+if any(ord(ch)<33 or ord(ch)>126 for ch in TOKEN):raise SystemExit("LICHESS_TOKEN contains invalid whitespace, non-ASCII, or control characters. Set the raw token in Railway without quotes or a Bearer prefix.")
 ENGINE=os.environ.get("MARLIN_ENGINE_PATH","build/marlin")
 BOOK=os.environ.get("MARLIN_BOOK_PATH","book.bin")
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Marlin-2.0 chess bot","Accept":"application/x-ndjson, application/json"})
@@ -62,6 +62,16 @@ def get_online_tablebase_move(board):
   LOG.warning("Online tablebase lookup failed; using C++ search",exc_info=True)
  return None
 def choose(b,state):
+ # Try the Komodo Polyglot book first. A missing/invalid book never stops
+ # the bot; the compiled C++ engine remains the search fallback.
+ try:
+  with chess.polyglot.open_reader(BOOK) as reader:
+   book_move=reader.choice(b).move
+   if book_move in b.legal_moves:
+    LOG.info("Komodo Polyglot book plays %s",book_move.uci())
+    return book_move
+ except (OSError,ValueError,IndexError,chess.polyglot.PolyglotError):
+  pass
  exe=shutil.which(ENGINE)
  if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
  if exe is None:raise RuntimeError("C++ Marlin executable missing: "+ENGINE)
@@ -75,7 +85,7 @@ def choose(b,state):
  position="position startpos" if root.fen()==chess.STARTING_FEN else "position fen "+root.fen()
  history=" ".join(m.uci() for m in b.move_stack)
  if history:position+=" moves "+history
- inp=("uci\nisready\n"+f"setoption name BookFile value {BOOK}\n"+
+ inp=("uci\nisready\nsetoption name Hash value 32\n"+f"setoption name BookFile value {BOOK}\n"+
       "setoption name OwnBook value true\n"+position+
       f"\ngo wtime {wtime} btime {btime} winc {winc} binc {binc}\nquit\n")
  r=subprocess.run([exe],input=inp,text=True,capture_output=True,timeout=120)
@@ -115,11 +125,19 @@ def game(gid,botid):
  finally:
   with LOCK:ACTIVE.discard(gid)
 def main():
+ LOG.info("LICHESS_TOKEN startup check: present=%s length=%d prefix=%s...",
+          bool(TOKEN),len(TOKEN),TOKEN[:4] if TOKEN else "none")
  p=S.get(f"{API}/api/account",timeout=20)
- if p.status_code == 401: raise SystemExit("Lichess rejected LICHESS_TOKEN (HTTP 401). Replace the GitHub secret with a fresh BOT token, pasted without quotes or spaces.")
- p.raise_for_status();a=p.json();bid=a["id"]
+ if p.status_code == 401:
+  raise SystemExit("Lichess rejected the Railway LICHESS_TOKEN (HTTP 401). Replace the value in Railway > Marlin-2.0 > Variables with a fresh Lichess BOT token.")
+ p.raise_for_status()
+ a=p.json()
+ if a.get("title") != "BOT":
+  raise SystemExit(f"Lichess account authentication succeeded, but this token belongs to a non-BOT account (title={a.get('title')!r}). Create a Lichess BOT account/token and update Railway.")
+ bid=a["id"]
  retry_delay=2
- LOG.info("Marlin online as %s; engine=%s; Komodo book=%s",a.get("username",bid),ENGINE,BOOK)
+ LOG.info("Lichess authentication OK: account=%s title=BOT; engine=%s; Komodo book=%s; Hash=32 MB",
+          a.get("username",bid),ENGINE,BOOK)
  while True:
   try:
    with S.get(f"{API}/api/stream/event",stream=True,timeout=(20,90)) as stream:
