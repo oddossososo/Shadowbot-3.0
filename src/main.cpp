@@ -33,6 +33,68 @@ struct TTEntry {
 static_assert(sizeof(TTEntry) == 16, "TT entry must remain compact");
 std::vector<TTEntry> transposition_table;
 std::size_t tt_mask = 0;
+
+// Move-ordering heuristics. Scores are kept separate from chess::Move so the
+// library's compact move representation is never overloaded.
+std::array<std::array<chess::Move, 2>, MAX_PLY> killer_moves{};
+std::array<std::array<chess::Move, 64>, 64> counter_moves{};
+std::array<std::array<std::array<int, 64>, 64>, 2> history_scores{};
+std::array<chess::Move, MAX_PLY> previous_moves{};
+
+inline bool is_promotion(const chess::Move& move) {
+    return move.typeOf() == chess::Move::PROMOTION;
+}
+inline int move_order_score(const chess::Board& b, const chess::Move& move,
+                            int ply, const chess::Move& tt_move, bool has_tt_move) {
+    if (has_tt_move && move == tt_move) return 30000;
+
+    const int from = static_cast<int>(move.from());
+    const int to = static_cast<int>(move.to());
+    if (b.isCapture(move)) {
+        int victim = 100;
+        if (move.typeOf() != chess::Move::ENPASSANT) {
+            const chess::Piece captured = b.at(move.to());
+            if (captured != chess::Piece::NONE)
+                victim = VALUES[static_cast<int>(captured.type())];
+        }
+        const chess::Piece attacker = b.at(move.from());
+        const int attacker_value = attacker == chess::Piece::NONE
+            ? 100 : VALUES[static_cast<int>(attacker.type())];
+        return 20000 + victim * 16 - attacker_value;
+    }
+    if (is_promotion(move))
+        return 19000 + VALUES[static_cast<int>(move.promotionType())];
+
+    if (ply >= 0 && ply < MAX_PLY) {
+        if (move == killer_moves[ply][0]) return 18000;
+        if (move == killer_moves[ply][1]) return 17000;
+    }
+    if (ply > 0 && ply <= MAX_PLY) {
+        const chess::Move& previous = previous_moves[ply - 1];
+        const chess::Move& counter = counter_moves[static_cast<int>(previous.from())]
+                                                   [static_cast<int>(previous.to())];
+        if (previous != chess::Move::NO_MOVE && move == counter) return 16000;
+    }
+    const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
+    return history_scores[side][from][to];
+}
+inline void record_quiet_cutoff(const chess::Board& b, const chess::Move& move, int ply, int depth) {
+    if (ply < 0 || ply >= MAX_PLY || b.isCapture(move) || is_promotion(move)) return;
+    if (killer_moves[ply][0] != move) {
+        killer_moves[ply][1] = killer_moves[ply][0];
+        killer_moves[ply][0] = move;
+    }
+    if (ply > 0) {
+        const chess::Move& previous = previous_moves[ply - 1];
+        if (previous != chess::Move::NO_MOVE)
+            counter_moves[static_cast<int>(previous.from())][static_cast<int>(previous.to())] = move;
+    }
+    const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
+    const int from = static_cast<int>(move.from()), to = static_cast<int>(move.to());
+    const int bonus = std::min(2048, depth * depth * 16);
+    int& score = history_scores[side][from][to];
+    score += bonus - score * bonus / 16384;
+}
 std::size_t hash_mb = 64;
 void resize_hash(std::size_t mb) {
     hash_mb = std::clamp<std::size_t>(mb, 1, 1024);
@@ -291,15 +353,15 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     if (moves.empty()) return in_check ? -MATE + ply : 0;
 
     std::stable_sort(moves.begin(), moves.end(), [&](const chess::Move& x, const chess::Move& y) {
-        if (tt_hit && x == tt_move && y != tt_move) return true;
-        if (tt_hit && y == tt_move && x != tt_move) return false;
-        return b.isCapture(x) && !b.isCapture(y);
+        return move_order_score(b, x, ply, tt_move, tt_hit) >
+               move_order_score(b, y, ply, tt_move, tt_hit);
     });
 
     int best_score = -INF;
     chess::Move best_move{chess::Move::NO_MOVE};
     int move_count = 0;
     for (const auto& move : moves) {
+        previous_moves[ply] = move;
         make_move(b, move);
         int score;
         if (move_count == 0) {
@@ -314,7 +376,10 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         ++move_count;
         if (score > best_score) { best_score = score; best_move = move; }
         alpha = std::max(alpha, score);
-        if (alpha >= beta) break;
+        if (alpha >= beta) {
+            record_quiet_cutoff(b, move, ply, depth);
+            break;
+        }
     }
     const std::uint8_t bound = best_score <= alpha_original ? TT_ALPHA :
                                best_score >= beta ? TT_BETA : TT_EXACT;
@@ -412,13 +477,13 @@ void go(const std::string& command) {
             if (root_entry && root_entry->key == root_key) {
                 const chess::Move root_tt_move = root_entry->best_move;
                 std::stable_sort(legal.begin(), legal.end(), [&](const chess::Move& x, const chess::Move& y) {
-                    if (x == root_tt_move && y != root_tt_move) return true;
-                    if (y == root_tt_move && x != root_tt_move) return false;
-                    return board.isCapture(x) && !board.isCapture(y);
+                    return move_order_score(board, x, 0, root_tt_move, true) >
+                           move_order_score(board, y, 0, root_tt_move, true);
                 });
             }
             for (const auto& move : legal) {
                 if (time_up()) break;
+                previous_moves[0] = move;
                 make_move(board, move);
                 int score;
                 if (best == -INF) {
@@ -493,6 +558,10 @@ int main() {
             marlin::hash_history.clear();
             marlin::hash_history.push_back(marlin::board.hash());
             std::fill(marlin::transposition_table.begin(), marlin::transposition_table.end(), marlin::TTEntry{});
+            marlin::killer_moves = {};
+            marlin::counter_moves = {};
+            marlin::history_scores = {};
+            marlin::previous_moves = {};
         } else if (line == "quit") {
             break;
         }
