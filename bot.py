@@ -62,20 +62,22 @@ def get_online_tablebase_move(board):
   LOG.warning("Online tablebase lookup failed; using C++ search",exc_info=True)
  return None
 def choose(b,state):
- # Exact Syzygy result takes priority over any opening-book suggestion.
- tb_move=get_online_tablebase_move(b)
- if tb_move is not None:
-  LOG.info("Syzygy tablebase plays %s",tb_move.uci())
-  return tb_move
+ # Priority 1 in true Syzygy endgames: tablebase results are exact, so they
+ # override both the opening book and normal engine search.
+ if b.occupied.bit_count() <= 7:
+  tb_move=get_online_tablebase_move(b)
+  if tb_move is not None:
+   LOG.info("Syzygy tablebase (endgame priority 1) plays %s",tb_move.uci())
+   return tb_move
 
- # Use Komodo's Polyglot book for opening positions; if no entry exists,
- # continue with the C++ search engine.
- if len(b.move_stack)<40:
+ # Priority 1 in the opening: use Komodo's Polyglot book before engine
+ # search. Keep it out of tablebase endgames, where Syzygy has priority.
+ if len(b.move_stack)<40 and b.occupied.bit_count() > 7:
   try:
    with chess.polyglot.open_reader(BOOK) as reader:
     book_move=reader.choice(b).move
     if book_move in b.legal_moves:
-     LOG.info("Komodo Polyglot book plays %s",book_move.uci())
+     LOG.info("Komodo Polyglot book (opening priority 1) plays %s",book_move.uci())
      return book_move
   except (OSError,ValueError,IndexError,chess.polyglot.PolyglotError):
    LOG.warning("Komodo Polyglot book unavailable at %s; using search",BOOK)
@@ -90,7 +92,7 @@ def choose(b,state):
  history=" ".join(m.uci() for m in b.move_stack)
  if history:position+=" moves "+history
  inp=("uci\nisready\nsetoption name Hash value 64\n"+f"setoption name BookFile value {BOOK}\n"+
-      "setoption name OwnBook value true\n"+position+
+      "setoption name OwnBook value false\n"+position+
       f"\ngo wtime {wtime} btime {btime} winc {winc} binc {binc}\nquit\n")
  r=subprocess.run([exe],input=inp,text=True,capture_output=True,timeout=120)
  if r.returncode:raise RuntimeError(r.stderr[-1000:])
