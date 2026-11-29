@@ -5,11 +5,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
 #include "chess.hpp"
+#include "polyglot_random.h"
 
 namespace marlin {
 constexpr int MATE = 30000;
@@ -19,8 +22,17 @@ constexpr int VALUES[] = {100, 320, 335, 500, 900, 0};
 chess::Board board;
 std::uint64_t nodes = 0;
 bool stopped = false;
-std::chrono::steady_clock::time_point deadline;
+std::chrono::steady_clock::time_point hard_deadline, soft_deadline;
 bool use_deadline = false;
+int move_overhead_ms = 250;
+bool own_book = true;
+#ifndef MARLIN_DEFAULT_BOOK_PATH
+#define MARLIN_DEFAULT_BOOK_PATH "book.bin"
+#endif
+std::string book_file = MARLIN_DEFAULT_BOOK_PATH;
+struct PolyglotEntry { std::uint64_t key; std::uint16_t move, weight; };
+std::vector<PolyglotEntry> opening_book;
+std::mt19937_64 book_rng{std::random_device{}()};
 
 enum : std::uint8_t { TT_EXACT = 0, TT_ALPHA = 1, TT_BETA = 2 };
 struct TTEntry {
@@ -123,6 +135,103 @@ inline bool see_ge(const chess::Board& b, const chess::Move& move, int threshold
 
     return side != us;
 }
+
+std::uint64_t polyglot_hash(const chess::Board& b) {
+    std::uint64_t key=0;
+    for(int sq=0;sq<64;++sq) {
+        const chess::Piece p=b.at(chess::Square(sq));
+        if(p==chess::Piece::NONE) continue;
+        const int type=static_cast<int>(p.type());
+        const int color=p.color()==chess::Color::WHITE?1:0;
+        key^=POLYGLOT_RANDOM[64*(type*2+color)+sq];
+    }
+    const auto rights=b.castlingRights();
+    using Side=chess::Board::CastlingRights::Side;
+    if(rights.has(chess::Color::WHITE,Side::KING_SIDE)) key^=POLYGLOT_RANDOM[768];
+    if(rights.has(chess::Color::WHITE,Side::QUEEN_SIDE)) key^=POLYGLOT_RANDOM[769];
+    if(rights.has(chess::Color::BLACK,Side::KING_SIDE)) key^=POLYGLOT_RANDOM[770];
+    if(rights.has(chess::Color::BLACK,Side::QUEEN_SIDE)) key^=POLYGLOT_RANDOM[771];
+    const int ep=static_cast<int>(b.enpassantSq());
+    if(ep>=0&&ep<64) {
+        const int rank=ep/8+(b.sideToMove()==chess::Color::WHITE?-1:1);
+        bool can_capture=false;
+        for(int df:{-1,1}) {
+            const int file=ep%8+df;
+            if(file<0||file>7||rank<0||rank>7) continue;
+            const auto p=b.at(chess::Square(file+rank*8));
+            if(p!=chess::Piece::NONE&&p.type()==chess::PieceType::PAWN&&p.color()==b.sideToMove()) {
+                can_capture=true; break;
+            }
+        }
+        if(can_capture) key^=POLYGLOT_RANDOM[772+ep%8];
+    }
+    if(b.sideToMove()==chess::Color::WHITE) key^=POLYGLOT_RANDOM[780];
+    return key;
+}
+std::uint16_t read_be16(const unsigned char* p) {
+    return static_cast<std::uint16_t>((static_cast<unsigned>(p[0])<<8)|p[1]);
+}
+std::uint64_t read_be64(const unsigned char* p) {
+    std::uint64_t v=0; for(int i=0;i<8;++i) v=(v<<8)|p[i]; return v;
+}
+bool load_book(const std::string& path) {
+    std::ifstream f(path,std::ios::binary);
+    if(!f){opening_book.clear();return false;}
+    f.seekg(0,std::ios::end); const std::streamoff n=f.tellg();
+    if(n<=0||n%16!=0){opening_book.clear();return false;}
+    f.seekg(0,std::ios::beg);
+    std::vector<unsigned char> data(static_cast<std::size_t>(n));
+    if(!f.read(reinterpret_cast<char*>(data.data()),n)){opening_book.clear();return false;}
+    std::vector<PolyglotEntry> entries; entries.reserve(data.size()/16);
+    for(std::size_t i=0;i<data.size();i+=16)
+        entries.push_back({read_be64(data.data()+i),read_be16(data.data()+i+8),read_be16(data.data()+i+10)});
+    std::stable_sort(entries.begin(),entries.end(),[](const auto&a,const auto&b){return a.key<b.key;});
+    opening_book.swap(entries); return !opening_book.empty();
+}
+bool decode_book_move(std::uint16_t raw,const chess::Movelist& legal,chess::Move& out) {
+    const int to=raw&63, from=(raw>>6)&63, promo=(raw>>12)&7;
+    for(const auto& m:legal) {
+        if(static_cast<int>(m.from())!=from) continue;
+        const int actual=static_cast<int>(m.to());
+        if(m.typeOf()==chess::Move::CASTLING) {
+            const int rook_sq=(from/8)*8+(to%8==7?7:0);
+            if(to!=actual&&to!=rook_sq) continue;
+        } else if(actual!=to) continue;
+        int expected=0;
+        if(m.typeOf()==chess::Move::PROMOTION) {
+            switch(m.promotionType()) {
+                case chess::PieceType::KNIGHT: expected=1; break;
+                case chess::PieceType::BISHOP: expected=2; break;
+                case chess::PieceType::ROOK: expected=3; break;
+                case chess::PieceType::QUEEN: expected=4; break;
+                default: break;
+            }
+        }
+        if(expected!=promo) continue;
+        out=m; return true;
+    }
+    return false;
+}
+bool choose_book_move(const chess::Board& b,const chess::Movelist& legal,chess::Move& out) {
+    if(opening_book.empty()) return false;
+    const auto key=polyglot_hash(b);
+    const auto it0=std::lower_bound(opening_book.begin(),opening_book.end(),key,
+        [](const PolyglotEntry&e,std::uint64_t k){return e.key<k;});
+    std::vector<std::pair<chess::Move,std::uint64_t>> options;
+    std::uint64_t total=0;
+    for(auto it=it0;it!=opening_book.end()&&it->key==key;++it) {
+        chess::Move m{chess::Move::NO_MOVE};
+        if(!decode_book_move(it->move,legal,m)) continue;
+        const std::uint64_t w=std::max<std::uint16_t>(1,it->weight);
+        options.emplace_back(m,w); total+=w;
+    }
+    if(options.empty()||!total) return false;
+    std::uniform_int_distribution<std::uint64_t> pick(1,total);
+    auto n=pick(book_rng);
+    for(const auto& o:options) { if(n<=o.second){out=o.first;return true;} n-=o.second; }
+    out=options.back().first; return true;
+}
+
 inline int move_order_score(const chess::Board& b, const chess::Move& move,
                             int ply, const chess::Move& tt_move, bool has_tt_move) {
     if (has_tt_move && move == tt_move) return 30000;
@@ -369,10 +478,10 @@ int evaluate(const chess::Board& b) {
     return b.sideToMove() == chess::Color::WHITE ? score : -score;
 }
 
-inline bool time_up() {
-    if (!use_deadline || stopped) return stopped;
-    if ((nodes & 2047ULL) == 0 && std::chrono::steady_clock::now() >= deadline)
-        stopped = true;
+inline bool time_up(bool force_check=false) {
+    if(!use_deadline||stopped) return stopped;
+    if((force_check||(nodes&1023ULL)==0)&&std::chrono::steady_clock::now()>=hard_deadline)
+        stopped=true;
     return stopped;
 }
 
@@ -522,11 +631,19 @@ void go(const std::string& command) {
         else if (token == "binc") input >> binc;
     }
     max_depth = std::clamp(max_depth, 1, MAX_PLY);
-    int budget = move_time;
-    if (budget < 0 && !depth_limited && !infinite) {
-        const int remaining = board.sideToMove() == chess::Color::WHITE ? wtime : btime;
-        const int increment = board.sideToMove() == chess::Color::WHITE ? winc : binc;
-        if (remaining >= 0) budget = std::max(10, remaining / 100 + increment / 4 - 100);
+    int soft_budget=-1, hard_budget=-1;
+    if(move_time>=0) {
+        const int usable=std::max(1,move_time-move_overhead_ms);
+        soft_budget=std::max(1,usable*3/5); hard_budget=usable;
+    } else if(!depth_limited&&!infinite) {
+        const int remaining=board.sideToMove()==chess::Color::WHITE?wtime:btime;
+        const int increment=board.sideToMove()==chess::Color::WHITE?winc:binc;
+        if(remaining>=0) {
+            const int usable=std::max(1,remaining-move_overhead_ms);
+            const int allocation=std::clamp(remaining/30+increment*3/4,10,std::max(10,usable/4));
+            soft_budget=std::max(1,allocation*3/5);
+            hard_budget=std::min(usable,std::max(soft_budget,std::min(allocation*3/2,usable*2/5)));
+        }
     }
 
     chess::Movelist legal;
@@ -536,15 +653,25 @@ void go(const std::string& command) {
         return;
     }
 
-    chess::Move best_move = legal[0];
-    int previous_score = 0;
-    nodes = 0;
-    stopped = false;
-    use_deadline = budget >= 0 && !infinite;
-    if (use_deadline)
-        deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(10, budget));
-
-    for (int depth = 1; depth <= max_depth && !stopped; ++depth) {
+    if(own_book&&!depth_limited&&!infinite) {
+        chess::Move book_move{chess::Move::NO_MOVE};
+        if(choose_book_move(board,legal,book_move)) {
+            std::cout<<"info string Polyglot book move\\n";
+            std::cout<<"bestmove "<<chess::uci::moveToUci(book_move)<<"\\n";
+            return;
+        }
+    }
+    chess::Move best_move=legal[0];
+    int previous_score=0;
+    nodes=0; stopped=false;
+    use_deadline=hard_budget>=0&&!infinite;
+    const auto search_start=std::chrono::steady_clock::now();
+    if(use_deadline) {
+        hard_deadline=search_start+std::chrono::milliseconds(hard_budget);
+        soft_deadline=search_start+std::chrono::milliseconds(soft_budget);
+    }
+    for(int depth=1;depth<=max_depth&&!stopped;++depth) {
+        if(use_deadline&&depth>1&&std::chrono::steady_clock::now()>=soft_deadline) break;
         int window = depth >= 4 ? 25 : INF;
         int alpha = depth >= 4 ? std::max(-INF, previous_score - window) : -INF;
         int beta = depth >= 4 ? std::min(INF, previous_score + window) : INF;
@@ -564,7 +691,7 @@ void go(const std::string& command) {
                 });
             }
             for (const auto& move : legal) {
-                if (time_up()) break;
+                if (time_up(true)) break;
                 previous_moves[0] = move;
                 make_move(board, move);
                 int score;
@@ -605,8 +732,8 @@ void go(const std::string& command) {
                       << " nodes " << nodes << "\n";
         }
     }
-    const auto elapsed = use_deadline ? std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - (deadline - std::chrono::milliseconds(std::max(10, budget)))).count() : 0;
+    const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now()-search_start).count();
     std::cout << "info nodes " << nodes << " time " << elapsed << "\n";
     std::cout << "bestmove " << chess::uci::moveToUci(best_move) << "\n";
     use_deadline = false;
@@ -615,13 +742,29 @@ void go(const std::string& command) {
 
 int main() {
     marlin::resize_hash(64);
+    marlin::load_book(marlin::book_file);
     marlin::hash_history.push_back(marlin::board.hash());
     std::string line;
     while (std::getline(std::cin, line)) {
         if (line == "uci") {
-            std::cout << "id name Marlin 2.0\nid author Marlin Project\noption name Hash type spin default 64 min 1 max 1024\nuciok\n";
+            std::cout << "id name Marlin 2.0\nid author Marlin Project\n"
+                      << "option name Hash type spin default 64 min 1 max 1024\n"
+                      << "option name OwnBook type check default true\n"
+                      << "option name BookFile type string default " << book_file << "\n"
+                      << "option name Move Overhead type spin default 250 min 0 max 1000\n"
+                      << "uciok\n";
         } else if (line == "isready") {
             std::cout << "readyok\n";
+        } else if(line.rfind("setoption name OwnBook value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name OwnBook value ").size());
+            marlin::own_book=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name BookFile value ",0)==0) {
+            marlin::book_file=line.substr(std::string("setoption name BookFile value ").size());
+            const bool ok=marlin::load_book(marlin::book_file);
+            std::cout<<"info string Polyglot book "<<(ok?"loaded":"not loaded")<<"\\n";
+        } else if(line.rfind("setoption name Move Overhead value ",0)==0) {
+            try { marlin::move_overhead_ms=std::clamp(std::stoi(line.substr(std::string("setoption name Move Overhead value ").size())),0,1000); }
+            catch(...) { std::cout<<"info string invalid Move Overhead value\\n"; }
         } else if (line.rfind("setoption name Hash value ", 0) == 0) {
             try {
                 std::istringstream option(line.substr(std::string("setoption name Hash value ").size()));
