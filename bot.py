@@ -62,6 +62,13 @@ def get_online_tablebase_move(board):
   LOG.warning("Online tablebase lookup failed; using C++ search",exc_info=True)
  return None
 def choose(b,state):
+ # Force the requested first move from the standard starting position:
+ # play 1.e4 as White or ...e5 as Black, before book/search selection.
+ if not b.move_stack and b.board_fen()==chess.STARTING_BOARD_FEN:
+  opening_move=chess.Move.from_uci("e2e4" if b.turn==chess.WHITE else "e7e5")
+  if opening_move in b.legal_moves:
+   LOG.info("Requested first move: %s",opening_move.uci())
+   return opening_move
  # Priority 1 in true Syzygy endgames: tablebase results are exact, so they
  # override both the opening book and normal engine search.
  if b.occupied.bit_count() <= 7:
