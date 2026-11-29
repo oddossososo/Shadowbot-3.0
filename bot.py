@@ -3,6 +3,7 @@
 import json,logging,os,shutil,subprocess,threading,time
 from pathlib import Path
 import chess, chess.polyglot, requests
+from learning import record_game, suggest_move
 API="https://lichess.org"
 raw_token=os.environ.get("LICHESS_TOKEN", "").strip().strip('"').strip("'").strip()
 if raw_token.lower().startswith("bearer "):raw_token=raw_token[7:].strip()
@@ -75,6 +76,14 @@ def choose(b,state):
   if opening_move is not None and opening_move in b.legal_moves:
    LOG.info("Forced opening move: %s",opening_move.uci())
    return opening_move
+ # Reuse a move only when repeated completed games show it performs well.
+ # Tablebases remain the highest priority in solved endgames.
+ if len(b.move_stack) < 40:
+  learned_move=suggest_move(b)
+  if learned_move is not None:
+   LOG.info("Learned move from completed-game results: %s",learned_move.uci())
+   return learned_move
+
  # Priority 1 in true Syzygy endgames: tablebase results are exact, so they
  # override both the opening book and normal engine search.
  if b.occupied.bit_count() <= 7:
@@ -131,7 +140,7 @@ def game(gid,botid):
    r.raise_for_status()
    LOG.info("Game stream connected: game=%s HTTP=%s content-type=%s",
             gid,r.status_code,r.headers.get("Content-Type","unknown"))
-   fen="startpos";color=None;last=-1
+   fen="startpos";color=None;last=-1;training_positions=[]
    for e in iter_json_events(r,f"game {gid}"):
     event_type=e.get("type")
     if event_type=="gameFull":
@@ -152,6 +161,11 @@ def game(gid,botid):
      continue
     if st.get("status") not in (None,"started"):
      LOG.info("Game ended: game=%s status=%s",gid,st.get("status"))
+     winner=st.get("winner")
+     result=("draw" if winner is None else
+             "win" if (winner=="white")==(color==chess.WHITE) else "loss")
+     try:record_game(training_positions,result)
+     except Exception:LOG.exception("Could not save completed-game learning data")
      break
     moves=st.get("moves","")
     n=len(moves.split())
@@ -173,6 +187,7 @@ def game(gid,botid):
      if m not in b.legal_moves:
       raise RuntimeError("Selected move is illegal: "+m.uci())
      LOG.info("Playing: game=%s move=%s",gid,m.uci())
+     training_positions.append((b.fen(),m.uci()))
      post(f"/api/bot/game/{gid}/move/{m.uci()}")
      LOG.info("Move submitted: game=%s move=%s",gid,m.uci())
     except Exception:
