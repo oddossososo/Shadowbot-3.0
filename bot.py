@@ -14,11 +14,35 @@ S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-A
 LOG=logging.getLogger("marlin");ACTIVE=set();LOCK=threading.Lock()
 def post(path):
  r=S.post(f"{API}{path}",timeout=20);r.raise_for_status();return r
+def get_online_tablebase_move(board):
+ # Lichess tablebase covers standard positions with up to 7 pieces.
+ if board.occupied.bit_count() > 7:
+  return None
+ try:
+  response=requests.get(
+   "https://tablebase.lichess.ovh/standard",
+   params={"fen":board.fen()},
+   timeout=(0.25,0.5),
+  )
+  response.raise_for_status()
+  data=response.json()
+  # Unknown positions are not solved; let the C++ engine handle them.
+  if data.get("category")=="unknown":
+   return None
+  for item in data.get("moves",[]):
+   uci=item.get("uci")
+   if not uci:continue
+   move=chess.Move.from_uci(uci)
+   if move in board.legal_moves:
+    return move
+ except (requests.RequestException,ValueError,KeyError,TypeError,chess.InvalidMoveError):
+  LOG.warning("Online tablebase lookup failed; using C++ search",exc_info=True)
+ return None
 def choose(b,state):
  exe=shutil.which(ENGINE)
  if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
  if exe is None:raise RuntimeError("C++ Marlin executable missing: "+ENGINE)
- wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
+ tb_move=get_online_tablebase_move(b)\n if tb_move is not None:\n  LOG.info("Lichess tablebase plays %s",tb_move.uci())\n  return tb_move\n wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
  winc=int(state.get("winc",0));binc=int(state.get("binc",0))
  root=b.root()
  position="position startpos" if root.fen()==chess.STARTING_FEN else "position fen "+root.fen()
