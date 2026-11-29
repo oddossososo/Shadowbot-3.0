@@ -261,7 +261,7 @@ void go(const std::string& command) {
     if (budget < 0 && !depth_limited && !infinite) {
         const int remaining = board.sideToMove() == chess::Color::WHITE ? wtime : btime;
         const int increment = board.sideToMove() == chess::Color::WHITE ? winc : binc;
-        if (remaining >= 0) budget = std::max(10, remaining / 22 + (increment * 3) / 4 - 200);
+        if (remaining >= 0) budget = std::max(10, remaining / 60 + increment / 2 - 50);
     }
 
     chess::Movelist legal;
