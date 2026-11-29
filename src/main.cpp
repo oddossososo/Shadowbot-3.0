@@ -215,22 +215,14 @@ bool load_book(const std::string& path) {
 bool decode_book_move(std::uint16_t raw,const chess::Movelist& legal,chess::Move& out) {
     const int to=raw&63, from=(raw>>6)&63, promo=(raw>>12)&7;
     for(const auto& m:legal) {
-        if(static_cast<int>(m.from())!=from) continue;
-        const int actual=static_cast<int>(m.to());
+        if(m.from().index()!=from) continue;
+        const int actual=m.to().index();
         if(m.typeOf()==chess::Move::CASTLING) {
             const int rook_sq=(from/8)*8+(to%8==7?7:0);
             if(to!=actual&&to!=rook_sq) continue;
         } else if(actual!=to) continue;
-        int expected=0;
-        if(m.typeOf()==chess::Move::PROMOTION) {
-            switch(m.promotionType()) {
-                case chess::PieceType::KNIGHT: expected=1; break;
-                case chess::PieceType::BISHOP: expected=2; break;
-                case chess::PieceType::ROOK: expected=3; break;
-                case chess::PieceType::QUEEN: expected=4; break;
-                default: break;
-            }
-        }
+        const int expected = m.typeOf() == chess::Move::PROMOTION
+            ? static_cast<int>(m.promotionType()) : 0;
         if(expected!=promo) continue;
         out=m; return true;
     }
@@ -261,8 +253,8 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
                             int ply, const chess::Move& tt_move, bool has_tt_move) {
     if (has_tt_move && move == tt_move) return 30000;
 
-    const int from = static_cast<int>(move.from());
-    const int to = static_cast<int>(move.to());
+    const int from = move.from().index();
+    const int to = move.to().index();
     if (b.isCapture(move)) {
         int victim = 100;
         if (move.typeOf() != chess::Move::ENPASSANT) {
@@ -285,8 +277,8 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
     }
     if (ply > 0 && ply <= MAX_PLY) {
         const chess::Move& previous = previous_moves[ply - 1];
-        const chess::Move& counter = counter_moves[static_cast<int>(previous.from())]
-                                                   [static_cast<int>(previous.to())];
+        const chess::Move& counter = counter_moves[previous.from().index()]
+                                                   [previous.to().index()];
         if (previous != chess::Move::NO_MOVE && move == counter) return 16000;
     }
     const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
@@ -775,7 +767,7 @@ int main() {
             std::cout << "id name Marlin 2.0\nid author Marlin Project\n"
                       << "option name Hash type spin default 64 min 1 max 1024\n"
                       << "option name OwnBook type check default true\n"
-                      << "option name BookFile type string default " << book_file << "\n"
+                      << "option name BookFile type string default " << marlin::book_file << "\n"
                       << "option name Move Overhead type spin default 250 min 0 max 1000\n"
                       << "uciok\n";
         } else if (line == "isready") {
