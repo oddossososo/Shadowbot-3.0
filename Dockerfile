@@ -13,7 +13,7 @@ RUN python -m pip install --no-cache-dir -r requirements.txt
 # Extract the first Polyglot .bin entry regardless of its name inside the ZIP.
 COPY komodo.zip .
 RUN set -eu; \
-    BOOK_ENTRY="$(unzip -Z1 komodo.zip | awk 'tolower($0) ~ /\\.bin$/ {print; exit}')"; \
+    BOOK_ENTRY="$(unzip -Z1 komodo.zip | awk 'tolower(substr($0,length($0)-3)) == ".bin" {print; exit}')"; \
     test -n "$BOOK_ENTRY"; \
     unzip -p komodo.zip "$BOOK_ENTRY" > book.bin; \
     test -s book.bin; \
