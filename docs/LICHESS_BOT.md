@@ -3,7 +3,9 @@
 ## GitHub Actions setup
 
 1. In **Settings → Secrets and variables → Actions**, create the repository secret
-   named `LICHESS_TOKEN`. Give the token the `bot:play` scope. The token is never
+   named `LICHESS_TOKEN`. Give the token these scopes: `bot:play`, `challenge:read`,
+   and `challenge:write` (game play, incoming challenges, and accepting/declining).
+   The token is never
    written into the repository or printed by the workflow.
 2. Open **Actions → Marlin Lichess Bot → Run workflow**.
 3. Keep the workflow running to receive challenges. GitHub-hosted jobs have a
