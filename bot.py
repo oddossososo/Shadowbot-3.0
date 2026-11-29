@@ -42,7 +42,11 @@ def choose(b,state):
  exe=shutil.which(ENGINE)
  if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
  if exe is None:raise RuntimeError("C++ Marlin executable missing: "+ENGINE)
- tb_move=get_online_tablebase_move(b)\n if tb_move is not None:\n  LOG.info("Lichess tablebase plays %s",tb_move.uci())\n  return tb_move\n wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
+ tb_move=get_online_tablebase_move(b)
+ if tb_move is not None:
+  LOG.info("Lichess tablebase plays %s",tb_move.uci())
+  return tb_move
+ wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
  winc=int(state.get("winc",0));binc=int(state.get("binc",0))
  root=b.root()
  position="position startpos" if root.fen()==chess.STARTING_FEN else "position fen "+root.fen()
