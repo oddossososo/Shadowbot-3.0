@@ -223,7 +223,8 @@ bool choose_book_move(const chess::Board& b,const chess::Movelist& legal,chess::
     for(auto it=it0;it!=opening_book.end()&&it->key==key;++it) {
         chess::Move m{chess::Move::NO_MOVE};
         if(!decode_book_move(it->move,legal,m)) continue;
-        const std::uint64_t w=std::max<std::uint16_t>(1,it->weight);
+        if(it->weight==0) continue; // Polyglot weight zero marks a disabled entry.
+        const std::uint64_t w=it->weight;
         options.emplace_back(m,w); total+=w;
     }
     if(options.empty()||!total) return false;
