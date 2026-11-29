@@ -13,8 +13,8 @@ ENGINE=os.environ.get("SHADOWBOT_ENGINE_PATH",os.environ.get("MARLIN_ENGINE_PATH
 BOOK=os.environ.get("SHADOWBOT_BOOK_PATH",os.environ.get("MARLIN_BOOK_PATH","book.bin"))
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson, application/json"})
 LOG=logging.getLogger("shadowbot");ACTIVE=set();LOCK=threading.Lock()
-def post(path):
- r=S.post(f"{API}{path}",timeout=20);r.raise_for_status();return r
+def post(path, data=None):
+ r=S.post(f"{API}{path}",data=data,timeout=20);r.raise_for_status();return r
 
 def iter_json_events(response,stream_name):
  # Lichess streams are newline-delimited JSON. Ignore blank/keepalive and
@@ -169,6 +169,51 @@ def game(gid,botid):
   LOG.exception("Game worker stopped: game=%s",gid)
  finally:
   with LOCK:ACTIVE.discard(gid)
+CHALLENGE_USER=os.environ.get("SHADOWBOT_CHALLENGE_USER","Maia9").strip()
+CHALLENGE_INTERVAL=max(60,int(os.environ.get("SHADOWBOT_CHALLENGE_INTERVAL_SECONDS","1800")))
+CHALLENGE_CLOCK=max(60,int(os.environ.get("SHADOWBOT_CHALLENGE_CLOCK_SECONDS","300")))
+CHALLENGE_INCREMENT=max(0,int(os.environ.get("SHADOWBOT_CHALLENGE_INCREMENT_SECONDS","3")))
+
+def challenge_scheduler(botid):
+ # Wait one full interval after startup, then challenge on a 30-minute cadence.
+ while True:
+  time.sleep(CHALLENGE_INTERVAL)
+  if not CHALLENGE_USER:
+   continue
+  if CHALLENGE_USER.casefold()==botid.casefold():
+   LOG.error("Challenge target is the bot's own username; skipping")
+   continue
+  with LOCK:
+   active_games=len(ACTIVE)
+  if active_games:
+   LOG.info("Skipping scheduled challenge to %s: %d game(s) already active",
+            CHALLENGE_USER,active_games)
+   continue
+  try:
+   LOG.info("Sending scheduled casual challenge to %s (every %ss)",
+            CHALLENGE_USER,CHALLENGE_INTERVAL)
+   response=post(f"/api/challenge/{CHALLENGE_USER}",data={
+    "rated":"false",
+    "variant":"standard",
+    "color":"random",
+    "clock.limit":str(CHALLENGE_CLOCK),
+    "clock.increment":str(CHALLENGE_INCREMENT),
+   })
+   result=response.json()
+   challenge=(result.get("challenge") or result)
+   LOG.info("Challenge request sent: opponent=%s id=%s status=%s",
+            CHALLENGE_USER,challenge.get("id","unknown"),
+            challenge.get("status","created"))
+  except requests.HTTPError as ex:
+   status=ex.response.status_code if ex.response is not None else "unknown"
+   LOG.warning("Scheduled challenge to %s failed (HTTP %s): %s",
+               CHALLENGE_USER,status,ex)
+   if status==429:
+    LOG.warning("Lichess rate limited the challenge; pausing for 60 seconds")
+    time.sleep(60)
+  except (requests.RequestException,ValueError,TypeError):
+   LOG.exception("Could not send scheduled challenge to %s",CHALLENGE_USER)
+
 def main():
  LOG.info("LICHESS_TOKEN startup check: present=%s", bool(TOKEN))
  p=S.get(f"{API}/api/account",timeout=20)
@@ -179,6 +224,9 @@ def main():
  if a.get("title") != "BOT":
   raise SystemExit(f"Lichess account authentication succeeded, but this token belongs to a non-BOT account (title={a.get('title')!r}). Create a Lichess BOT account/token and update Railway.")
  bid=a["id"]
+ LOG.info("Automatic challenges: target=%s interval=%ss clock=%s+%s",
+          CHALLENGE_USER,CHALLENGE_INTERVAL,CHALLENGE_CLOCK,CHALLENGE_INCREMENT)
+ threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True).start()
  retry_delay=2
  LOG.info("Lichess authentication OK: account=%s title=BOT; engine=%s; Komodo book=%s; Hash=32 MB",
           a.get("username",bid),ENGINE,BOOK)
