@@ -11,5 +11,8 @@ if(NOT chess_library_POPULATED)
 endif()
 add_executable(marlin src/main.cpp)
 target_include_directories(marlin PRIVATE ${chess_library_SOURCE_DIR}/include)
-target_compile_options(marlin PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>)
+target_compile_options(marlin PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -O3 -march=native -flto>
+)
+target_link_options(marlin PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-flto>)
 enable_testing()
