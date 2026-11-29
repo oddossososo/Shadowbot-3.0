@@ -11,17 +11,17 @@ jobs:
         run: npm install --global @railway/cli
       - name: Link Railway project
         env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-        run: railway link --project "trustworthy-amazement" --environment "production" --service "Marlin-2.0" --json
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+        run: railway link --project "b3a5b215-f3ad-48ab-ba9f-7067ccb076c5" --environment "production" --service "Marlin-2.0" --json
       - name: Copy Lichess token into Railway
         env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
           LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
         shell: bash
         run: |
           set +x
-          if [ -z "${RAILWAY_TOKEN:-}" ]; then
-            echo "RAILWAY_TOKEN secret is missing."
+          if [ -z "${RAILWAY_API_TOKEN:-}" ]; then
+            echo "RAILWAY_API_TOKEN secret is missing."
             exit 1
           fi
           if [ -z "${LICHESS_TOKEN:-}" ]; then
