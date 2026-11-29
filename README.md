@@ -30,3 +30,16 @@ Requires CMake 3.20+ and a C++20 compiler.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
+
+## Polyglot opening book
+
+Marlin supports standard Polyglot `.bin` opening books. During CMake configuration,
+it downloads the compact `gm2001.bin` book from the public
+[`donna_opening_books` collection](https://github.com/michaeldv/donna_opening_books)
+if `book.bin` is not already present. The book is attributed to Oliver Deville
+(GM games from 2001–2013, minimum 2530 Elo) and remains the work of its original author.
+Choose another file with the UCI `BookFile` option or disable book moves with
+`OwnBook=false`.
+
+Clock management uses separate soft and hard deadlines and a configurable 250 ms
+default move-overhead reserve (`Move Overhead` UCI option).
