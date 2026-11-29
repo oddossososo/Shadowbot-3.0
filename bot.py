@@ -118,6 +118,7 @@ def main():
  p=S.get(f"{API}/api/account",timeout=20)
  if p.status_code == 401: raise SystemExit("Lichess rejected LICHESS_TOKEN (HTTP 401). Replace the GitHub secret with a fresh BOT token, pasted without quotes or spaces.")
  p.raise_for_status();a=p.json();bid=a["id"]
+ retry_delay=2
  LOG.info("Marlin online as %s; engine=%s",a.get("username",bid),ENGINE)
  while True:
   try:
