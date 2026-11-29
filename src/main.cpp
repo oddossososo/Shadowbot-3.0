@@ -31,7 +31,7 @@ inline int score_from_tt(int score, int ply) { if (score > MATE - MAX_PLY) retur
 inline TTEntry* tt_entry(std::uint64_t key) { return &transposition_table[key & (TT_ENTRIES - 1)]; }
 void tt_store(std::uint64_t key, int depth, int score, int ply, std::uint8_t bound, chess::Move move) {
     TTEntry* e = tt_entry(key);
-    if (e->depth > depth && e->key != key) return;
+    if (e->depth > depth) return;
     e->key = key; e->depth = static_cast<std::int8_t>(std::min(depth, 127));
     e->score = score_to_tt(score, ply); e->move = move.move(); e->bound = bound;
 }
@@ -94,10 +94,10 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     if (ply >= MAX_PLY - 1) return evaluate(b);
 
     const int alpha_original = alpha;
-    const std::uint64_t key = b.hash();
+    const std::uint64_t key = b.hash() ^ (static_cast<std::uint64_t>(b.halfMoveClock()) * 0x9e3779b97f4a7c15ULL);
     TTEntry* entry = tt_entry(key);
     const bool tt_hit = entry->depth >= 0 && entry->key == key;
-    chess::Move tt_move;
+    chess::Move tt_move{chess::Move::NO_MOVE};
     if (tt_hit) {
         if (entry->move != chess::Move::NO_MOVE) tt_move = chess::Move(entry->move);
         if (entry->depth >= depth) {
@@ -122,7 +122,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     });
 
     int best_score = -INF;
-    chess::Move best_move;
+    chess::Move best_move{chess::Move::NO_MOVE};
     int move_count = 0;
     for (const auto& move : moves) {
         b.makeMove(move);
