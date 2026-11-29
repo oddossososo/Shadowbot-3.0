@@ -1,45 +1,16 @@
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <iostream>
+#include <sstream>
 #include <string>
-
+#include "chess.hpp"
 namespace marlin {
-
-void print_uci_identity() {
-    std::cout << "id name Marlin 2.0\n";
-    std::cout << "id author Marlin Project\n";
-    std::cout << "uciok\n";
+constexpr int INF=1000000,MATE=100000; constexpr int V[]={100,320,335,500,900,0}; chess::Board board;
+int eval(const chess::Board& b){int s=0;for(int i=0;i<64;++i){chess::Piece p=b.at(chess::Square(i));if(p==chess::Piece::NONE)continue;int t=static_cast<int>(p.type());if(t<0||t>5)continue;int f=i%8,r=i/8,rr=p.color()==chess::Color::WHITE?r:7-r;int v=V[t];if(t==1||t==2)v+=(6-std::abs(3-f)-std::abs(3-r))*5;if(t==0)v+=rr*7;s+=p.color()==chess::Color::WHITE?v:-v;}return b.sideToMove()==chess::Color::WHITE?s:-s;}
+int qsearch(chess::Board&b,int a,int z,int ply){int stand=eval(b);if(ply>=8)return stand;if(stand>=z)return z;if(stand>a)a=stand;chess::Movelist ms;chess::movegen::legalmoves<chess::MoveGenType::CAPTURE>(ms,b);for(const auto&m:ms){b.makeMove(m);int v=-qsearch(b,-z,-a,ply+1);b.unmakeMove(m);if(v>=z)return z;if(v>a)a=v;}return a;}
+int search(chess::Board&b,int d,int a,int z,int ply){if(b.isHalfMoveDraw()||b.isInsufficientMaterial())return 0;if(d<=0)return qsearch(b,a,z,0);chess::Movelist ms;chess::movegen::legalmoves(ms,b);if(ms.empty())return b.inCheck()?-MATE+ply:0;std::stable_sort(ms.begin(),ms.end(),[&](const chess::Move&x,const chess::Move&y){return b.isCapture(x)&&!b.isCapture(y);});int best=-INF;for(const auto&m:ms){b.makeMove(m);int v=-search(b,d-1,-z,-a,ply+1);b.unmakeMove(m);best=std::max(best,v);a=std::max(a,v);if(a>=z)break;}return best;}
+void position(const std::string&c){auto mi=c.find(" moves ");std::string base=mi==std::string::npos?c:c.substr(0,mi);if(base.find("startpos")!=std::string::npos)board=chess::Board();else{auto fi=base.find("fen ");if(fi==std::string::npos||!board.setFen(base.substr(fi+4))){std::cout<<"info string invalid FEN\n";return;}}if(mi==std::string::npos)return;std::istringstream in(c.substr(mi+7));std::string u;while(in>>u){chess::Movelist ms;chess::movegen::legalmoves(ms,board);bool ok=false;for(const auto&m:ms)if(chess::uci::moveToUci(m)==u){board.makeMove(m);ok=true;break;}if(!ok){std::cout<<"info string ignored invalid move "<<u<<"\n";break;}}}
+void go(const std::string&c){int d=4;std::istringstream in(c);std::string t;while(in>>t)if(t=="depth"&&in>>d)break;d=std::clamp(d,1,8);chess::Movelist ms;chess::movegen::legalmoves(ms,board);if(ms.empty()){std::cout<<"bestmove 0000\n";return;}chess::Move bm=ms[0];int best=-INF,a=-INF;auto start=std::chrono::steady_clock::now();for(const auto&m:ms){board.makeMove(m);int v=-search(board,d-1,-INF,-a,1);board.unmakeMove(m);if(v>best){best=v;bm=m;}a=std::max(a,v);}auto tm=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();std::cout<<"info depth "<<d<<" score cp "<<best<<" time "<<tm<<"\n"<<"bestmove "<<chess::uci::moveToUci(bm)<<"\n";}
 }
-
-void handle_position(const std::string&) {
-    // TODO: Parse startpos/FEN and apply the supplied move list.
-}
-
-void handle_go(const std::string&) {
-    // TODO: Search the current position and emit a legal bestmove.
-    // Until the chess core exists, never pretend to calculate a move.
-    std::cout << "info string search is not implemented yet\n";
-    std::cout << "bestmove 0000\n";
-}
-
-} // namespace marlin
-
-int main() {
-    std::string line;
-
-    while (std::getline(std::cin, line)) {
-        if (line == "uci") {
-            marlin::print_uci_identity();
-        } else if (line == "isready") {
-            std::cout << "readyok\n";
-        } else if (line.rfind("position ", 0) == 0) {
-            marlin::handle_position(line);
-        } else if (line.rfind("go", 0) == 0) {
-            marlin::handle_go(line);
-        } else if (line == "ucinewgame") {
-            // TODO: Reset position and search state.
-        } else if (line == "quit") {
-            break;
-        }
-    }
-
-    return 0;
-}
+int main(){std::string l;while(std::getline(std::cin,l)){if(l=="uci")std::cout<<"id name Marlin 2.0\nid author Marlin Project\nuciok\n";else if(l=="isready")std::cout<<"readyok\n";else if(l.rfind("position ",0)==0)marlin::position(l);else if(l.rfind("go",0)==0)marlin::go(l);else if(l=="ucinewgame")marlin::board=chess::Board();else if(l=="quit")break;}return 0;}
