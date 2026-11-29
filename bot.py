@@ -10,12 +10,15 @@ S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-A
 LOG=logging.getLogger("marlin");ACTIVE=set();LOCK=threading.Lock()
 def post(path):
  r=S.post(f"{API}{path}",timeout=20);r.raise_for_status();return r
-def choose(b):
+def choose(b,state):
  exe=shutil.which(ENGINE)
  if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
  if exe is None:raise RuntimeError("C++ Marlin executable missing: "+ENGINE)
- inp="uci\nisready\nposition fen "+b.fen()+f"\ngo depth {DEPTH}\nquit\n"
- r=subprocess.run([exe],input=inp,text=True,capture_output=True,timeout=45)
+ wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
+ winc=int(state.get("winc",0));binc=int(state.get("binc",0))
+ inp=("uci\nisready\nposition fen "+b.fen()+
+      f"\ngo wtime {wtime} btime {btime} winc {winc} binc {binc}\nquit\n")
+ r=subprocess.run([exe],input=inp,text=True,capture_output=True,timeout=120)
  if r.returncode:raise RuntimeError(r.stderr[-1000:])
  best=next((x.split()[1] for x in reversed(r.stdout.splitlines()) if x.startswith("bestmove ")),None)
  if not best or best=="0000":return None
@@ -45,7 +48,7 @@ def game(gid,botid):
    if color is None or n==last:continue
    last=n;b=parse(fen,moves)
    if b.turn!=color or b.is_game_over(claim_draw=True):continue
-   try:m=choose(b)
+   try:m=choose(b,st)
    except (OSError,subprocess.SubprocessError,RuntimeError) as ex:LOG.exception("C++ search failed: %s",ex);break
    if m is not None:LOG.info("Marlin plays %s",m.uci());post(f"/api/bot/game/{gid}/move/{m.uci()}")
   r.close()
