@@ -92,20 +92,140 @@ bool is_repetition(const chess::Board& b) {
 }
 
 int evaluate(const chess::Board& b) {
+    // All terms are accumulated from White's point of view, then converted
+    // to side-to-move perspective for the negamax search.
     int score = 0;
+    int pawn_files[2][8]{};
+    int bishops[2]{};
+    int non_pawn_material = 0;
+    int king_square[2] = {-1, -1};
+    int piece_count[2]{};
+
     for (int i = 0; i < 64; ++i) {
-        chess::Piece p = b.at(chess::Square(i));
+        const chess::Piece p = b.at(chess::Square(i));
         if (p == chess::Piece::NONE) continue;
         const int type = static_cast<int>(p.type());
         if (type < 0 || type > 5) continue;
-        const int file = i % 8, rank = i / 8;
-        const int relative_rank = p.color() == chess::Color::WHITE ? rank : 7 - rank;
+        const int side = p.color() == chess::Color::WHITE ? 0 : 1;
+        const int sign = side == 0 ? 1 : -1;
+        const int file = i % 8;
+        const int rank = i / 8;
+        const int rr = side == 0 ? rank : 7 - rank;
+        const int center = 6 - std::abs(3 - file) - std::abs(3 - rank);
         int value = VALUES[type];
-        if (type == 1 || type == 2)
-            value += (6 - std::abs(3 - file) - std::abs(3 - rank)) * 5;
-        if (type == 0) value += relative_rank * 7;
-        score += p.color() == chess::Color::WHITE ? value : -value;
+
+        if (type == 0) {
+            ++pawn_files[side][file];
+            value += rr * 7;
+            // Pawns are more useful when they support the centre.
+            if (file >= 2 && file <= 5) value += 5;
+        } else if (type == 1) {
+            value += center * 5;
+            non_pawn_material += VALUES[type];
+        } else if (type == 2) {
+            value += center * 3;
+            ++bishops[side];
+            non_pawn_material += VALUES[type];
+        } else if (type == 3) {
+            non_pawn_material += VALUES[type];
+            if (rr == 6) value += 18; // Rook on the seventh rank.
+        } else if (type == 4) {
+            non_pawn_material += VALUES[type];
+            value += center;
+        } else {
+            king_square[side] = i;
+        }
+
+        ++piece_count[side];
+        score += sign * value;
     }
+
+    // Pawn structure: doubled, isolated and passed pawns.
+    for (int side = 0; side < 2; ++side) {
+        const int sign = side == 0 ? 1 : -1;
+        for (int file = 0; file < 8; ++file) {
+            if (pawn_files[side][file] > 1)
+                score -= sign * 12 * (pawn_files[side][file] - 1);
+        }
+        for (int i = 0; i < 64; ++i) {
+            const chess::Piece p = b.at(chess::Square(i));
+            if (p == chess::Piece::NONE || static_cast<int>(p.type()) != 0)
+                continue;
+            if ((p.color() == chess::Color::WHITE ? 0 : 1) != side) continue;
+            const int file = i % 8, rank = i / 8;
+            const int rr = side == 0 ? rank : 7 - rank;
+            const bool left_neighbor = file > 0 && pawn_files[side][file - 1] > 0;
+            const bool right_neighbor = file < 7 && pawn_files[side][file + 1] > 0;
+            if (!left_neighbor && !right_neighbor) score -= sign * 10;
+
+            bool passed = true;
+            for (int enemy_file = std::max(0, file - 1);
+                 enemy_file <= std::min(7, file + 1) && passed; ++enemy_file) {
+                for (int enemy_rank = 0; enemy_rank < 8; ++enemy_rank) {
+                    const chess::Piece enemy = b.at(chess::Square(enemy_file + enemy_rank * 8));
+                    if (enemy != chess::Piece::NONE &&
+                        static_cast<int>(enemy.type()) == 0 &&
+                        (enemy.color() == chess::Color::WHITE ? 0 : 1) != side) {
+                        const int enemy_rr = side == 0 ? enemy_rank : 7 - enemy_rank;
+                        if (enemy_rr > rr) { passed = false; break; }
+                    }
+                }
+            }
+            if (passed) score += sign * (12 + rr * rr * 3);
+        }
+    }
+
+    // Bishop pair and rooks on open or semi-open files.
+    for (int side = 0; side < 2; ++side) {
+        const int sign = side == 0 ? 1 : -1;
+        if (bishops[side] >= 2) score += sign * 28;
+        for (int i = 0; i < 64; ++i) {
+            const chess::Piece p = b.at(chess::Square(i));
+            if (p == chess::Piece::NONE || static_cast<int>(p.type()) != 3) continue;
+            if ((p.color() == chess::Color::WHITE ? 0 : 1) != side) continue;
+            const int file = i % 8;
+            bool friendly_pawn = false, enemy_pawn = false;
+            for (int rank = 0; rank < 8; ++rank) {
+                const chess::Piece q = b.at(chess::Square(file + rank * 8));
+                if (q == chess::Piece::NONE || static_cast<int>(q.type()) != 0) continue;
+                if ((q.color() == chess::Color::WHITE ? 0 : 1) == side)
+                    friendly_pawn = true;
+                else enemy_pawn = true;
+            }
+            if (!friendly_pawn && !enemy_pawn) score += sign * 18;
+            else if (!friendly_pawn) score += sign * 10;
+        }
+    }
+
+    // Keep the king sheltered while major material remains; centralize it
+    // when the position has entered a simplified endgame.
+    const bool endgame = non_pawn_material <= 2600;
+    for (int side = 0; side < 2; ++side) {
+        if (king_square[side] < 0) continue;
+        const int sign = side == 0 ? 1 : -1;
+        const int file = king_square[side] % 8;
+        const int rank = king_square[side] / 8;
+        const int center = 6 - std::abs(3 - file) - std::abs(3 - rank);
+        if (endgame) score += sign * center * 8;
+        else {
+            const int home_rank = side == 0 ? 0 : 7;
+            const int distance = std::abs(rank - home_rank);
+            score -= sign * distance * 9;
+            const int shield_rank = side == 0 ? rank + 1 : rank - 1;
+            if (shield_rank >= 0 && shield_rank < 8) {
+                for (int df = -1; df <= 1; ++df) {
+                    const int sf = file + df;
+                    if (sf < 0 || sf > 7) continue;
+                    const chess::Piece shield = b.at(chess::Square(sf + shield_rank * 8));
+                    if (shield != chess::Piece::NONE &&
+                        static_cast<int>(shield.type()) == 0 &&
+                        (shield.color() == chess::Color::WHITE ? 0 : 1) == side)
+                        score += sign * 8;
+                }
+            }
+        }
+    }
+
     return b.sideToMove() == chess::Color::WHITE ? score : -score;
 }
 
