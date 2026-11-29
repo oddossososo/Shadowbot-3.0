@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Python handles Lichess; original C++ Marlin search chooses every move."""
+"""Python handles Lichess; original C++ Shadowbot search chooses every move."""
 import json,logging,os,shutil,subprocess,threading,time
 from pathlib import Path
 import chess, chess.polyglot, requests
@@ -9,10 +9,10 @@ if raw_token.lower().startswith("bearer "):raw_token=raw_token[7:].strip()
 TOKEN="".join(raw_token.split())
 if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Set the raw Lichess BOT token in Railway > Marlin-2.0 > Variables.")
 if any(ord(ch)<33 or ord(ch)>126 for ch in TOKEN):raise SystemExit("LICHESS_TOKEN contains invalid whitespace, non-ASCII, or control characters. Set the raw token in Railway without quotes or a Bearer prefix.")
-ENGINE=os.environ.get("MARLIN_ENGINE_PATH","build/marlin")
-BOOK=os.environ.get("MARLIN_BOOK_PATH","book.bin")
-S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Marlin-2.0 chess bot","Accept":"application/x-ndjson, application/json"})
-LOG=logging.getLogger("marlin");ACTIVE=set();LOCK=threading.Lock()
+ENGINE=os.environ.get("SHADOWBOT_ENGINE_PATH",os.environ.get("MARLIN_ENGINE_PATH","build/shadowbot"))
+BOOK=os.environ.get("SHADOWBOT_BOOK_PATH",os.environ.get("MARLIN_BOOK_PATH","book.bin"))
+S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson, application/json"})
+LOG=logging.getLogger("shadowbot");ACTIVE=set();LOCK=threading.Lock()
 def post(path):
  r=S.post(f"{API}{path}",timeout=20);r.raise_for_status();return r
 
@@ -74,7 +74,7 @@ def choose(b,state):
   pass
  exe=shutil.which(ENGINE)
  if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
- if exe is None:raise RuntimeError("C++ Marlin executable missing: "+ENGINE)
+ if exe is None:raise RuntimeError("C++ Shadowbot executable missing: "+ENGINE)
  tb_move=get_online_tablebase_move(b)
  if tb_move is not None:
   LOG.info("Lichess tablebase plays %s",tb_move.uci())
@@ -90,7 +90,7 @@ def choose(b,state):
       f"\ngo wtime {wtime} btime {btime} winc {winc} binc {binc}\nquit\n")
  r=subprocess.run([exe],input=inp,text=True,capture_output=True,timeout=120)
  if r.returncode:raise RuntimeError(r.stderr[-1000:])
- if "Polyglot book move" in r.stdout:LOG.info("Marlin used the Komodo Polyglot opening book")
+ if "Polyglot book move" in r.stdout:LOG.info("Shadowbot used the Komodo Polyglot opening book")
  best=next((x.split()[1] for x in reversed(r.stdout.splitlines()) if x.startswith("bestmove ")),None)
  if not best or best=="0000":return None
  m=chess.Move.from_uci(best)
@@ -119,7 +119,7 @@ def game(gid,botid):
    if b.turn!=color or b.is_game_over(claim_draw=True):continue
    try:m=choose(b,st)
    except (OSError,subprocess.SubprocessError,RuntimeError) as ex:LOG.exception("C++ search failed: %s",ex);break
-   if m is not None:LOG.info("Marlin plays %s",m.uci());post(f"/api/bot/game/{gid}/move/{m.uci()}")
+   if m is not None:LOG.info("Shadowbot plays %s",m.uci());post(f"/api/bot/game/{gid}/move/{m.uci()}")
   r.close()
  except (requests.RequestException,ValueError,KeyError,chess.InvalidMoveError,chess.IllegalMoveError):LOG.exception("Game stream failed")
  finally:
