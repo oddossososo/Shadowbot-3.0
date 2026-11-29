@@ -300,7 +300,7 @@ void go(const std::string& command) {
             }
             for (const auto& move : legal) {
                 if (time_up()) break;
-                board.makeMove(move);
+                make_move(board, move);
                 int score;
                 if (best == -INF) {
                     score = -search(board, depth - 1, -beta, -a, 1, true);
@@ -309,7 +309,7 @@ void go(const std::string& command) {
                     if (!stopped && score > a && score < beta)
                         score = -search(board, depth - 1, -beta, -a, 1, true);
                 }
-                board.unmakeMove(move);
+                unmake_move(board, move);
                 if (stopped) break;
                 if (score > best) {
                     best = score;
