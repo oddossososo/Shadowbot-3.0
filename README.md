@@ -1,8 +1,8 @@
-# Marlin 2.0
+# Shadowbot 3.0
 
-Marlin is an original chess-engine project built from the ground up. The goal is to develop a highly competitive engine through sound chess engineering, careful testing, and original evaluation methods.
+Shadowbot is an original chess-engine project built from the ground up. The goal is to develop a highly competitive engine through sound chess engineering, careful testing, and original evaluation methods.
 
-**Marlin does not copy Stockfish.** External engines may be used as opponents or training teachers where appropriate; Marlin's code, architecture, and evaluation remain independently designed.
+**Shadowbot does not copy Stockfish.** External engines may be used as opponents or training teachers where appropriate; Shadowbot's code, architecture, and evaluation remain independently designed.
 
 ## Principles
 - Correctness before strength: legal move generation, make/unmake, and perft tests come first.
@@ -13,13 +13,13 @@ Marlin is an original chess-engine project built from the ground up. The goal is
 ## Planned architecture
 - Core: board representation, FEN, attacks, legal move generation, make/unmake.
 - Search: iterative deepening, negamax alpha-beta, quiescence, transposition table, move ordering, and selective search.
-- Evaluation: material, piece-square terms, pawn structure, king safety, mobility, and eventually a Marlin-trained neural evaluator.
+- Evaluation: material, piece-square terms, pawn structure, king safety, mobility, and eventually a Shadowbot-trained neural evaluator.
 - Protocol: UCI for compatibility with chess GUIs and tournament tools.
 - Build targets: native C++ first; WebAssembly after the core is stable.
 - Testing: perft, tactical suites, fixed-position tests, and statistically meaningful match testing.
 
 ## Status
-Marlin currently uses the pinned chess-library dependency for legal move generation and board operations, with original C++ evaluation and search code. The search now includes iterative deepening up to 64 plies, PVS, aspiration windows, basic check extensions, quiescence, a configurable 1–1024 MB transposition table (64 MB default), twofold search repetition detection, 50-move and insufficient-material draw handling, and clock-managed move budgeting. Evaluation remains material plus simple piece-square terms. This is an early development engine; no playing strength rating has been measured yet.
+Shadowbot currently uses the pinned chess-library dependency for legal move generation and board operations, with original C++ evaluation and search code. The search now includes iterative deepening up to 64 plies, PVS, aspiration windows, basic check extensions, quiescence, a configurable 1–1024 MB transposition table (64 MB default), twofold search repetition detection, 50-move and insufficient-material draw handling, and clock-managed move budgeting. Evaluation remains material plus simple piece-square terms. This is an early development engine; no playing strength rating has been measured yet.
 
 See the [original-engine roadmap toward 2500 Elo](docs/ROADMAP_2500.md), [general roadmap](docs/ROADMAP.md), and [Lichess bot setup](docs/LICHESS_BOT.md).
 
@@ -33,7 +33,7 @@ cmake --build build --config Release
 
 ## Polyglot opening book
 
-Marlin supports standard Polyglot `.bin` opening books. During CMake configuration,
+Shadowbot supports standard Polyglot `.bin` opening books. During CMake configuration,
 it downloads the compact `gm2001.bin` book from the public
 [`donna_opening_books` collection](https://github.com/michaeldv/donna_opening_books)
 if `book.bin` is not already present. The book is attributed to Oliver Deville
