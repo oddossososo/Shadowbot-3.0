@@ -15,7 +15,7 @@
 #include "chess.hpp"
 #include "polyglot_random.h"
 
-namespace marlin {
+namespace shadowbot {
 constexpr int MATE = 30000;
 constexpr int INF = 32000;
 constexpr int MAX_PLY = 64;
@@ -27,10 +27,10 @@ std::chrono::steady_clock::time_point hard_deadline, soft_deadline;
 bool use_deadline = false;
 int move_overhead_ms = 250;
 bool own_book = true;
-#ifndef MARLIN_DEFAULT_BOOK_PATH
-#define MARLIN_DEFAULT_BOOK_PATH "book.bin"
+#ifndef SHADOWBOT_DEFAULT_BOOK_PATH
+#define SHADOWBOT_DEFAULT_BOOK_PATH "book.bin"
 #endif
-std::string book_file = MARLIN_DEFAULT_BOOK_PATH;
+std::string book_file = SHADOWBOT_DEFAULT_BOOK_PATH;
 struct PolyglotEntry { std::uint64_t key; std::uint16_t move, weight; };
 std::vector<PolyglotEntry> opening_book;
 std::mt19937_64 book_rng{std::random_device{}()};
@@ -758,52 +758,52 @@ void go(const std::string& command) {
 }
 
 int main() {
-    marlin::resize_hash(64);
-    marlin::load_book(marlin::book_file);
-    marlin::hash_history.push_back(marlin::board.hash());
+    shadowbot::resize_hash(64);
+    shadowbot::load_book(shadowbot::book_file);
+    shadowbot::hash_history.push_back(shadowbot::board.hash());
     std::string line;
     while (std::getline(std::cin, line)) {
         if (line == "uci") {
-            std::cout << "id name Marlin 2.0\nid author Marlin Project\n"
+            std::cout << "id name Shadowbot 2.0\nid author Shadowbot Project\n"
                       << "option name Hash type spin default 64 min 1 max 1024\n"
                       << "option name OwnBook type check default true\n"
-                      << "option name BookFile type string default " << marlin::book_file << "\n"
+                      << "option name BookFile type string default " << shadowbot::book_file << "\n"
                       << "option name Move Overhead type spin default 250 min 0 max 1000\n"
                       << "uciok\n";
         } else if (line == "isready") {
             std::cout << "readyok\n";
         } else if(line.rfind("setoption name OwnBook value ",0)==0) {
             const std::string v=line.substr(std::string("setoption name OwnBook value ").size());
-            marlin::own_book=(v=="true"||v=="1");
+            shadowbot::own_book=(v=="true"||v=="1");
         } else if(line.rfind("setoption name BookFile value ",0)==0) {
-            marlin::book_file=line.substr(std::string("setoption name BookFile value ").size());
-            const bool ok=marlin::load_book(marlin::book_file);
+            shadowbot::book_file=line.substr(std::string("setoption name BookFile value ").size());
+            const bool ok=shadowbot::load_book(shadowbot::book_file);
             std::cout<<"info string Polyglot book "<<(ok?"loaded":"not loaded")<<"\n";
         } else if(line.rfind("setoption name Move Overhead value ",0)==0) {
-            try { marlin::move_overhead_ms=std::clamp(std::stoi(line.substr(std::string("setoption name Move Overhead value ").size())),0,1000); }
+            try { shadowbot::move_overhead_ms=std::clamp(std::stoi(line.substr(std::string("setoption name Move Overhead value ").size())),0,1000); }
             catch(...) { std::cout<<"info string invalid Move Overhead value\n"; }
         } else if (line.rfind("setoption name Hash value ", 0) == 0) {
             try {
                 std::istringstream option(line.substr(std::string("setoption name Hash value ").size()));
                 std::size_t value = 64;
                 option >> value;
-                marlin::resize_hash(value);
+                shadowbot::resize_hash(value);
             } catch (...) {
                 std::cout << "info string invalid Hash value\n";
             }
         } else if (line.rfind("position ", 0) == 0) {
-            marlin::set_position(line);
+            shadowbot::set_position(line);
         } else if (line.rfind("go", 0) == 0) {
-            marlin::go(line);
+            shadowbot::go(line);
         } else if (line == "ucinewgame") {
-            marlin::board = chess::Board();
-            marlin::hash_history.clear();
-            marlin::hash_history.push_back(marlin::board.hash());
-            std::fill(marlin::transposition_table.begin(), marlin::transposition_table.end(), marlin::TTEntry{});
-            marlin::killer_moves = {};
-            marlin::counter_moves = {};
-            marlin::history_scores = {};
-            marlin::previous_moves = {};
+            shadowbot::board = chess::Board();
+            shadowbot::hash_history.clear();
+            shadowbot::hash_history.push_back(shadowbot::board.hash());
+            std::fill(shadowbot::transposition_table.begin(), shadowbot::transposition_table.end(), shadowbot::TTEntry{});
+            shadowbot::killer_moves = {};
+            shadowbot::counter_moves = {};
+            shadowbot::history_scores = {};
+            shadowbot::previous_moves = {};
         } else if (line == "quit") {
             break;
         }
