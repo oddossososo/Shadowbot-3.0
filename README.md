@@ -19,7 +19,7 @@ Marlin is an original chess-engine project built from the ground up. The goal is
 - Testing: perft, tactical suites, fixed-position tests, and statistically meaningful match testing.
 
 ## Status
-Marlin currently uses the pinned chess-library dependency for legal move generation and board operations, with original C++ evaluation and search code. The search now includes iterative deepening, PVS, aspiration windows, basic check extensions, quiescence, and clock-based move budgeting. This is an early development engine; no playing strength rating has been measured yet.
+Marlin currently uses the pinned chess-library dependency for legal move generation and board operations, with original C++ evaluation and search code. The search now includes iterative deepening up to 64 plies, PVS, aspiration windows, basic check extensions, quiescence, a configurable 1–1024 MB transposition table (64 MB default), twofold search repetition detection, 50-move and insufficient-material draw handling, and clock-managed move budgeting. Evaluation remains material plus simple piece-square terms. This is an early development engine; no playing strength rating has been measured yet.
 
 See the [original-engine roadmap toward 2500 Elo](docs/ROADMAP_2500.md), [general roadmap](docs/ROADMAP.md), and [Lichess bot setup](docs/LICHESS_BOT.md).
 
