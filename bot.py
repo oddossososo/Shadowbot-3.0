@@ -1,207 +1,73 @@
 #!/usr/bin/env python3
-"""Marlin Lichess bot: early, original material-search prototype.
-
-This is a deliberately simple legal-move engine while the C++ search core is
-being built. It is not a Stockfish wrapper and makes no strength claims.
-"""
-import json
-import logging
-import os
-import random
-import threading
-import time
-from typing import Optional
-
-import chess
-import requests
-
-API = "https://lichess.org"
-TOKEN = os.environ.get("LICHESS_TOKEN")
-if not TOKEN:
-    raise SystemExit("LICHESS_TOKEN is missing. Set it as an environment variable.")
-
-SESSION = requests.Session()
-SESSION.headers.update({
-    "Authorization": f"Bearer {TOKEN}",
-    "User-Agent": "Marlin-2.0 chess bot (original project)",
-})
-LOG = logging.getLogger("marlin")
-PIECE_VALUE = {
-    chess.PAWN: 100, chess.KNIGHT: 320, chess.BISHOP: 335,
-    chess.ROOK: 500, chess.QUEEN: 900, chess.KING: 0,
-}
-ACTIVE_GAMES = set()
-ACTIVE_LOCK = threading.Lock()
-
-
-def api_post(path: str):
-    response = SESSION.post(f"{API}{path}", timeout=20)
-    response.raise_for_status()
-    return response
-
-
-def evaluate(board: chess.Board, perspective: bool) -> int:
-    """Small original material + centralisation + pawn-advance evaluation."""
-    if board.is_checkmate():
-        return -100_000 if board.turn == perspective else 100_000
-    if board.is_stalemate() or board.is_insufficient_material() or board.can_claim_draw():
-        return 0
-
-    score = 0
-    for square, piece in board.piece_map().items():
-        sign = 1 if piece.color == perspective else -1
-        score += sign * PIECE_VALUE[piece.piece_type]
-        file_, rank = chess.square_file(square), chess.square_rank(square)
-        relative_rank = rank if piece.color == chess.WHITE else 7 - rank
-        # Small centre bonus for knights/bishops and advancement bonus for pawns.
-        if piece.piece_type in (chess.KNIGHT, chess.BISHOP):
-            score += sign * (6 - abs(3.5 - file_) - abs(3.5 - rank)) * 5
-        elif piece.piece_type == chess.PAWN:
-            score += sign * relative_rank * 7
-    return int(score)
-
-
-def choose_move(board: chess.Board) -> Optional[chess.Move]:
-    """Two-ply minimax with alpha-beta pruning; intentionally modest for now."""
-    legal = list(board.legal_moves)
-    if not legal:
-        return None
-    random.shuffle(legal)
-    root_color = board.turn
-    best_move, best_score = legal[0], -10**9
-    alpha, beta = -10**9, 10**9
-
-    for move in legal:
-        board.push(move)
-        if board.is_game_over(claim_draw=True):
-            score = evaluate(board, root_color)
-        else:
-            replies = list(board.legal_moves)
-            if not replies:
-                score = evaluate(board, root_color)
-            else:
-                score = 10**9
-                for reply in replies:
-                    board.push(reply)
-                    score = min(score, evaluate(board, root_color))
-                    board.pop()
-                    if score <= alpha:
-                        break
-        board.pop()
-        if score > best_score:
-            best_score, best_move = score, move
-        alpha = max(alpha, best_score)
-    return best_move
-
-
-def parse_board(initial_fen: str, moves_text: str) -> chess.Board:
-    board = chess.Board() if initial_fen in ("", "startpos") else chess.Board(initial_fen)
-    for uci in moves_text.split():
-        board.push_uci(uci)
-    return board
-
-
-def play_game(game_id: str, bot_id: str):
-    with ACTIVE_LOCK:
-        if game_id in ACTIVE_GAMES:
-            return
-        ACTIVE_GAMES.add(game_id)
-    try:
-        LOG.info("Watching game %s", game_id)
-        response = SESSION.get(
-            f"{API}/api/bot/game/stream/{game_id}", stream=True, timeout=(20, 90)
-        )
-        response.raise_for_status()
-        initial_fen = "startpos"
-        bot_color = None
-        last_move_count = -1
-
-        for raw in response.iter_lines(decode_unicode=True):
-            if not raw:
-                continue
-            event = json.loads(raw)
-            if event.get("type") == "gameFull":
-                initial_fen = event.get("initialFen", "startpos")
-                white = (event.get("white") or {}).get("id", "").lower()
-                bot_color = chess.WHITE if white == bot_id.lower() else chess.BLACK
-                state = event.get("state", {})
-            elif event.get("type") == "gameState":
-                state = event
-            else:
-                continue
-
-            if state.get("status") not in (None, "started"):
-                LOG.info("Game %s ended: %s", game_id, state.get("status"))
-                break
-
-            moves_text = state.get("moves", "")
-            move_count = len(moves_text.split())
-            if bot_color is None or move_count == last_move_count:
-                continue
-            last_move_count = move_count
-
-            board = parse_board(initial_fen, moves_text)
-            if board.turn != bot_color or board.is_game_over(claim_draw=True):
-                continue
-
-            move = choose_move(board)
-            if move is None:
-                continue
-            LOG.info("Game %s: playing %s", game_id, move.uci())
-            api_post(f"/api/bot/game/{game_id}/move/{move.uci()}")
-
-        response.close()
-    except requests.RequestException as exc:
-        LOG.exception("Network/API error in game %s: %s", game_id, exc)
-    except (ValueError, KeyError, chess.InvalidMoveError, chess.IllegalMoveError) as exc:
-        LOG.exception("Could not process game %s: %s", game_id, exc)
-    finally:
-        with ACTIVE_LOCK:
-            ACTIVE_GAMES.discard(game_id)
-
-
+"""Python handles Lichess; original C++ Marlin search chooses every move."""
+import json,logging,os,shutil,subprocess,threading,time
+from pathlib import Path
+import chess,requests
+API="https://lichess.org";TOKEN=os.environ.get("LICHESS_TOKEN")
+if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing.")
+ENGINE=os.environ.get("MARLIN_ENGINE_PATH","build/marlin");DEPTH=max(1,min(8,int(os.environ.get("MARLIN_DEPTH","4"))))
+S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Marlin-2.0 chess bot"})
+LOG=logging.getLogger("marlin");ACTIVE=set();LOCK=threading.Lock()
+def post(path):
+ r=S.post(f"{API}{path}",timeout=20);r.raise_for_status();return r
+def choose(b):
+ exe=shutil.which(ENGINE)
+ if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
+ if exe is None:raise RuntimeError("C++ Marlin executable missing: "+ENGINE)
+ inp="uci\nisready\nposition fen "+b.fen()+f"\ngo depth {DEPTH}\nquit\n"
+ r=subprocess.run([exe],input=inp,text=True,capture_output=True,timeout=45)
+ if r.returncode:raise RuntimeError(r.stderr[-1000:])
+ best=next((x.split()[1] for x in reversed(r.stdout.splitlines()) if x.startswith("bestmove ")),None)
+ if not best or best=="0000":return None
+ m=chess.Move.from_uci(best)
+ if m not in b.legal_moves:raise RuntimeError("C++ returned illegal move "+best)
+ return m
+def parse(fen,moves):
+ b=chess.Board() if fen in ("","startpos") else chess.Board(fen)
+ for u in moves.split():b.push_uci(u)
+ return b
+def game(gid,botid):
+ with LOCK:
+  if gid in ACTIVE:return
+  ACTIVE.add(gid)
+ try:
+  r=S.get(f"{API}/api/bot/game/stream/{gid}",stream=True,timeout=(20,90));r.raise_for_status()
+  fen="startpos";color=None;last=-1
+  for raw in r.iter_lines(decode_unicode=True):
+   if not raw:continue
+   e=json.loads(raw)
+   if e.get("type")=="gameFull":
+    fen=e.get("initialFen","startpos");w=(e.get("white") or {}).get("id","").lower();color=chess.WHITE if w==botid.lower() else chess.BLACK;st=e.get("state",{})
+   elif e.get("type")=="gameState":st=e
+   else:continue
+   if st.get("status") not in (None,"started"):break
+   moves=st.get("moves","");n=len(moves.split())
+   if color is None or n==last:continue
+   last=n;b=parse(fen,moves)
+   if b.turn!=color or b.is_game_over(claim_draw=True):continue
+   try:m=choose(b)
+   except (OSError,subprocess.SubprocessError,RuntimeError) as ex:LOG.exception("C++ search failed: %s",ex);break
+   if m is not None:LOG.info("Marlin plays %s",m.uci());post(f"/api/bot/game/{gid}/move/{m.uci()}")
+  r.close()
+ except (requests.RequestException,ValueError,KeyError,chess.InvalidMoveError,chess.IllegalMoveError):LOG.exception("Game stream failed")
+ finally:
+  with LOCK:ACTIVE.discard(gid)
 def main():
-    profile = SESSION.get(f"{API}/api/account", timeout=20)
-    profile.raise_for_status()
-    account = profile.json()
-    bot_id = account["id"]
-    LOG.info("Marlin connected as %s", account.get("username", bot_id))
-
-    while True:
-        try:
-            with SESSION.get(f"{API}/api/stream/event", stream=True, timeout=(20, 90)) as stream:
-                for raw in stream.iter_lines(decode_unicode=True):
-                    if not raw:
-                        continue
-                    event = json.loads(raw)
-                    kind = event.get("type")
-                    if kind == "challenge":
-                        challenge = event.get("challenge", {})
-                        challenge_id = challenge.get("id")
-                        variant = (challenge.get("variant") or {}).get("key")
-                        rated = challenge.get("rated", True)
-                        clock = challenge.get("timeControl") or {}
-                        base_seconds = clock.get("limit") or 0
-                        if variant == "standard" and not rated and base_seconds >= 60:
-                            LOG.info("Accepting casual standard challenge %s", challenge_id)
-                            api_post(f"/api/challenge/{challenge_id}/accept")
-                        elif challenge_id:
-                            LOG.info("Declining unsupported challenge %s", challenge_id)
-                            api_post(f"/api/challenge/{challenge_id}/decline")
-                    elif kind == "gameStart":
-                        game_id = (event.get("game") or {}).get("id")
-                        if game_id:
-                            threading.Thread(
-                                target=play_game, args=(game_id, bot_id), daemon=True
-                            ).start()
-        except (requests.RequestException, json.JSONDecodeError) as exc:
-            LOG.warning("Event stream disconnected: %s; reconnecting shortly", exc)
-            time.sleep(5)
-
-
-if __name__ == "__main__":
-    logging.basicConfig(
-        level=os.environ.get("LOG_LEVEL", "INFO"),
-        format="%(asctime)s %(levelname)s %(message)s",
-    )
-    main()
+ p=S.get(f"{API}/api/account",timeout=20);p.raise_for_status();a=p.json();bid=a["id"]
+ LOG.info("Marlin online as %s; engine=%s depth=%s",a.get("username",bid),ENGINE,DEPTH)
+ while True:
+  try:
+   with S.get(f"{API}/api/stream/event",stream=True,timeout=(20,90)) as stream:
+    for raw in stream.iter_lines(decode_unicode=True):
+     if not raw:continue
+     e=json.loads(raw);k=e.get("type")
+     if k=="challenge":
+      c=e.get("challenge",{});cid=c.get("id");tc=c.get("timeControl") or {}
+      if (c.get("variant") or {}).get("key")=="standard" and not c.get("rated",True) and (tc.get("limit") or 0)>=60:post(f"/api/challenge/{cid}/accept")
+      elif cid:post(f"/api/challenge/{cid}/decline")
+     elif k=="gameStart":
+      gid=(e.get("game") or {}).get("id")
+      if gid:threading.Thread(target=game,args=(gid,bid),daemon=True).start()
+  except (requests.RequestException,json.JSONDecodeError) as ex:LOG.warning("Event stream disconnected: %s",ex);time.sleep(5)
+if __name__=="__main__":
+ logging.basicConfig(level=os.environ.get("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(message)s");main()
