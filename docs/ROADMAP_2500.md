@@ -1,4 +1,4 @@
-# Marlin 2.0: Roadmap to a 2500+ Elo Engine
+# Shadowbot 2.0: Roadmap to a 2500+ Elo Engine
 
 This is a development target, not an Elo guarantee. Elo is only meaningful after reproducible games against engines with known ratings under controlled conditions.
 
