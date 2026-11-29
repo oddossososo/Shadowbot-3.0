@@ -1,0 +1,31 @@
+name: Transfer Lichess token to Railway
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Railway CLI
+        run: npm install --global @railway/cli
+      - name: Link Railway project
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: railway link --project "trustworthy-amazement" --environment "production" --service "Marlin-2.0" --json
+      - name: Copy Lichess token into Railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
+        shell: bash
+        run: |
+          set +x
+          if [ -z "${RAILWAY_TOKEN:-}" ]; then
+            echo "RAILWAY_TOKEN secret is missing."
+            exit 1
+          fi
+          if [ -z "${LICHESS_TOKEN:-}" ]; then
+            echo "LICHESS_TOKEN secret is missing."
+            exit 1
+          fi
+          printf '%s' "$LICHESS_TOKEN" | railway variable set LICHESS_TOKEN --stdin --service "Marlin-2.0" --environment "production"
