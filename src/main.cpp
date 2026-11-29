@@ -99,7 +99,6 @@ int evaluate(const chess::Board& b) {
     int bishops[2]{};
     int non_pawn_material = 0;
     int king_square[2] = {-1, -1};
-    int piece_count[2]{};
 
     for (int i = 0; i < 64; ++i) {
         const chess::Piece p = b.at(chess::Square(i));
@@ -136,7 +135,6 @@ int evaluate(const chess::Board& b) {
             king_square[side] = i;
         }
 
-        ++piece_count[side];
         score += sign * value;
     }
 
