@@ -239,7 +239,7 @@ void set_position(const std::string& command) {
 }
 
 void go(const std::string& command) {
-    int max_depth = MAX_PLY - 1;
+    int max_depth = MAX_PLY;
     bool depth_limited = false;
     bool infinite = false;
     int move_time = -1;
@@ -255,7 +255,7 @@ void go(const std::string& command) {
         else if (token == "winc") input >> winc;
         else if (token == "binc") input >> binc;
     }
-    max_depth = std::clamp(max_depth, 1, MAX_PLY - 1);
+    max_depth = std::clamp(max_depth, 1, MAX_PLY);
     int budget = move_time;
     if (budget < 0 && !depth_limited && !infinite) {
         const int remaining = board.sideToMove() == chess::Color::WHITE ? wtime : btime;
