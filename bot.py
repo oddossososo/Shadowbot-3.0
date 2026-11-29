@@ -162,10 +162,14 @@ def game(gid,botid):
     if st.get("status") not in (None,"started"):
      LOG.info("Game ended: game=%s status=%s",gid,st.get("status"))
      winner=st.get("winner")
-     result=("draw" if winner is None else
-             "win" if (winner=="white")==(color==chess.WHITE) else "loss")
-     try:record_game(training_positions,result)
-     except Exception:LOG.exception("Could not save completed-game learning data")
+     result=("draw" if winner is None and st.get("status")=="draw" else
+             "win" if winner is not None and (winner=="white")==(color==chess.WHITE) else
+             "loss" if winner is not None else None)
+     if result is not None:
+      try:record_game(training_positions,result)
+      except Exception:LOG.exception("Could not save completed-game learning data")
+     else:
+      LOG.info("Not training from game without a decisive/draw result: %s",st.get("status"))
      break
     moves=st.get("moves","")
     n=len(moves.split())
