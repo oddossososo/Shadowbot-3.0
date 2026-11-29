@@ -18,7 +18,12 @@ jobs:
         run: cmake --build build --config Release --parallel 2
       - name: UCI smoke test
         run: |
-          printf 'uci\nisready\nposition startpos\ngo depth 2\nquit\n' | build/marlin | tee engine-output.txt
+          printf 'uci\nisready\nucinewgame\nposition startpos\ngo movetime 500\nsetoption name Hash value 32\nquit\n' | build/marlin | tee engine-output.txt
           grep -q '^uciok$' engine-output.txt
           grep -q '^readyok$' engine-output.txt
-          grep -q '^bestmove [a-h][1-8][a-h][1-8]' engine-output.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' engine-output.txt
+      - name: Repetition-history search test
+        run: |
+          printf 'uci\nisready\nposition startpos moves g1f3 g8f6 f3g1 f6g8\ngo depth 3\nquit\n' | build/marlin | tee repetition-output.txt
+          grep -q '^uciok$' repetition-output.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' repetition-output.txt
