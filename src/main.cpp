@@ -68,12 +68,12 @@ void tt_store(std::uint64_t key, int depth, int score, int ply, std::uint8_t fla
 }
 std::vector<std::uint64_t> hash_history;
 inline void make_move(chess::Board& b, chess::Move move) {
-    make_move(b, move);
+    b.makeMove(move);
     hash_history.push_back(b.hash());
 }
 inline void unmake_move(chess::Board& b, chess::Move move) {
     if (!hash_history.empty()) hash_history.pop_back();
-    unmake_move(b, move);
+    b.unmakeMove(move);
 }
 bool is_repetition(const chess::Board& b) {
     if (hash_history.size() < 3) return false;
@@ -117,6 +117,7 @@ inline bool time_up() {
 
 int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     ++nodes;
+    if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return 0;
     if (time_up()) return evaluate(b);
     const bool in_check = b.inCheck();
     const int stand_pat = evaluate(b);
@@ -347,6 +348,8 @@ void go(const std::string& command) {
 }
 
 int main() {
+    marlin::resize_hash(64);
+    marlin::hash_history.push_back(marlin::board.hash());
     std::string line;
     while (std::getline(std::cin, line)) {
         if (line == "uci") {
@@ -355,7 +358,9 @@ int main() {
             std::cout << "readyok\n";
         } else if (line.rfind("setoption name Hash value ", 0) == 0) {
             try {
-                const auto value = static_cast<std::size_t>(std::stoul(line.substr(26)));
+                std::istringstream option(line.substr(std::string("setoption name Hash value ").size()));
+                std::size_t value = 64;
+                option >> value;
                 marlin::resize_hash(value);
             } catch (...) {
                 std::cout << "info string invalid Hash value\n";
