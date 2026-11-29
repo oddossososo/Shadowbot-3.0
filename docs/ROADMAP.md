@@ -1,4 +1,4 @@
-# Marlin 2.0 Roadmap
+# Shadowbot 2.0 Roadmap
 
 ## M0 — Reliable foundation
 - [x] Establish an original project structure and C++20 build.
@@ -23,7 +23,7 @@
 ## M3 — Original evaluation
 - [ ] Build a documented handcrafted evaluation.
 - [ ] Add position and tactical regression suites.
-- [ ] Design a Marlin-specific neural evaluation format and inference path.
+- [ ] Design a Shadowbot-specific neural evaluation format and inference path.
 - [ ] Train on curated data and validate by match results.
 
 ## M4 — Strength and release engineering
