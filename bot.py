@@ -76,14 +76,6 @@ def choose(b,state):
   if opening_move is not None and opening_move in b.legal_moves:
    LOG.info("Forced opening move: %s",opening_move.uci())
    return opening_move
- # Reuse a move only when repeated completed games show it performs well.
- # Tablebases remain the highest priority in solved endgames.
- if len(b.move_stack) < 40:
-  learned_move=suggest_move(b)
-  if learned_move is not None:
-   LOG.info("Learned move from completed-game results: %s",learned_move.uci())
-   return learned_move
-
  # Priority 1 in true Syzygy endgames: tablebase results are exact, so they
  # override both the opening book and normal engine search.
  if b.occupied.bit_count() <= 7:
@@ -91,6 +83,14 @@ def choose(b,state):
   if tb_move is not None:
    LOG.info("Syzygy tablebase (endgame priority 1) plays %s",tb_move.uci())
    return tb_move
+
+ # Reuse a move only when repeated completed games show it performs well.
+ # Tablebases remain the highest priority in solved endgames.
+ if len(b.move_stack) < 40:
+  learned_move=suggest_move(b)
+  if learned_move is not None:
+   LOG.info("Learned move from completed-game results: %s",learned_move.uci())
+   return learned_move
 
  # Priority 1 in the opening: use Komodo's Polyglot book before engine
  # search. Keep it out of tablebase endgames, where Syzygy has priority.
