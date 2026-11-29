@@ -25,7 +25,7 @@ COPY src/ ./src/
 RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build --config Release --parallel 2
 
-COPY bot.py .
+COPY bot.py learning.py .
 ENV SHADOWBOT_ENGINE_PATH=/app/build/shadowbot
 ENV SHADOWBOT_BOOK_PATH=/app/book.bin
 
