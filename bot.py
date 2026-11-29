@@ -171,8 +171,8 @@ def game(gid,botid):
   with LOCK:ACTIVE.discard(gid)
 CHALLENGE_USER=os.environ.get("SHADOWBOT_CHALLENGE_USER","Maia9").strip()
 CHALLENGE_INTERVAL=max(60,int(os.environ.get("SHADOWBOT_CHALLENGE_INTERVAL_SECONDS","1800")))
-CHALLENGE_CLOCK=max(60,int(os.environ.get("SHADOWBOT_CHALLENGE_CLOCK_SECONDS","300")))
-CHALLENGE_INCREMENT=max(0,int(os.environ.get("SHADOWBOT_CHALLENGE_INCREMENT_SECONDS","3")))
+CHALLENGE_CLOCK=max(60,int(os.environ.get("SHADOWBOT_CHALLENGE_CLOCK_SECONDS","900")))
+CHALLENGE_INCREMENT=max(0,int(os.environ.get("SHADOWBOT_CHALLENGE_INCREMENT_SECONDS","10")))
 
 def challenge_scheduler(botid):
  # Wait one full interval after startup, then challenge on a 30-minute cadence.
