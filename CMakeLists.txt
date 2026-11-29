@@ -16,3 +16,17 @@ target_compile_options(marlin PRIVATE
 )
 target_link_options(marlin PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-flto>)
 enable_testing()
+set(MARLIN_BOOK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/book.bin")
+if(NOT EXISTS "${MARLIN_BOOK_PATH}")
+    file(DOWNLOAD
+        "https://raw.githubusercontent.com/michaeldv/donna_opening_books/master/gm2001.bin"
+        "${MARLIN_BOOK_PATH}"
+        STATUS MARLIN_BOOK_DOWNLOAD_STATUS
+        TLS_VERIFY ON
+    )
+    list(GET MARLIN_BOOK_DOWNLOAD_STATUS 0 MARLIN_BOOK_DOWNLOAD_CODE)
+    if(NOT MARLIN_BOOK_DOWNLOAD_CODE EQUAL 0)
+        message(WARNING "Could not download default Polyglot book: ${MARLIN_BOOK_DOWNLOAD_STATUS}")
+    endif()
+endif()
+target_compile_definitions(marlin PRIVATE MARLIN_DEFAULT_BOOK_PATH="${MARLIN_BOOK_PATH}")
