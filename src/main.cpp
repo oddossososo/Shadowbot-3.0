@@ -143,7 +143,7 @@ std::uint64_t polyglot_hash(const chess::Board& b) {
         const chess::Piece p=b.at(chess::Square(sq));
         if(p==chess::Piece::NONE) continue;
         const int type=static_cast<int>(p.type());
-        const int color=p.color()==chess::Color::WHITE?1:0;
+        const int color=p.color()==chess::Color::WHITE?0:1;
         key^=POLYGLOT_RANDOM[64*(type*2+color)+sq];
     }
     const auto rights=b.castlingRights();
@@ -176,18 +176,41 @@ std::uint64_t read_be64(const unsigned char* p) {
     std::uint64_t v=0; for(int i=0;i<8;++i) v=(v<<8)|p[i]; return v;
 }
 bool load_book(const std::string& path) {
-    std::ifstream f(path,std::ios::binary);
-    if(!f){opening_book.clear();return false;}
-    f.seekg(0,std::ios::end); const std::streamoff n=f.tellg();
-    if(n<=0||n%16!=0){opening_book.clear();return false;}
-    f.seekg(0,std::ios::beg);
+    // A missing, malformed, or unreasonably large book must never prevent
+    // the engine from starting. Keep the old book only on a successful load.
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+
+    f.seekg(0, std::ios::end);
+    const std::streamoff n = f.tellg();
+    constexpr std::streamoff ENTRY_BYTES = 16;
+    constexpr std::streamoff MAX_BOOK_BYTES = 256LL * 1024 * 1024;
+    if (n < ENTRY_BYTES || n % ENTRY_BYTES != 0 || n > MAX_BOOK_BYTES)
+        return false;
+
+    f.seekg(0, std::ios::beg);
     std::vector<unsigned char> data(static_cast<std::size_t>(n));
-    if(!f.read(reinterpret_cast<char*>(data.data()),n)){opening_book.clear();return false;}
-    std::vector<PolyglotEntry> entries; entries.reserve(data.size()/16);
-    for(std::size_t i=0;i<data.size();i+=16)
-        entries.push_back({read_be64(data.data()+i),read_be16(data.data()+i+8),read_be16(data.data()+i+10)});
-    std::stable_sort(entries.begin(),entries.end(),[](const auto&a,const auto&b){return a.key<b.key;});
-    opening_book.swap(entries); return !opening_book.empty();
+    if (!f.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(n)))
+        return false;
+
+    std::vector<PolyglotEntry> entries;
+    entries.reserve(data.size() / ENTRY_BYTES);
+    bool has_weighted_entry = false;
+    for (std::size_t i = 0; i < data.size(); i += ENTRY_BYTES) {
+        const auto weight = read_be16(data.data() + i + 10);
+        has_weighted_entry |= weight != 0;
+        entries.push_back({
+            read_be64(data.data() + i),
+            read_be16(data.data() + i + 8),
+            weight
+        });
+    }
+    if (!has_weighted_entry) return false;
+
+    std::stable_sort(entries.begin(), entries.end(),
+        [](const auto& a, const auto& b) { return a.key < b.key; });
+    opening_book.swap(entries);
+    return true;
 }
 bool decode_book_move(std::uint16_t raw,const chess::Movelist& legal,chess::Move& out) {
     const int to=raw&63, from=(raw>>6)&63, promo=(raw>>12)&7;
