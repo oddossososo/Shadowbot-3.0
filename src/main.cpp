@@ -121,7 +121,7 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     if (time_up()) return evaluate(b);
     const bool in_check = b.inCheck();
     const int stand_pat = evaluate(b);
-    if (ply >= MAX_PLY - 1) return stand_pat;
+    if (ply >= MAX_PLY) return stand_pat;
     if (!in_check) {
         if (stand_pat >= beta) return stand_pat;
         if (stand_pat > alpha) alpha = stand_pat;
@@ -146,7 +146,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     ++nodes;
     if (time_up()) return evaluate(b);
     if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return 0;
-    if (ply >= MAX_PLY - 1) return evaluate(b);
+    if (ply >= MAX_PLY) return evaluate(b);
 
     const int alpha_original = alpha;
     const std::uint64_t key = b.hash();
