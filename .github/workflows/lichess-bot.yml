@@ -1,0 +1,35 @@
+name: Marlin Lichess Bot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marlin-lichess-bot
+  cancel-in-progress: false
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Check out Marlin
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install bot dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Start Marlin
+        env:
+          LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
+          LOG_LEVEL: INFO
+        run: python bot.py
