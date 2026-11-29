@@ -7,7 +7,7 @@ API="https://lichess.org"
 raw_token=(os.environ.get("LICHESS_TOKEN") or "").strip()
 if raw_token.lower().startswith("bearer "):raw_token=raw_token[7:]
 TOKEN="".join(raw_token.split())
-if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Check the GitHub Actions secret.")
+if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Add it as a service environment variable in your hosting provider.")
 if any(ord(ch)<33 or ord(ch)>126 for ch in TOKEN):raise SystemExit("LICHESS_TOKEN contains invalid non-ASCII or control characters. Replace the GitHub secret with the raw Lichess BOT token, without quotes or a Bearer prefix.")
 ENGINE=os.environ.get("MARLIN_ENGINE_PATH","build/marlin")
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Marlin-2.0 chess bot"})
