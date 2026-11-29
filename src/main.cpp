@@ -764,7 +764,7 @@ int main() {
     std::string line;
     while (std::getline(std::cin, line)) {
         if (line == "uci") {
-            std::cout << "id name Shadowbot 2.0\nid author Shadowbot Project\n"
+            std::cout << "id name Shadowbot 3.0\nid author Shadowbot Project\n"
                       << "option name Hash type spin default 64 min 1 max 1024\n"
                       << "option name OwnBook type check default true\n"
                       << "option name BookFile type string default " << shadowbot::book_file << "\n"
