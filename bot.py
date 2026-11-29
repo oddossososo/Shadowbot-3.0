@@ -83,10 +83,10 @@ def choose(b,state):
    LOG.info("Syzygy tablebase (endgame priority 1) plays %s",tb_move.uci())
    return tb_move
 
- # Komodo is always checked before learned moves and engine search.
- # The book naturally stops contributing when it has no entry for a position.
+ # Use Komodo's Polyglot book only during the first two full moves
+ # (plies 0-3). The requested forced e4/e5 moves are handled above.
  # Syzygy remains higher priority in solved endgames.
- if b.occupied.bit_count() > 7:
+ if len(b.move_stack) < 4 and b.occupied.bit_count() > 7:
   try:
    with chess.polyglot.open_reader(BOOK) as reader:
     book_move=reader.choice(b).move
