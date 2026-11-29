@@ -10,12 +10,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
 
-# Install the Komodo Polyglot opening book as Marlin's book.bin.
+# Extract the first Polyglot .bin entry regardless of its name inside the ZIP.
 COPY komodo.zip .
-RUN unzip -p komodo.zip komodo.bin > book.bin \
-    && test -s book.bin \
-    && test $(( $(stat -c%s book.bin) % 16 )) -eq 0 \
-    && rm komodo.zip
+RUN set -eu; \
+    BOOK_ENTRY="$(unzip -Z1 komodo.zip | awk 'tolower($0) ~ /\\.bin$/ {print; exit}')"; \
+    test -n "$BOOK_ENTRY"; \
+    unzip -p komodo.zip "$BOOK_ENTRY" > book.bin; \
+    test -s book.bin; \
+    test $(( $(stat -c%s book.bin) % 16 )) -eq 0; \
+    rm komodo.zip
 
 COPY CMakeLists.txt .
 COPY src/ ./src/
