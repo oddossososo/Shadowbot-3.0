@@ -317,6 +317,16 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
     const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
     return history_scores[side][from][to];
 }
+inline void update_quiet_history(const chess::Board& b, const chess::Move& move,
+                                int bonus) {
+    if (b.isCapture(move) || is_promotion(move)) return;
+    const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
+    const int from = move.from().index(), to = move.to().index();
+    int& score = history_scores[side][from][to];
+    // Gravity update keeps history bounded without abrupt saturation.
+    score += bonus - score * std::abs(bonus) / 16384;
+    score = std::clamp(score, -16384, 16384);
+}
 inline void record_quiet_cutoff(const chess::Board& b, const chess::Move& move, int ply, int depth) {
     if (ply < 0 || ply >= MAX_PLY || b.isCapture(move) || is_promotion(move)) return;
     if (killer_moves[ply][0] != move) {
@@ -596,9 +606,39 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     if (in_check && depth > 0) ++depth;
     if (depth <= 0) return quiescence(b, alpha, beta, ply);
 
-    // Selective pruning: reverse futility at shallow non-PV nodes. Never
-    // prune while in check or at PV nodes, where tactical accuracy matters.
+    // Static evaluation is reused by pruning and move ordering.
     const int static_eval = evaluate(b);
+
+    // Null-move pruning: give the opponent a free tempo. A fail-high is a
+    // lower bound, so it is safe only at non-PV nodes with material to move.
+    // Disable in check, near the horizon, and in pawn-only/minor-poor endings
+    // where zugzwang is common. Verify deep cutoffs to reduce zugzwang risk.
+    int non_pawn_material = 0;
+    for (int sq = 0; sq < 64; ++sq) {
+        const chess::Piece piece = b.at(chess::Square(sq));
+        if (piece == chess::Piece::NONE || piece.type() == chess::PieceType::PAWN ||
+            piece.type() == chess::PieceType::KING) continue;
+        non_pawn_material += VALUES[static_cast<int>(piece.type())];
+    }
+    if (!pv_node && !in_check && depth >= 3 && non_pawn_material >= 500 &&
+        static_eval >= beta - 80) {
+        const int reduction = 2 + depth / 4;
+        b.makeNullMove();
+        const int null_score = -search(b, depth - 1 - reduction,
+                                       -beta, -beta + 1, ply + 1, false);
+        b.unmakeNullMove();
+        if (stopped) return null_score;
+        if (null_score >= beta) {
+            if (depth < 7) return null_score;
+            // Verification search at the same position without another null
+            // move prevents many false cutoffs in zugzwang-like positions.
+            const int verify = search(b, depth - 1 - reduction,
+                                      beta - 1, beta, ply, false);
+            if (verify >= beta) return verify;
+        }
+    }
+
+    // Reverse futility pruning at shallow non-PV nodes.
     if (!pv_node && !in_check && depth <= 3) {
         const int margin = 90 * depth;
         if (static_eval - margin >= beta)
@@ -617,6 +657,8 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     int best_score = -INF;
     chess::Move best_move{chess::Move::NO_MOVE};
     int move_count = 0;
+    std::array<chess::Move, 64> searched_quiets{};
+    int searched_quiet_count = 0;
     for (const auto& move : moves) {
         const bool quiet = !b.isCapture(move) && !is_promotion(move);
 
@@ -659,10 +701,19 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         unmake_move(b, move);
         if (stopped) return best_score == -INF ? evaluate(b) : best_score;
         ++move_count;
+        if (quiet && searched_quiet_count < static_cast<int>(searched_quiets.size()))
+            searched_quiets[searched_quiet_count++] = move;
         if (score > best_score) { best_score = score; best_move = move; }
         alpha = std::max(alpha, score);
         if (alpha >= beta) {
             record_quiet_cutoff(b, move, ply, depth);
+            // Reward the cutoff move and penalize earlier quiet moves that
+            // failed to improve alpha, producing more discriminating history.
+            const int bonus = std::min(2048, depth * depth * 16);
+            update_quiet_history(b, move, bonus);
+            for (int i = 0; i < searched_quiet_count; ++i)
+                if (searched_quiets[i] != move)
+                    update_quiet_history(b, searched_quiets[i], -bonus / 2);
             break;
         }
     }
