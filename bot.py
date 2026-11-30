@@ -3,7 +3,7 @@
 import json,logging,math,os,shutil,subprocess,threading,time
 from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
-from learning import record_game
+from learning import record_game, suggest_move as learning_suggest_move
 API="https://lichess.org"
 raw_token=os.environ.get("LICHESS_TOKEN", "").strip().strip('"').strip("'").strip()
 if raw_token.lower().startswith("bearer "):raw_token=raw_token[7:].strip()
@@ -14,6 +14,8 @@ ENGINE=os.environ.get("SHADOWBOT_ENGINE_PATH",os.environ.get("MARLIN_ENGINE_PATH
 STOCKFISH=os.environ.get("STOCKFISH_ENGINE_PATH","/app/stockfish/src/stockfish")
 BOOK=os.environ.get("SHADOWBOT_BOOK_PATH",os.environ.get("MARLIN_BOOK_PATH","book.bin"))
 SYZYGY_MAX_PIECES=7
+SYZYGY_CACHE_TTL=max(30,int(os.environ.get("SHADOWBOT_SYZYGY_CACHE_TTL","3600")))
+SYZYGY_CACHE={};SYZYGY_CACHE_LOCK=threading.Lock()
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson, application/json"})
 LOG=logging.getLogger("shadowbot");ACTIVE=set();LOCK=threading.Lock()
 def post(path, data=None):
@@ -41,28 +43,62 @@ def iter_json_events(response,stream_name):
   if isinstance(e,dict):yield e
 
 def get_online_tablebase_move(board):
- # Lichess tablebase covers standard positions with up to 7 pieces.
+ # Exact Lichess Syzygy results, cached by FEN to avoid repeat API calls.
  if board.occupied.bit_count() > SYZYGY_MAX_PIECES:
   return None
+ key=board.fen()
+ now=time.monotonic()
+ with SYZYGY_CACHE_LOCK:
+  cached=SYZYGY_CACHE.get(key)
+  if cached and now-cached[0]<SYZYGY_CACHE_TTL:
+   try:
+    move=chess.Move.from_uci(cached[1]) if cached[1] else None
+    return move if move in board.legal_moves else None
+   except ValueError:
+    return None
  try:
-  response=requests.get(
-   "https://tablebase.lichess.ovh/standard",
-   params={"fen":board.fen()},
-   timeout=(2,4),
-  )
-  response.raise_for_status()
+  response=None
+  for attempt in range(2):
+   try:
+    response=requests.get("https://tablebase.lichess.ovh/standard",params={"fen":key},timeout=(2,5))
+    response.raise_for_status()
+    break
+   except requests.RequestException:
+    if attempt:raise
+    time.sleep(0.25)
   data=response.json()
-  # Unknown positions are not solved; let the C++ engine handle them.
   if data.get("category")=="unknown":
+   with SYZYGY_CACHE_LOCK:SYZYGY_CACHE[key]=(now,None)
    return None
+  # Rank tablebase categories from the side-to-move perspective.
+  rank={"win":5,"cursed-win":4,"draw":3,"blessed-loss":2,"loss":1}
+  candidates=[]
   for item in data.get("moves",[]):
    uci=item.get("uci")
    if not uci:continue
-   move=chess.Move.from_uci(uci)
+   try:move=chess.Move.from_uci(uci)
+   except ValueError:continue
    if move in board.legal_moves:
-    return move
+    candidates.append((rank.get(item.get("category","unknown"),0),item.get("dtz"),move))
+  if not candidates:
+   with SYZYGY_CACHE_LOCK:SYZYGY_CACHE[key]=(now,None)
+   return None
+  best_rank=max(x[0] for x in candidates)
+  best=[x for x in candidates if x[0]==best_rank]
+  if best_rank>=4:
+   chosen=min(best,key=lambda x:abs(x[1]) if isinstance(x[1],int) else 10**9)
+  elif best_rank<=2:
+   chosen=max(best,key=lambda x:abs(x[1]) if isinstance(x[1],int) else -1)
+  else:
+   chosen=best[0]
+  move=chosen[2]
+  with SYZYGY_CACHE_LOCK:
+   SYZYGY_CACHE[key]=(now,move.uci())
+   if len(SYZYGY_CACHE)>5000:
+    SYZYGY_CACHE.pop(min(SYZYGY_CACHE,key=lambda k:SYZYGY_CACHE[k][0]),None)
+  return move
  except (requests.RequestException,ValueError,KeyError,TypeError,chess.InvalidMoveError):
-  LOG.warning("Online tablebase lookup failed; using C++ search",exc_info=True)
+  LOG.warning("Online tablebase lookup failed; using Stockfish NNUE",exc_info=True)
  return None
 def _read_cgroup_int(path):
  try:return int(Path(path).read_text().strip())
@@ -108,6 +144,9 @@ def stockfish_hash_mb():
 STOCKFISH_ENGINE=None
 STOCKFISH_LOCK=threading.Lock()
 MOVE_OVERHEAD_MS=max(150,min(300,int(os.environ.get("STOCKFISH_MOVE_OVERHEAD_MS","200"))))
+THREADS_OVERRIDE=os.environ.get("STOCKFISH_THREADS","").strip()
+HASH_OVERRIDE=os.environ.get("STOCKFISH_HASH_MB","").strip()
+EVALFILE=os.environ.get("STOCKFISH_EVALFILE","").strip()
 
 def _stop_stockfish():
  global STOCKFISH_ENGINE
@@ -153,10 +192,14 @@ def run_stockfish(board,state):
      if exe is None and Path(STOCKFISH).is_file():exe=str(Path(STOCKFISH).resolve())
      if exe is None:raise RuntimeError("Stockfish executable missing: "+STOCKFISH)
      STOCKFISH_ENGINE=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
-     threads=physical_core_count();hash_mb=stockfish_hash_mb()
-     STOCKFISH_ENGINE.configure({"Threads":threads,"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS})
-     LOG.info("Stockfish NNUE/Lazy SMP ready: Threads=%d (cgroup quota %.2f vCPUs; physical-core estimate), Hash=%d MB, Move Overhead=%d ms",
-              threads,allocated_vcpus(),hash_mb,MOVE_OVERHEAD_MS)
+     threads=max(1,min(1024,int(THREADS_OVERRIDE))) if THREADS_OVERRIDE else physical_core_count()
+     hash_mb=max(16,min(33554432,int(HASH_OVERRIDE))) if HASH_OVERRIDE else stockfish_hash_mb()
+     options={"Threads":threads,"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS}
+     if EVALFILE and "EvalFile" in STOCKFISH_ENGINE.options:
+      options["EvalFile"]=EVALFILE
+     STOCKFISH_ENGINE.configure(options)
+     LOG.info("Stockfish NNUE/Lazy SMP ready: Threads=%d (quota %.2f vCPUs), Hash=%d MB, Move Overhead=%d ms, EvalFile=%s",
+              threads,allocated_vcpus(),hash_mb,MOVE_OVERHEAD_MS,EVALFILE or "Stockfish bundled default")
     result=STOCKFISH_ENGINE.play(board,limit)
     if result.move is None:raise RuntimeError("Stockfish returned no move")
     if result.move not in board.legal_moves:raise RuntimeError("Stockfish returned illegal move "+result.move.uci())
@@ -199,10 +242,19 @@ def choose(b,state):
  if len(b.move_stack)<4 and b.occupied.bit_count()>7:
   try:
    with chess.polyglot.open_reader(BOOK) as reader:
-    book_move=reader.choice(b).move
-   if book_move in legal:
-    LOG.info("Komodo opening book move: %s (ply=%d)",book_move.uci(),len(b.move_stack))
-    return book_move
+    book_moves=[entry.move for entry in reader.find_all(b) if entry.move in legal]
+   if book_moves:
+    # Use proven game outcomes only to break ties among legal book moves.
+    learned=learning_suggest_move(b)
+    if learned in book_moves:
+     book_move=learned
+     LOG.info("Learned Komodo book preference: %s (ply=%d)",book_move.uci(),len(b.move_stack))
+    else:
+     with chess.polyglot.open_reader(BOOK) as reader:
+      book_move=reader.weighted_choice(b).move
+    if book_move in legal:
+     LOG.info("Komodo opening book move: %s (ply=%d)",book_move.uci(),len(b.move_stack))
+     return book_move
   except (OSError,ValueError,IndexError,chess.polyglot.PolyglotError):
    LOG.info("No usable Komodo book move; handing position to Stockfish")
 
@@ -335,6 +387,9 @@ def challenge_scheduler(botid):
 
 def main():
  LOG.info("LICHESS_TOKEN startup check: present=%s", bool(TOKEN))
+ LOG.info("Performance profile: quota=%.2f vCPUs, threads=%s, hash=%s MB, NNUE=%s",
+          allocated_vcpus(),THREADS_OVERRIDE or physical_core_count(),
+          HASH_OVERRIDE or stockfish_hash_mb(),EVALFILE or "Stockfish bundled network")
  p=S.get(f"{API}/api/account",timeout=20)
  if p.status_code == 401:
   raise SystemExit("Lichess rejected the Railway LICHESS_TOKEN (HTTP 401). Replace the value in Railway > Marlin-2.0 > Variables with a fresh Lichess BOT token.")

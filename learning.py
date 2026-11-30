@@ -121,7 +121,10 @@ def _publish(data):
 
 
 def suggest_move(board):
-    """Return a proven, legal move for this position, otherwise None."""
+    """Return a proven legal move, used only among available opening-book moves.
+
+    This learned preference never overrides Stockfish during normal play.
+    """
     key = _position_key(board.fen())
     with _LOCK:
         data = _load()

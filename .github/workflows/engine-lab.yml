@@ -1,0 +1,31 @@
+name: Shadowbot Engine Lab
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 3 * * 1"
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies and Stockfish
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y stockfish
+          python -m pip install -r requirements.txt
+      - name: Benchmark NNUE resource profiles
+        run: python tools/shadowbot_lab.py --engine "$(command -v stockfish)" --tune
+      - name: Upload benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowbot-engine-lab
+          path: shadowbot-tuning.json
+          if-no-files-found: error
