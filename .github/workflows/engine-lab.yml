@@ -1,5 +1,12 @@
 name: Shadowbot Engine Lab
 on:
+  push:
+    branches: [main]
+    paths:
+      - "bot.py"
+      - "learning.py"
+      - "tools/**"
+      - ".github/workflows/engine-lab.yml"
   workflow_dispatch:
   schedule:
     - cron: "30 3 * * 1"
@@ -21,6 +28,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y stockfish
           python -m pip install -r requirements.txt
+      - name: Check Python syntax
+        run: python -m compileall -q bot.py learning.py tools
       - name: Benchmark NNUE resource profiles
         run: python tools/shadowbot_lab.py --engine "$(command -v stockfish)" --tune
       - name: Upload benchmark report
