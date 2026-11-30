@@ -12,6 +12,7 @@ if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Set the raw Li
 if any(ord(ch)<33 or ord(ch)>126 for ch in TOKEN):raise SystemExit("LICHESS_TOKEN contains invalid whitespace, non-ASCII, or control characters. Set the raw token in Railway without quotes or a Bearer prefix.")
 ENGINE=os.environ.get("SHADOWBOT_ENGINE_PATH",os.environ.get("MARLIN_ENGINE_PATH","build/shadowbot"))
 BOOK=os.environ.get("SHADOWBOT_BOOK_PATH",os.environ.get("MARLIN_BOOK_PATH","book.bin"))
+SYZYGY_MAX_PIECES=7
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson, application/json"})
 LOG=logging.getLogger("shadowbot");ACTIVE=set();LOCK=threading.Lock()
 def post(path, data=None):
@@ -40,7 +41,7 @@ def iter_json_events(response,stream_name):
 
 def get_online_tablebase_move(board):
  # Lichess tablebase covers standard positions with up to 7 pieces.
- if board.occupied.bit_count() > 7:
+ if board.occupied.bit_count() > SYZYGY_MAX_PIECES:
   return None
  try:
   response=requests.get(
@@ -77,7 +78,7 @@ def choose(b,state):
   return opening_move
  # Priority 1 in true Syzygy endgames: tablebase results are exact, so they
  # override both the opening book and normal engine search.
- if b.occupied.bit_count() <= 7:
+ if b.occupied.bit_count() <= SYZYGY_MAX_PIECES:
   tb_move=get_online_tablebase_move(b)
   if tb_move is not None:
    LOG.info("Syzygy tablebase (endgame priority 1) plays %s",tb_move.uci())
@@ -258,8 +259,8 @@ def main():
           CHALLENGE_USER,CHALLENGE_INTERVAL,CHALLENGE_CLOCK,CHALLENGE_INCREMENT)
  threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True).start()
  retry_delay=2
- LOG.info("Lichess authentication OK: account=%s title=BOT; engine=%s; Komodo book=%s; Hash=32 MB",
-          a.get("username",bid),ENGINE,BOOK)
+ LOG.info("Lichess authentication OK: account=%s title=BOT; engine=%s; Komodo book=%s; Syzygy=%d-piece; Hash=64 MB",
+          a.get("username",bid),ENGINE,BOOK,SYZYGY_MAX_PIECES)
  while True:
   try:
    with S.get(f"{API}/api/stream/event",stream=True,timeout=(20,90)) as stream:
