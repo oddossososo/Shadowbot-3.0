@@ -4,11 +4,11 @@ ENV PYTHONUNBUFFERED=1
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential cmake git unzip \
+    build-essential cmake git unzip curl ca-certificates \\
     && rm -rf /var/lib/apt/lists/*
 
 # Build official Stockfish; its build fetches the compatible official NNUE networks.
-RUN git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /app/stockfish \
+RUN git clone --branch sf_19 --depth 1 https://github.com/official-stockfish/Stockfish.git /app/stockfish \
     && make -C /app/stockfish/src -j2 build ARCH=x86-64 \
     && test -x /app/stockfish/src/stockfish
 
