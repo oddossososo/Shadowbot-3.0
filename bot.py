@@ -11,6 +11,7 @@ TOKEN="".join(raw_token.split())
 if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Set the raw Lichess BOT token in Railway > Marlin-2.0 > Variables.")
 if any(ord(ch)<33 or ord(ch)>126 for ch in TOKEN):raise SystemExit("LICHESS_TOKEN contains invalid whitespace, non-ASCII, or control characters. Set the raw token in Railway without quotes or a Bearer prefix.")
 ENGINE=os.environ.get("SHADOWBOT_ENGINE_PATH",os.environ.get("MARLIN_ENGINE_PATH","build/shadowbot"))
+STOCKFISH=os.environ.get("STOCKFISH_ENGINE_PATH","/app/stockfish/src/stockfish")
 BOOK=os.environ.get("SHADOWBOT_BOOK_PATH",os.environ.get("MARLIN_BOOK_PATH","book.bin"))
 SYZYGY_MAX_PIECES=7
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson, application/json"})
@@ -63,6 +64,48 @@ def get_online_tablebase_move(board):
  except (requests.RequestException,ValueError,KeyError,TypeError,chess.InvalidMoveError):
   LOG.warning("Online tablebase lookup failed; using C++ search",exc_info=True)
  return None
+def physical_core_count():
+ # Count unique physical package/core pairs among CPUs allowed to this container.
+ try:
+  allowed=set(os.sched_getaffinity(0))
+ except (AttributeError,OSError):
+  allowed=set(range(os.cpu_count() or 1))
+ cores=set()
+ for cpu in allowed:
+  topology=Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
+  try:
+   package=(topology/"physical_package_id").read_text().strip()
+   core=(topology/"core_id").read_text().strip()
+   cores.add((package,core))
+  except OSError:
+   pass
+ return max(1,len(cores) if cores else len(allowed))
+
+def run_stockfish(board,state):
+ exe=shutil.which(STOCKFISH)
+ if exe is None and Path(STOCKFISH).is_file():exe=str(Path(STOCKFISH).resolve())
+ if exe is None:raise RuntimeError("Stockfish executable missing: "+STOCKFISH)
+ threads=physical_core_count()
+ wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
+ winc=int(state.get("winc",0));binc=int(state.get("binc",0))
+ root=board.root()
+ position="position startpos" if root.fen()==chess.STARTING_FEN else "position fen "+root.fen()
+ history=" ".join(m.uci() for m in board.move_stack)
+ if history:position+=" moves "+history
+ # Stockfish's built-in Lazy SMP is controlled by its UCI Threads option.
+ commands=("uci\nsetoption name Threads value "+str(threads)+
+           "\nsetoption name Hash value 64\nisready\n"+position+
+           f"\ngo wtime {wtime} btime {btime} winc {winc} binc {binc}\nquit\n")
+ result=subprocess.run([exe],input=commands,text=True,capture_output=True,timeout=120)
+ if result.returncode:raise RuntimeError("Stockfish failed: "+result.stderr[-1000:])
+ best=next((line.split()[1] for line in reversed(result.stdout.splitlines())
+            if line.startswith("bestmove ")),None)
+ if not best or best=="0000":return None
+ move=chess.Move.from_uci(best)
+ if move not in board.legal_moves:raise RuntimeError("Stockfish returned illegal move "+best)
+ LOG.info("Stockfish NNUE/Lazy SMP: Threads=%d (physical cores); move=%s",threads,best)
+ return move
+
 def choose(b,state):
  # Force the requested opening before book/search selection.
  # White: 1.e4 from the untouched starting position.
@@ -103,26 +146,8 @@ def choose(b,state):
   LOG.info("Learned move from completed-game results: %s",learned_move.uci())
   return learned_move
 
- exe=shutil.which(ENGINE)
- if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
- if exe is None:raise RuntimeError("C++ Shadowbot executable missing: "+ENGINE)
- wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
- winc=int(state.get("winc",0));binc=int(state.get("binc",0))
- root=b.root()
- position="position startpos" if root.fen()==chess.STARTING_FEN else "position fen "+root.fen()
- history=" ".join(m.uci() for m in b.move_stack)
- if history:position+=" moves "+history
- inp=("uci\nisready\nsetoption name Hash value 64\n"+f"setoption name BookFile value {BOOK}\n"+
-      "setoption name OwnBook value false\n"+position+
-      f"\ngo wtime {wtime} btime {btime} winc {winc} binc {binc}\nquit\n")
- r=subprocess.run([exe],input=inp,text=True,capture_output=True,timeout=120)
- if r.returncode:raise RuntimeError(r.stderr[-1000:])
- if "Polyglot book move" in r.stdout:LOG.info("C++ engine used the Komodo Polyglot book")
- best=next((x.split()[1] for x in reversed(r.stdout.splitlines()) if x.startswith("bestmove ")),None)
- if not best or best=="0000":return None
- m=chess.Move.from_uci(best)
- if m not in b.legal_moves:raise RuntimeError("C++ returned illegal move "+best)
- return m
+ return run_stockfish(b, state)
+
 def parse(fen,moves):
  b=chess.Board() if fen in ("","startpos") else chess.Board(fen)
  for u in moves.split():b.push_uci(u)
@@ -259,8 +284,8 @@ def main():
           CHALLENGE_USER,CHALLENGE_INTERVAL,CHALLENGE_CLOCK,CHALLENGE_INCREMENT)
  threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True).start()
  retry_delay=2
- LOG.info("Lichess authentication OK: account=%s title=BOT; engine=%s; Komodo book=%s; Syzygy=%d-piece; Hash=64 MB",
-          a.get("username",bid),ENGINE,BOOK,SYZYGY_MAX_PIECES)
+ LOG.info("Lichess authentication OK: account=%s title=BOT; engine=Stockfish NNUE/Lazy SMP (%s); Komodo book=%s; Syzygy=%d-piece",
+          a.get("username",bid),STOCKFISH,BOOK,SYZYGY_MAX_PIECES)
  while True:
   try:
    with S.get(f"{API}/api/stream/event",stream=True,timeout=(20,90)) as stream:
