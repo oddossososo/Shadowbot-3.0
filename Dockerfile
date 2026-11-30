@@ -4,7 +4,7 @@ ENV PYTHONUNBUFFERED=1
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential cmake git unzip curl ca-certificates \\
+    build-essential cmake git unzip curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # Build official Stockfish; its build fetches the compatible official NNUE networks.
