@@ -374,6 +374,11 @@ def main():
       if gid:
        LOG.info("Game started: %s",gid)
        threading.Thread(target=game,args=(gid,bid),daemon=True).start()
+    # A clean EOF is still a disconnect. Back off instead of immediately
+    # reopening the event stream and creating a rapid reconnect loop.
+    LOG.warning("Lichess event stream ended; reconnecting in %ss",retry_delay)
+    time.sleep(retry_delay)
+    retry_delay=min(retry_delay*2,60)
   except Exception as ex:
    LOG.exception("Lichess event stream disconnected: %s; retrying in %ss",ex,retry_delay)
    time.sleep(retry_delay);retry_delay=min(retry_delay*2,60)
