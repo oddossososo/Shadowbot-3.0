@@ -707,10 +707,8 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         alpha = std::max(alpha, score);
         if (alpha >= beta) {
             record_quiet_cutoff(b, move, ply, depth);
-            // Reward the cutoff move and penalize earlier quiet moves that
-            // failed to improve alpha, producing more discriminating history.
+            // Penalize earlier quiet moves that failed to improve alpha.
             const int bonus = std::min(2048, depth * depth * 16);
-            update_quiet_history(b, move, bonus);
             for (int i = 0; i < searched_quiet_count; ++i)
                 if (searched_quiets[i] != move)
                     update_quiet_history(b, searched_quiets[i], -bonus / 2);
