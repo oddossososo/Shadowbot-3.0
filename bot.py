@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Python handles Lichess; original C++ Shadowbot search chooses every move."""
-import json,logging,os,shutil,subprocess,threading,time
+import json,logging,math,os,shutil,subprocess,threading,time
 from pathlib import Path
-import chess, chess.polyglot, requests
+import chess, chess.engine, chess.polyglot, requests
 from learning import record_game, suggest_move
 API="https://lichess.org"
 raw_token=os.environ.get("LICHESS_TOKEN", "").strip().strip('"').strip("'").strip()
@@ -64,47 +64,74 @@ def get_online_tablebase_move(board):
  except (requests.RequestException,ValueError,KeyError,TypeError,chess.InvalidMoveError):
   LOG.warning("Online tablebase lookup failed; using C++ search",exc_info=True)
  return None
-def physical_core_count():
- # Count unique physical package/core pairs among CPUs allowed to this container.
+def _read_cgroup_int(path):
+ try:return int(Path(path).read_text().strip())
+ except (OSError,ValueError):return None
+
+def allocated_vcpus():
+ # cgroup v2 quota: cpu.max contains "quota period"; "max" means unlimited.
  try:
-  allowed=set(os.sched_getaffinity(0))
- except (AttributeError,OSError):
-  allowed=set(range(os.cpu_count() or 1))
- cores=set()
- for cpu in allowed:
-  topology=Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
-  try:
-   package=(topology/"physical_package_id").read_text().strip()
-   core=(topology/"core_id").read_text().strip()
-   cores.add((package,core))
-  except OSError:
-   pass
- return max(1,len(cores) if cores else len(allowed))
+  parts=Path("/sys/fs/cgroup/cpu.max").read_text().strip().split()
+  if len(parts)==2 and parts[0]!="max":
+   quota,period=int(parts[0]),int(parts[1])
+   if quota>0 and period>0:return quota/period
+ except (OSError,ValueError):pass
+ # cgroup v1 fallback.
+ quota=_read_cgroup_int("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
+ period=_read_cgroup_int("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+ if quota is not None and period and quota>0 and period>0:return quota/period
+ # Respect CPU affinity if no quota is exposed.
+ try:visible=len(os.sched_getaffinity(0))
+ except (AttributeError,OSError):visible=os.cpu_count() or 2
+ return max(1,visible)
+
+def physical_core_count():
+ # Railway vCPU quotas represent hardware threads: reserve 2 vCPUs per
+ # physical-core equivalent, with a minimum of one Stockfish search thread.
+ return max(1,min(1024,math.floor(allocated_vcpus()/2)))
+
+def container_memory_bytes():
+ # cgroup v2, then v1; never mistake the unlimited sentinel for a real limit.
+ try:
+  raw=Path("/sys/fs/cgroup/memory.max").read_text().strip()
+  if raw!="max" and int(raw)>0:return int(raw)
+ except (OSError,ValueError):pass
+ limit=_read_cgroup_int("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+ if limit and 0<limit<=(1<<60):return limit
+ try:return os.sysconf("SC_PAGE_SIZE")*os.sysconf("SC_PHYS_PAGES")
+ except (ValueError,OSError,AttributeError):return 512*1024*1024
+
+def stockfish_hash_mb():
+ # 35% of the container RAM limit leaves room for Python and OS/network buffers.
+ return max(16,min(33554432,int(container_memory_bytes()*0.35/(1024*1024))))
+
+STOCKFISH_ENGINE=None
+STOCKFISH_LOCK=threading.Lock()
+MOVE_OVERHEAD_MS=max(150,min(300,int(os.environ.get("STOCKFISH_MOVE_OVERHEAD_MS","200"))))
 
 def run_stockfish(board,state):
- exe=shutil.which(STOCKFISH)
- if exe is None and Path(STOCKFISH).is_file():exe=str(Path(STOCKFISH).resolve())
- if exe is None:raise RuntimeError("Stockfish executable missing: "+STOCKFISH)
- threads=physical_core_count()
+ global STOCKFISH_ENGINE
  wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
  winc=int(state.get("winc",0));binc=int(state.get("binc",0))
- root=board.root()
- position="position startpos" if root.fen()==chess.STARTING_FEN else "position fen "+root.fen()
- history=" ".join(m.uci() for m in board.move_stack)
- if history:position+=" moves "+history
- # Stockfish's built-in Lazy SMP is controlled by its UCI Threads option.
- commands=("uci\nsetoption name Threads value "+str(threads)+
-           "\nsetoption name Hash value 64\nisready\n"+position+
-           f"\ngo wtime {wtime} btime {btime} winc {winc} binc {binc}\nquit\n")
- result=subprocess.run([exe],input=commands,text=True,capture_output=True,timeout=120)
- if result.returncode:raise RuntimeError("Stockfish failed: "+result.stderr[-1000:])
- best=next((line.split()[1] for line in reversed(result.stdout.splitlines())
-            if line.startswith("bestmove ")),None)
- if not best or best=="0000":return None
- move=chess.Move.from_uci(best)
- if move not in board.legal_moves:raise RuntimeError("Stockfish returned illegal move "+best)
- LOG.info("Stockfish NNUE/Lazy SMP: Threads=%d (physical cores); move=%s",threads,best)
- return move
+ limit=chess.engine.Limit(white_clock=max(0,wtime/1000),black_clock=max(0,btime/1000),
+                          white_inc=max(0,winc/1000),black_inc=max(0,binc/1000))
+ # One persistent engine avoids reloading NNUE and starting a new process each move.
+ # A shared lock also prevents multiple games from multiplying the thread pool.
+ with STOCKFISH_LOCK:
+  if STOCKFISH_ENGINE is None:
+   exe=shutil.which(STOCKFISH)
+   if exe is None and Path(STOCKFISH).is_file():exe=str(Path(STOCKFISH).resolve())
+   if exe is None:raise RuntimeError("Stockfish executable missing: "+STOCKFISH)
+   STOCKFISH_ENGINE=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
+   threads=physical_core_count();hash_mb=stockfish_hash_mb()
+   STOCKFISH_ENGINE.configure({"Threads":threads,"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS})
+   LOG.info("Stockfish NNUE/Lazy SMP ready: Threads=%d (cgroup quota %.2f vCPUs; physical-core estimate), Hash=%d MB (35%% cgroup RAM), Move Overhead=%d ms",
+            threads,allocated_vcpus(),hash_mb,MOVE_OVERHEAD_MS)
+  result=STOCKFISH_ENGINE.play(board,limit)
+ if result.move is None:return None
+ if result.move not in board.legal_moves:raise RuntimeError("Stockfish returned illegal move "+result.move.uci())
+ LOG.info("Stockfish NNUE/Lazy SMP plays %s",result.move.uci())
+ return result.move
 
 def choose(b,state):
  # Force the requested opening before book/search selection.
