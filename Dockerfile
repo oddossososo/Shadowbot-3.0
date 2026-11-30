@@ -7,6 +7,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake git unzip \
     && rm -rf /var/lib/apt/lists/*
 
+# Build official Stockfish; its build fetches the compatible official NNUE networks.
+RUN git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /app/stockfish \
+    && make -C /app/stockfish/src -j2 build ARCH=x86-64 \
+    && test -x /app/stockfish/src/stockfish
+
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
 
@@ -27,6 +32,7 @@ RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
 
 COPY bot.py learning.py .
 ENV SHADOWBOT_ENGINE_PATH=/app/build/shadowbot
+ENV STOCKFISH_ENGINE_PATH=/app/stockfish/src/stockfish
 ENV SHADOWBOT_BOOK_PATH=/app/book.bin
 
 CMD ["python", "-u", "bot.py"]
