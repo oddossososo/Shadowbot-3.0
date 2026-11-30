@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Python handles Lichess; original C++ Shadowbot search chooses every move."""
+"""Lichess controller with a layered, legality-first move-selection pipeline."""
 import json,logging,math,os,shutil,subprocess,threading,time
 from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
-from learning import record_game, suggest_move
+from learning import record_game
 API="https://lichess.org"
 raw_token=os.environ.get("LICHESS_TOKEN", "").strip().strip('"').strip("'").strip()
 if raw_token.lower().startswith("bearer "):raw_token=raw_token[7:].strip()
@@ -109,71 +109,107 @@ STOCKFISH_ENGINE=None
 STOCKFISH_LOCK=threading.Lock()
 MOVE_OVERHEAD_MS=max(150,min(300,int(os.environ.get("STOCKFISH_MOVE_OVERHEAD_MS","200"))))
 
+def _stop_stockfish():
+ global STOCKFISH_ENGINE
+ if STOCKFISH_ENGINE is not None:
+  try:STOCKFISH_ENGINE.quit()
+  except Exception:pass
+  STOCKFISH_ENGINE=None
+
+def _fallback_move(board):
+ # Last-resort legal move if the external engine cannot be restarted.
+ # Prefer checks, promotions, and profitable captures over arbitrary moves.
+ values={chess.PAWN:100,chess.KNIGHT:320,chess.BISHOP:335,
+         chess.ROOK:500,chess.QUEEN:900,chess.KING:20000}
+ moves=list(board.legal_moves)
+ if not moves:return None
+ def score(move):
+  value=0
+  if board.gives_check(move):value+=80
+  if board.is_capture(move):
+   victim=board.piece_at(move.to_square)
+   attacker=board.piece_at(move.from_square)
+   value+=10*(values.get(victim.piece_type,0) if victim else 100)
+   value-=values.get(attacker.piece_type,0)//5 if attacker else 0
+  if move.promotion:value+=values.get(move.promotion,0)
+  return value
+ move=max(moves,key=score)
+ LOG.error("EMERGENCY fallback selected %s; Stockfish search unavailable",move.uci())
+ return move
+
 def run_stockfish(board,state):
  global STOCKFISH_ENGINE
  wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
  winc=int(state.get("winc",0));binc=int(state.get("binc",0))
  limit=chess.engine.Limit(white_clock=max(0,wtime/1000),black_clock=max(0,btime/1000),
                           white_inc=max(0,winc/1000),black_inc=max(0,binc/1000))
- # One persistent engine avoids reloading NNUE and starting a new process each move.
- # A shared lock also prevents multiple games from multiplying the thread pool.
+ # Reuse the NNUE process. If it crashes, restart it once rather than
+ # abandoning the game; the lock prevents concurrent games sharing it.
  with STOCKFISH_LOCK:
-  if STOCKFISH_ENGINE is None:
-   exe=shutil.which(STOCKFISH)
-   if exe is None and Path(STOCKFISH).is_file():exe=str(Path(STOCKFISH).resolve())
-   if exe is None:raise RuntimeError("Stockfish executable missing: "+STOCKFISH)
-   STOCKFISH_ENGINE=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
-   threads=physical_core_count();hash_mb=stockfish_hash_mb()
-   STOCKFISH_ENGINE.configure({"Threads":threads,"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS})
-   LOG.info("Stockfish NNUE/Lazy SMP ready: Threads=%d (cgroup quota %.2f vCPUs; physical-core estimate), Hash=%d MB (35%% cgroup RAM), Move Overhead=%d ms",
-            threads,allocated_vcpus(),hash_mb,MOVE_OVERHEAD_MS)
-  result=STOCKFISH_ENGINE.play(board,limit)
- if result.move is None:return None
- if result.move not in board.legal_moves:raise RuntimeError("Stockfish returned illegal move "+result.move.uci())
- LOG.info("Stockfish NNUE/Lazy SMP plays %s",result.move.uci())
- return result.move
+  for attempt in range(2):
+   try:
+    if STOCKFISH_ENGINE is None:
+     exe=shutil.which(STOCKFISH)
+     if exe is None and Path(STOCKFISH).is_file():exe=str(Path(STOCKFISH).resolve())
+     if exe is None:raise RuntimeError("Stockfish executable missing: "+STOCKFISH)
+     STOCKFISH_ENGINE=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
+     threads=physical_core_count();hash_mb=stockfish_hash_mb()
+     STOCKFISH_ENGINE.configure({"Threads":threads,"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS})
+     LOG.info("Stockfish NNUE/Lazy SMP ready: Threads=%d (cgroup quota %.2f vCPUs; physical-core estimate), Hash=%d MB, Move Overhead=%d ms",
+              threads,allocated_vcpus(),hash_mb,MOVE_OVERHEAD_MS)
+    result=STOCKFISH_ENGINE.play(board,limit)
+    if result.move is None:raise RuntimeError("Stockfish returned no move")
+    if result.move not in board.legal_moves:raise RuntimeError("Stockfish returned illegal move "+result.move.uci())
+    LOG.info("Stockfish search plays %s",result.move.uci())
+    return result.move
+   except Exception:
+    LOG.exception("Stockfish attempt %d/2 failed",attempt+1)
+    _stop_stockfish()
+  return _fallback_move(board)
 
 def choose(b,state):
- # Force the requested opening before book/search selection.
- # White: 1.e4 from the untouched starting position.
- # Black: 1...e5 only if White's first move was e4.
- opening_move=None
+ # One decision pipeline, with every candidate checked against the live board.
+ legal=list(b.legal_moves)
+ if not legal:return None
+ if b.is_checkmate() or b.is_stalemate() or b.is_insufficient_material():
+  return None
+
+ # 1. Honour the requested e4/e5 start only in the exact initial position.
  if b.turn==chess.WHITE and len(b.move_stack)==0 and b.board_fen()==chess.STARTING_BOARD_FEN:
-  opening_move=chess.Move.from_uci("e2e4")
- elif (b.turn==chess.BLACK and len(b.move_stack)==1
-       and b.move_stack[0]==chess.Move.from_uci("e2e4")):
-  opening_move=chess.Move.from_uci("e7e5")
- if opening_move is not None and opening_move in b.legal_moves:
-  LOG.info("Forced opening move: %s",opening_move.uci())
-  return opening_move
- # Priority 1 in true Syzygy endgames: tablebase results are exact, so they
- # override both the opening book and normal engine search.
- if b.occupied.bit_count() <= SYZYGY_MAX_PIECES:
+  move=chess.Move.from_uci("e2e4")
+  if move in legal:
+   LOG.info("Opening policy selected e4")
+   return move
+ if (b.turn==chess.BLACK and len(b.move_stack)==1
+     and b.move_stack[0]==chess.Move.from_uci("e2e4")):
+  move=chess.Move.from_uci("e7e5")
+  if move in legal:
+   LOG.info("Opening policy selected e5")
+   return move
+
+ # 2. Exact Syzygy results take priority in positions with seven pieces or fewer.
+ if b.occupied.bit_count()<=SYZYGY_MAX_PIECES:
   tb_move=get_online_tablebase_move(b)
-  if tb_move is not None:
-   LOG.info("Syzygy tablebase (endgame priority 1) plays %s",tb_move.uci())
+  if tb_move in legal:
+   LOG.info("Syzygy exact endgame move: %s",tb_move.uci())
    return tb_move
 
- # Use Komodo's Polyglot book only during the first two full moves
- # (plies 0-3). The requested forced e4/e5 moves are handled above.
- # Syzygy remains higher priority in solved endgames.
- if len(b.move_stack) < 4 and b.occupied.bit_count() > 7:
+ # 3. Komodo Polyglot book is used for the first two full moves only.
+ # Missing/corrupt book entries fall through cleanly to the search engine.
+ if len(b.move_stack)<4 and b.occupied.bit_count()>7:
   try:
    with chess.polyglot.open_reader(BOOK) as reader:
     book_move=reader.choice(b).move
-    if book_move in b.legal_moves:
-     LOG.info("KOMODO BOOK plays %s (ply=%d)",book_move.uci(),len(b.move_stack))
-     return book_move
+   if book_move in legal:
+    LOG.info("Komodo opening book move: %s (ply=%d)",book_move.uci(),len(b.move_stack))
+    return book_move
   except (OSError,ValueError,IndexError,chess.polyglot.PolyglotError):
-   LOG.info("Komodo book has no usable move for this position; continuing to learning/search")
+   LOG.info("No usable Komodo book move; handing position to Stockfish")
 
- # Only use learned moves after Komodo has no book entry.
- learned_move=suggest_move(b)
- if learned_move is not None:
-  LOG.info("Learned move from completed-game results: %s",learned_move.uci())
-  return learned_move
-
- return run_stockfish(b, state)
+ # 4. Stockfish NNUE is the sole normal-play decision maker.
+ # Historical win/loss counts are recorded for analysis, never allowed to
+ # overrule a fresh engine search with a statistically weak learned move.
+ return run_stockfish(b,state)
 
 def parse(fen,moves):
  b=chess.Board() if fen in ("","startpos") else chess.Board(fen)
