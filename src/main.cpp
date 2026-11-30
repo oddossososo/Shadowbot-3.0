@@ -306,9 +306,13 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
     }
     if (ply > 0 && ply <= MAX_PLY) {
         const chess::Move& previous = previous_moves[ply - 1];
-        const chess::Move& counter = counter_moves[previous.from().index()]
-                                                   [previous.to().index()];
-        if (previous != chess::Move::NO_MOVE && move == counter) return 16000;
+        // NO_MOVE has no valid from()/to() squares. Check it before indexing
+        // the countermove table (especially important at the first root ply).
+        if (previous != chess::Move::NO_MOVE) {
+            const chess::Move& counter = counter_moves[previous.from().index()]
+                                                       [previous.to().index()];
+            if (move == counter) return 16000;
+        }
     }
     const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
     return history_scores[side][from][to];
@@ -565,6 +569,13 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     if (time_up()) return evaluate(b);
     if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return 0;
     if (ply >= MAX_PLY) return evaluate(b);
+
+    // Mate-distance pruning: a side cannot possibly be mated sooner than
+    // the current ply, nor deliver mate beyond the remaining search distance.
+    // Tightening the window here avoids searching impossible mate scores.
+    alpha = std::max(alpha, -MATE + ply);
+    beta = std::min(beta, MATE - ply - 1);
+    if (alpha >= beta) return alpha;
 
     const int alpha_original = alpha;
     const std::uint64_t key = b.hash();
