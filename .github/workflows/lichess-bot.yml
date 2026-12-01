@@ -14,12 +14,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: shadowbot-lichess-bot
+  group: shadowbot-lichess-bot-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   run-bot:
-    # Keep the Actions-hosted fallback only until VPS hosting is enabled.
-    if: ${{ vars.VPS_DEPLOY_ENABLED != 'true' }}
+    # Build/test every branch; only the default branch may run the live bot.
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
@@ -94,6 +93,7 @@ jobs:
       - name: Verify Fathom and Lichess tablebase endgames
         run: python tests/test_syzygy.py --engine build/shadowbot --syzygy-path syzygy
       - name: Run bot for 5 hours 15 minutes
+        if: github.ref == 'refs/heads/main' && vars.VPS_DEPLOY_ENABLED != 'true'
         env:
           LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
           SHADOWBOT_ENGINE_PATH: build/shadowbot
