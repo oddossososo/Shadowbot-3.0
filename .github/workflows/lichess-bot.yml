@@ -51,12 +51,12 @@ jobs:
           test $(( BOOK_BYTES % 16 )) -eq 0
           echo "Verified Rebel Polyglot book: ${BOOK_BYTES} bytes"
           ls -lh book.bin
-      - name: Cache Syzygy 3-4-5 tablebases
+      - name: Restore Syzygy 3-4-5 cache
         id: syzygy-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: syzygy
-          key: syzygy-345-lichess-v1
+          key: syzygy-345-lichess-v2
       - name: Download Syzygy 3-4-5 from Lichess (single stream)
         if: steps.syzygy-cache.outputs.cache-hit != 'true'
         run: |
@@ -76,6 +76,12 @@ jobs:
           test "$DTZ_COUNT" -eq 145
           test "$TOTAL_BYTES" -ge 943718400
           test "$TOTAL_BYTES" -le 1200000000
+      - name: Save verified Syzygy 3-4-5 cache
+        if: steps.syzygy-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: syzygy
+          key: syzygy-345-lichess-v2
       - name: Build Shadowbot C++ engine with Fathom
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --parallel 2
       - uses: actions/setup-python@v5
