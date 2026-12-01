@@ -10,6 +10,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   run-bot:
+    # Keep the Actions-hosted fallback only until VPS hosting is enabled.
+    if: ${{ vars.VPS_DEPLOY_ENABLED != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 235
     steps:
