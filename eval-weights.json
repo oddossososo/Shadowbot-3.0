@@ -4,6 +4,6 @@
   "mobility": -5,
   "teacher": "stockfish",
   "positions": 29,
-  "depth": 10,
+  "depth": 12,
   "format": 1
 }
