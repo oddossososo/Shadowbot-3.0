@@ -1,5 +1,8 @@
 name: Shadowbot 3.0 Lichess Bot
 on:
+  push:
+    paths:
+      - ".github/workflows/lichess-bot.yml"
   workflow_dispatch:
   schedule:
     - cron: "0 */6 * * *" # Start every 6 hours (UTC)
@@ -48,7 +51,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          timeout --signal=TERM --kill-after=30s 5h50m python -u bot.py
+          timeout --signal=TERM --kill-after=30s 350m python -u bot.py
           status=$?
           if [ "$status" -eq 124 ] || [ "$status" -eq 143 ]; then
             echo "Scheduled run window ended; the next run will restart the bot."
