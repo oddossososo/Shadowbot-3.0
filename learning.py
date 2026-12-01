@@ -354,8 +354,8 @@ def train_teacher_weights(pgn_path, teacher_engine, depth=12, max_positions=1000
     finally:
         engine.quit()
 
-    if len(examples) < 30:
-        raise ValueError(f"Need at least 30 analysed positions; got {len(examples)}")
+    if len(examples) < 20:
+        raise ValueError(f"Need at least 20 analysed positions; got {len(examples)}")
 
     # Ridge regression toward the current hand-tuned defaults prevents a
     # small or biased PGN sample from producing extreme evaluation weights.
