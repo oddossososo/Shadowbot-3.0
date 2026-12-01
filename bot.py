@@ -329,7 +329,7 @@ def game(gid,botid):
     if b.is_game_over(claim_draw=True):
      LOG.info("No move needed: game=%s position is already over",gid)
      continue
-    LOG.info("Thinking: game=%s ply=%d legal_moves=%d target=20s",gid,n,len(list(b.legal_moves)))
+    LOG.info("Thinking: game=%s ply=%d legal_moves=%d engine_search_target=20s (book/tablebase may be instant)",gid,n,len(list(b.legal_moves)))
     try:
      m=choose(b,st)
      if m is None:
