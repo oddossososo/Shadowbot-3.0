@@ -5,6 +5,9 @@ on:
       - ".github/workflows/lichess-bot.yml"
       - "bot.py"
       - "requirements.txt"
+      - "CMakeLists.txt"
+      - "src/**"
+      - "tests/**"
   workflow_dispatch:
   schedule:
     - cron: "0 */6 * * *" # Start every 6 hours (UTC)
@@ -48,7 +51,32 @@ jobs:
           test $(( BOOK_BYTES % 16 )) -eq 0
           echo "Verified Rebel Polyglot book: ${BOOK_BYTES} bytes"
           ls -lh book.bin
-      - name: Build Shadowbot C++ engine
+      - name: Cache Syzygy 3-4-5 tablebases
+        id: syzygy-cache
+        uses: actions/cache@v4
+        with:
+          path: syzygy
+          key: syzygy-345-lichess-v1
+      - name: Download Syzygy 3-4-5 from Lichess (single stream)
+        if: steps.syzygy-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p syzygy
+          # Wget downloads one file at a time and waits between requests.
+          wget --recursive --no-parent --no-directories --level=1 --accept='*.rtbw' --wait=1 --random-wait --tries=5 --timeout=30 --user-agent='Shadowbot 3.0 tablebase downloader' --directory-prefix=syzygy https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/
+          wget --recursive --no-parent --no-directories --level=1 --accept='*.rtbz' --wait=1 --random-wait --tries=5 --timeout=30 --user-agent='Shadowbot 3.0 tablebase downloader' --directory-prefix=syzygy https://tablebase.lichess.ovh/tables/standard/3-4-5-dtz/
+      - name: Verify complete Syzygy 3-4-5 collection
+        run: |
+          set -euo pipefail
+          WDL_COUNT=$(find syzygy -maxdepth 1 -type f -name '*.rtbw' | wc -l)
+          DTZ_COUNT=$(find syzygy -maxdepth 1 -type f -name '*.rtbz' | wc -l)
+          TOTAL_BYTES=$(du -sb syzygy | cut -f1)
+          echo "WDL files: $WDL_COUNT; DTZ files: $DTZ_COUNT; bytes: $TOTAL_BYTES"
+          test "$WDL_COUNT" -eq 145
+          test "$DTZ_COUNT" -eq 145
+          test "$TOTAL_BYTES" -ge 943718400
+          test "$TOTAL_BYTES" -le 1200000000
+      - name: Build Shadowbot C++ engine with Fathom
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --parallel 2
       - uses: actions/setup-python@v5
         with:
