@@ -409,7 +409,7 @@ def main():
           CHALLENGE_USER,CHALLENGE_INTERVAL,CHALLENGE_CLOCK,CHALLENGE_INCREMENT)
  threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True).start()
  retry_delay=2
- LOG.info("Lichess authentication OK: account=%s title=BOT; engine=Shadowbot C++ (%s); Komodo book=%s; Syzygy=%d-piece",
+ LOG.info("Lichess authentication OK: account=%s title=BOT; engine=Shadowbot C++; Rebel Polyglot book=%s; remote Syzygy API up to %d pieces",
           a.get("username",bid),BOOK,SYZYGY_MAX_PIECES)
  while True:
   try:
