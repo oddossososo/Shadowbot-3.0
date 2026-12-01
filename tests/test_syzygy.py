@@ -13,7 +13,7 @@ import requests
 POSITIONS = [
     ("Lucena rook-and-pawn win", "1K6/1P1k4/8/8/8/8/r7/2R5 w - - 0 1", 1),
     ("Philidor rook-and-pawn draw", "4k3/R7/1r6/4PK2/8/8/8/8 b - - 0 1", 0),
-    ("KBN versus king", "8/8/8/8/8/8/2K5/kBN5 w - - 0 1", 1),
+    ("KBN versus king", "k7/8/2K1B3/8/8/8/8/2N5 w - - 0 1", 1),
 ]
 
 def lichess_tablebase(fen):
