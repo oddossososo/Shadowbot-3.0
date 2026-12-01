@@ -1,0 +1,74 @@
+name: Shadowbot VPS Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "bot.py"
+      - "learning.py"
+      - "src/**"
+      - "CMakeLists.txt"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "requirements.txt"
+      - "komodo.zip"
+      - ".github/workflows/deploy-vps.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shadowbot-vps-production
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production image
+        run: docker build --pull -t shadowbot-ci:${GITHUB_SHA} .
+      - name: Smoke-test Python and UCI engine
+        run: |
+          docker run --rm --entrypoint /bin/sh shadowbot-ci:${GITHUB_SHA} -lc '
+            python -m compileall -q /app/bot.py /app/learning.py &&
+            printf "uci\nisready\nquit\n" | timeout 15s /app/build/shadowbot
+          '
+
+  deploy:
+    needs: validate
+    if: ${{ github.ref == 'refs/heads/main' && vars.VPS_DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Deploy tested commit to VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          for name in VPS_HOST VPS_USER VPS_SSH_KEY VPS_KNOWN_HOSTS VPS_DEPLOY_PATH; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing GitHub Actions secret: $name"
+              exit 1
+            fi
+          done
+          case "$VPS_DEPLOY_PATH" in
+            /*) ;;
+            *) echo "::error::VPS_DEPLOY_PATH must be an absolute path"; exit 1 ;;
+          esac
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/shadowbot_deploy"
+          chmod 600 "$HOME/.ssh/shadowbot_deploy"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes \
+            -i "$HOME/.ssh/shadowbot_deploy" \
+            "$VPS_USER@$VPS_HOST" \
+            "cd '$VPS_DEPLOY_PATH' && git fetch --prune origin main && git checkout main && git reset --hard origin/main && docker compose up -d --build --remove-orphans && docker compose ps"
