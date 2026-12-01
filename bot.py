@@ -16,7 +16,7 @@ BOOK=os.environ.get("SHADOWBOT_BOOK_PATH",os.environ.get("MARLIN_BOOK_PATH","boo
 SYZYGY_MAX_PIECES=7
 SYZYGY_CACHE_TTL=max(30,int(os.environ.get("SHADOWBOT_SYZYGY_CACHE_TTL","3600")))
 SYZYGY_CACHE={};SYZYGY_CACHE_LOCK=threading.Lock()
-S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson, application/json"})
+S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson"})
 LOG=logging.getLogger("shadowbot");ACTIVE=set();LOCK=threading.Lock()
 def post(path, data=None):
  r=S.post(f"{API}{path}",data=data,timeout=20);r.raise_for_status();return r
@@ -29,7 +29,7 @@ def iter_json_events(response,stream_name):
   sample=next(response.iter_lines(decode_unicode=True),"")
   raise RuntimeError(f"{stream_name} returned {content_type}, not NDJSON: {str(sample)[:160]!r}")
  warned=False
- for raw in response.iter_lines(decode_unicode=True):
+ for raw in response.iter_lines(chunk_size=1,decode_unicode=True):
   if not raw:continue
   if isinstance(raw,bytes):raw=raw.decode("utf-8",errors="replace")
   line=raw.strip()
@@ -390,9 +390,23 @@ def main():
  LOG.info("Performance profile: quota=%.2f vCPUs, threads=%s, hash=%s MB, NNUE=%s",
           allocated_vcpus(),THREADS_OVERRIDE or physical_core_count(),
           HASH_OVERRIDE or stockfish_hash_mb(),EVALFILE or "Stockfish bundled network")
+ # Verify the exact OAuth scopes: /api/account proves identity, not Bot API permission.
+ scope_response=S.post(f"{API}/api/token/test",data=TOKEN,
+                       headers={"Content-Type":"text/plain"},timeout=20)
+ scope_response.raise_for_status()
+ scope_data=scope_response.json()
+ token_info=scope_data.get(TOKEN)
+ if token_info is None and len(scope_data)==1:
+  token_info=next(iter(scope_data.values()))
+ if not isinstance(token_info,dict):
+  raise SystemExit("Lichess could not verify the configured token with /api/token/test. Check GitHub secret LICHESS_TOKEN.")
+ scopes=set(filter(None,str(token_info.get("scopes","")).split(",")))
+ LOG.info("Lichess token scopes verified: %s",", ".join(sorted(scopes)) or "(none)")
+ if "bot:play" not in scopes:
+  raise SystemExit("This token is valid but missing bot:play. Create a Lichess token with 'Play games with the bot API' enabled, then update GitHub secret LICHESS_TOKEN.")
  p=S.get(f"{API}/api/account",timeout=20)
  if p.status_code == 401:
-  raise SystemExit("Lichess rejected the Railway LICHESS_TOKEN (HTTP 401). Replace the value in Railway > Marlin-2.0 > Variables with a fresh Lichess BOT token.")
+  raise SystemExit("Lichess rejected GitHub secret LICHESS_TOKEN (HTTP 401). Replace it with a fresh Lichess BOT token.")
  p.raise_for_status()
  a=p.json()
  if a.get("title") != "BOT":
@@ -408,8 +422,12 @@ def main():
   try:
    with S.get(f"{API}/api/stream/event",stream=True,timeout=(20,90)) as stream:
     stream.raise_for_status()
-    LOG.info("Connected to Lichess event stream: HTTP %s, %s",stream.status_code,stream.headers.get("Content-Type","unknown content type"))
+    stream_started=time.monotonic()
+    event_count=0
+    LOG.info("Connected to Lichess event stream: HTTP %s, %s; waiting for events",
+             stream.status_code,stream.headers.get("Content-Type","unknown content type"))
     for e in iter_json_events(stream,"event"):
+     event_count+=1
      retry_delay=2
      k=e.get("type")
      if k=="challenge":
@@ -431,7 +449,8 @@ def main():
        threading.Thread(target=game,args=(gid,bid),daemon=True).start()
     # A clean EOF is still a disconnect. Back off instead of immediately
     # reopening the event stream and creating a rapid reconnect loop.
-    LOG.warning("Lichess event stream ended; reconnecting in %ss",retry_delay)
+    LOG.warning("Lichess event stream ended cleanly after %.2fs (%d event(s)); reconnecting in %ss",
+                time.monotonic()-stream_started,event_count,retry_delay)
     time.sleep(retry_delay)
     retry_delay=min(retry_delay*2,60)
   except Exception as ex:
