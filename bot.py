@@ -181,7 +181,12 @@ def run_shadowbot(board,state):
  global SHADOWBOT_PROCESS
  wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
  winc=int(state.get("winc",0));binc=int(state.get("binc",0))
- limit=chess.engine.Limit(white_clock=max(0,wtime/1000),black_clock=max(0,btime/1000),
+ # Aim for 20 seconds of C++ search per move, but never spend the
+ # entire remaining clock: preserve a small safety reserve to submit the move.
+ remaining_ms = wtime if board.turn == chess.WHITE else btime
+ think_seconds = min(20.0, max(0.05, remaining_ms / 1000.0 - 0.5))
+ limit=chess.engine.Limit(time=think_seconds,
+                          white_clock=max(0,wtime/1000),black_clock=max(0,btime/1000),
                           white_inc=max(0,winc/1000),black_inc=max(0,binc/1000))
  with SHADOWBOT_LOCK:
   for attempt in range(2):
@@ -324,7 +329,7 @@ def game(gid,botid):
     if b.is_game_over(claim_draw=True):
      LOG.info("No move needed: game=%s position is already over",gid)
      continue
-    LOG.info("Thinking: game=%s ply=%d legal_moves=%d",gid,n,len(list(b.legal_moves)))
+    LOG.info("Thinking: game=%s ply=%d legal_moves=%d target=20s",gid,n,len(list(b.legal_moves)))
     try:
      m=choose(b,st)
      if m is None:
