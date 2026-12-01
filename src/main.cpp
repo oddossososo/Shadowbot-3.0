@@ -335,10 +335,24 @@ bool choose_book_move(const chess::Board& b,const chess::Movelist& legal,chess::
 
 inline int move_order_score(const chess::Board& b, const chess::Move& move,
                             int ply, const chess::Move& tt_move, bool has_tt_move) {
-    if (has_tt_move && move == tt_move) return 30000;
+    // The TT move is always first. Promotions are next, including capture
+    // promotions, so valuable promotions cannot be buried in capture ordering.
+    if (has_tt_move && move == tt_move) return 300000;
 
     const int from = move.from().index();
     const int to = move.to().index();
+    if (is_promotion(move)) {
+        const int promoted = VALUES[static_cast<int>(move.promotionType())];
+        int capture_bonus = 0;
+        if (b.isCapture(move) && move.typeOf() != chess::Move::ENPASSANT) {
+            const chess::Piece victim = b.at(move.to());
+            const chess::Piece attacker = b.at(move.from());
+            const int victim_value = victim == chess::Piece::NONE ? 100 : VALUES[static_cast<int>(victim.type())];
+            const int attacker_value = attacker == chess::Piece::NONE ? 100 : VALUES[static_cast<int>(attacker.type())];
+            capture_bonus = victim_value * 16 - attacker_value;
+        }
+        return 200000 + promoted * 16 + capture_bonus;
+    }
     if (b.isCapture(move)) {
         int victim = 100;
         if (move.typeOf() != chess::Move::ENPASSANT) {
@@ -393,11 +407,16 @@ inline void record_quiet_cutoff(const chess::Board& b, const chess::Move& move, 
         if (previous != chess::Move::NO_MOVE)
             counter_moves[previous.from().index()][previous.to().index()] = move;
     }
-    const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
-    const int from = move.from().index(), to = move.to().index();
-    const int bonus = std::min(2048, depth * depth * 16);
-    int& score = history_scores[side][from][to];
-    score += bonus - score * bonus / 16384;
+    // Exact depth-squared bonus, with a gravity update to keep scores bounded.
+    update_quiet_history(b, move, depth * depth);
+}
+inline void age_history() {
+    // Retain useful information but gradually forget stale move preferences
+    // once per root search, not once per iterative-deepening iteration.
+    for (auto& side : history_scores)
+        for (auto& from : side)
+            for (int& score : from)
+                score = score * 7 / 8;
 }
 std::size_t hash_mb = 64;
 void resize_hash(std::size_t mb) {
@@ -679,21 +698,24 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
             piece.type() == chess::PieceType::KING) continue;
         non_pawn_material += VALUES[static_cast<int>(piece.type())];
     }
-    if (!pv_node && !in_check && depth >= 3 && non_pawn_material >= 500 &&
-        static_eval >= beta - 80) {
-        const int reduction = 2 + depth / 4;
+    if (!pv_node && !in_check && depth >= 3 && non_pawn_material > 0 &&
+        static_eval >= beta) {
+        // R=2 normally, R=3 in deeper nodes. Do not null-prune pawn-only
+        // endings; they are especially vulnerable to zugzwang.
+        const int reduction = depth >= 6 ? 3 : 2;
         b.makeNullMove();
         const int null_score = -search(b, depth - 1 - reduction,
                                        -beta, -beta + 1, ply + 1, false);
         b.unmakeNullMove();
-        if (stopped) return null_score;
+        if (stopped) return 0;
         if (null_score >= beta) {
-            if (depth < 7) return null_score;
-            // Verification search at the same position without another null
-            // move prevents many false cutoffs in zugzwang-like positions.
+            // A null fail-high is only a lower bound. Return beta rather than
+            // a speculative mate score, and verify deeper cutoffs.
+            if (depth < 6) return beta;
             const int verify = search(b, depth - 1 - reduction,
                                       beta - 1, beta, ply, false);
-            if (verify >= beta) return verify;
+            if (stopped) return 0;
+            if (verify >= beta) return beta;
         }
     }
 
@@ -747,14 +769,18 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         } else {
             // Late-move reductions: reduce quiet, late moves, then re-search
             // at full depth if the reduced search raises alpha.
+            const bool is_killer = ply >= 0 && ply < MAX_PLY &&
+                (move == killer_moves[ply][0] || move == killer_moves[ply][1]);
             const bool reduce = depth >= 3 && move_count >= 3 && quiet &&
-                                !in_check && !gives_check;
-            const int reduction = reduce ? (depth >= 6 && move_count >= 8 ? 2 : 1) : 0;
+                                !in_check && !gives_check && !is_killer;
+            const int reduction = reduce
+                ? std::min(depth - 2, (depth >= 6 && move_count >= 8) ? 2 : 1)
+                : 0;
             score = -search(b, depth - 1 - reduction,
                             -alpha - 1, -alpha, ply + 1, false);
+            // Any reduced move that challenges alpha is immediately searched
+            // again at full depth with the full window, protecting tactics.
             if (!stopped && reduce && score > alpha)
-                score = -search(b, depth - 1, -alpha - 1, -alpha, ply + 1, false);
-            if (!stopped && score > alpha && score < beta)
                 score = -search(b, depth - 1, -beta, -alpha, ply + 1, pv_node);
         }
         unmake_move(b, move);
@@ -879,6 +905,7 @@ void go(const std::string& command) {
     chess::Move best_move=legal[0];
     int previous_score=0;
     nodes=0; stopped=false; syzygy_wdl_probe_count=0;
+    age_history();
     use_deadline=hard_budget>=0&&!infinite;
     const auto search_start=std::chrono::steady_clock::now();
     if(use_deadline) {
