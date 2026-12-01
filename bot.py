@@ -12,6 +12,7 @@ if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Set the raw Li
 if any(ord(ch)<33 or ord(ch)>126 for ch in TOKEN):raise SystemExit("LICHESS_TOKEN contains invalid whitespace, non-ASCII, or control characters. Set the raw token in Railway without quotes or a Bearer prefix.")
 ENGINE=os.environ.get("SHADOWBOT_ENGINE_PATH",os.environ.get("MARLIN_ENGINE_PATH","build/shadowbot"))
 BOOK=os.environ.get("SHADOWBOT_BOOK_PATH",os.environ.get("MARLIN_BOOK_PATH","book.bin"))
+SYZYGY_PATH=os.environ.get("SHADOWBOT_SYZYGY_PATH","syzygy")
 SYZYGY_MAX_PIECES=7
 SYZYGY_CACHE_TTL=max(30,int(os.environ.get("SHADOWBOT_SYZYGY_CACHE_TTL","3600")))
 SYZYGY_CACHE={};SYZYGY_CACHE_LOCK=threading.Lock();SYZYGY_HTTP_LOCK=threading.Lock()
@@ -188,12 +189,13 @@ def run_shadowbot(board,state):
      if exe is None:raise RuntimeError("Shadowbot C++ executable missing: "+ENGINE)
      SHADOWBOT_PROCESS=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
      hash_mb=max(16,min(1024,int(HASH_OVERRIDE))) if HASH_OVERRIDE else max(16,min(1024,stockfish_hash_mb()))
-     options={"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK}
+     options={"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
+              "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":5,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True}
      supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
      configured={supported[k.lower()]:v for k,v in options.items() if k.lower() in supported}
      if configured:SHADOWBOT_PROCESS.configure(configured)
-     LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Move Overhead=%d ms, own book=%s",
-              hash_mb,MOVE_OVERHEAD_MS,BOOK)
+     LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Move Overhead=%d ms, book=%s, Syzygy=%s",
+              hash_mb,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH)
     result=SHADOWBOT_PROCESS.play(board,limit)
     if result.move is None:raise RuntimeError("Shadowbot returned no move")
     if result.move not in board.legal_moves:raise RuntimeError("Shadowbot returned illegal move "+result.move.uci())
@@ -224,8 +226,9 @@ def choose(b,state):
    LOG.info("Opening policy selected e5")
    return move
 
- # 2. Exact Syzygy results take priority in positions with seven pieces or fewer.
- if b.occupied.bit_count()<=SYZYGY_MAX_PIECES:
+ # 2. Remote Lichess tablebases handle six- and seven-piece positions.
+ # Five-piece and smaller positions go through the local Fathom-enabled engine.
+ if 5 < b.occupied.bit_count() <= SYZYGY_MAX_PIECES:
   tb_move=get_online_tablebase_move(b)
   if tb_move in legal:
    LOG.info("Syzygy exact endgame move: %s",tb_move.uci())
@@ -247,7 +250,7 @@ def choose(b,state):
      with chess.polyglot.open_reader(BOOK) as reader:
       book_move=reader.weighted_choice(b).move
     if book_move in legal:
-     LOG.info("Komodo opening book move: %s (ply=%d)",book_move.uci(),len(b.move_stack))
+     LOG.info("Rebel opening book move: %s (ply=%d)",book_move.uci(),len(b.move_stack))
      return book_move
   except (OSError,ValueError,IndexError,chess.polyglot.PolyglotError):
    LOG.info("No usable Rebel book move; handing position to Shadowbot C++ search")
