@@ -37,12 +37,18 @@ jobs:
       - name: Download Shadowbot's completed Lichess games
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --retry-delay 2 \
+          if ! curl --fail --location --retry 2 --retry-delay 2 \
             --header "Accept: application/x-chess-pgn" \
             "https://lichess.org/api/games/user/OfficalShadowbot?max=100&moves=true&tags=true&clocks=false&evals=false" \
-            --output teacher-games.pgn
+            --output teacher-games.pgn; then
+            echo "Account game export unavailable; using the supplied Shadowbot game as a seed."
+            curl --fail --location --retry 3 --retry-delay 2 \
+              --header "Accept: application/x-chess-pgn" \
+              "https://lichess.org/api/game/export/WyVSAEAC" \
+              --output teacher-games.pgn
+          fi
           test -s teacher-games.pgn
-          GAME_COUNT="$(grep -c '^\[Result ' teacher-games.pgn || true)"
+          GAME_COUNT="$(grep -c '^\\[Result ' teacher-games.pgn || true)"
           echo "Downloaded $GAME_COUNT completed games"
           test "$GAME_COUNT" -gt 0
 
