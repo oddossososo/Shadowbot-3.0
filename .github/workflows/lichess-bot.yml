@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install C++ build tools
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ unzip
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ unzip wget
       - name: Cache Rebel Polyglot opening book
         id: rebel-book-cache
         uses: actions/cache@v4
