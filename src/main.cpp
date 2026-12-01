@@ -214,7 +214,29 @@ int free_piece_hanging_penalty(const chess::Board& b) {
         if (victim == chess::Piece::NONE || victim.color() == b.sideToMove())
             continue;
 
-        if (see_ge(b, reply, 0)) {
+        bool can_capture_safely = see_ge(b, reply, 0);
+
+        // SEE's bitboard swap-off is intentionally approximate. In
+        // particular, king captures need a legal-move check: a king can
+        // sometimes take a checking queen outright, and that must never be
+        // treated as a harmless exchange.
+        const chess::Piece attacker = b.at(reply.from());
+        if (attacker != chess::Piece::NONE &&
+            attacker.type() == chess::PieceType::KING) {
+            chess::Board after_capture = b;
+            after_capture.makeMove(reply);
+            chess::Movelist recaptures;
+            chess::movegen::legalmoves(recaptures, after_capture);
+            can_capture_safely = false;
+            for (const auto& recapture : recaptures) {
+                if (recapture.to() == reply.to() && after_capture.isCapture(recapture)) {
+                    can_capture_safely = true;
+                    break;
+                }
+            }
+        }
+
+        if (can_capture_safely) {
             const int value = VALUES[static_cast<int>(victim.type())];
             largest_hanging_piece = std::max(largest_hanging_piece, value);
         }
