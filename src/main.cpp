@@ -992,6 +992,7 @@ int main() {
         } else if(line.rfind("setoption name Syzygy50MoveRule value ",0)==0) {
             const std::string value=line.substr(std::string("setoption name Syzygy50MoveRule value ").size());
             shadowbot::syzygy_50_move_rule=(value=="true"||value=="1");
+        } else if(line.rfind("setoption name Move Overhead value ",0)==0) {
             try { shadowbot::move_overhead_ms=std::clamp(std::stoi(line.substr(std::string("setoption name Move Overhead value ").size())),0,1000); }
             catch(...) { std::cout<<"info string invalid Move Overhead value\n"; }
         } else if (line.rfind("setoption name Hash value ", 0) == 0) {
@@ -1020,5 +1021,6 @@ int main() {
             break;
         }
     }
+    if (shadowbot::syzygy_initialized) tb_free();
     return 0;
 }
