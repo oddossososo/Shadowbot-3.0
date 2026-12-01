@@ -412,8 +412,8 @@ def main():
           CHALLENGE_USER,CHALLENGE_INTERVAL,CHALLENGE_CLOCK,CHALLENGE_INCREMENT)
  threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True).start()
  retry_delay=2
- LOG.info("Lichess authentication OK: account=%s title=BOT; engine=Shadowbot C++; Rebel Polyglot book=%s; remote Syzygy API up to %d pieces",
-          a.get("username",bid),BOOK,SYZYGY_MAX_PIECES)
+ LOG.info("Lichess authentication OK: account=%s title=BOT; engine=Shadowbot C++ with Fathom; Rebel book=%s; local Syzygy=%s (5 pieces); remote API up to %d pieces",
+          a.get("username",bid),BOOK,SYZYGY_PATH,SYZYGY_MAX_PIECES)
  while True:
   try:
    with S.get(f"{API}/api/stream/event",stream=True,timeout=(20,90)) as stream:
