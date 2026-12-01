@@ -1,8 +1,9 @@
-name: Shadowbot 3.0 Lichess Bot
+name: Shadowbot 3.0 Build and Verification
 on:
   push:
     paths:
       - ".github/workflows/lichess-bot.yml"
+      - ".github/workflows/bot-start.yml"
       - "bot.py"
       - "requirements.txt"
       - "CMakeLists.txt"
@@ -127,22 +128,15 @@ jobs:
         run: python tests/test_syzygy.py --engine build/shadowbot --syzygy-path syzygy
       - name: Verify search, perft, tactics and NPS
         run: python tests/test_search.py --engine build/shadowbot
-      - name: Run bot for 5 hours 15 minutes
-        if: github.ref == 'refs/heads/main' && vars.VPS_DEPLOY_ENABLED != 'true'
-        env:
-          LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
-          SHADOWBOT_ENGINE_PATH: build/shadowbot
-          SHADOWBOT_BOOK_PATH: book.bin
-          SHADOWBOT_SYZYGY_PATH: syzygy
-          SHADOWBOT_EVAL_WEIGHTS_PATH: eval-weights.json
-          LOG_LEVEL: INFO
-        shell: bash
-        run: |
-          set +e
-          timeout --signal=TERM --kill-after=30s 315m python -u bot.py
-          status=$?
-          if [ "$status" -eq 124 ] || [ "$status" -eq 143 ]; then
-            echo "Scheduled run window ended; the next run will restart the bot."
-            exit 0
-          fi
-          exit "$status"
+      - name: Package verified runtime for separate bot workflow
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowbot-runtime
+          path: |
+            build/shadowbot
+            book.bin
+            syzygy/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
