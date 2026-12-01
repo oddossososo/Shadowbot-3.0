@@ -14,7 +14,9 @@ ENGINE=os.environ.get("SHADOWBOT_ENGINE_PATH",os.environ.get("MARLIN_ENGINE_PATH
 BOOK=os.environ.get("SHADOWBOT_BOOK_PATH",os.environ.get("MARLIN_BOOK_PATH","book.bin"))
 SYZYGY_MAX_PIECES=7
 SYZYGY_CACHE_TTL=max(30,int(os.environ.get("SHADOWBOT_SYZYGY_CACHE_TTL","3600")))
-SYZYGY_CACHE={};SYZYGY_CACHE_LOCK=threading.Lock()
+SYZYGY_CACHE={};SYZYGY_CACHE_LOCK=threading.Lock();SYZYGY_HTTP_LOCK=threading.Lock()
+TABLEBASE_URL="https://tablebase.lichess.ovh/standard"
+TABLEBASE_SESSION=requests.Session();TABLEBASE_SESSION.headers.update({"User-Agent":"Shadowbot 3.0 chess bot"})
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson"})
 LOG=logging.getLogger("shadowbot");ACTIVE=set();LOCK=threading.Lock()
 def post(path, data=None):
@@ -56,16 +58,16 @@ def get_online_tablebase_move(board):
    except ValueError:
     return None
  try:
-  response=None
-  for attempt in range(2):
-   try:
-    response=requests.get("https://tablebase.lichess.ovh/standard",params={"fen":key},timeout=(2,5))
-    response.raise_for_status()
-    break
-   except requests.RequestException:
-    if attempt:raise
-    time.sleep(0.25)
-  data=response.json()
+  # Lichess asks API clients to serialize requests and wait a full minute
+  # after HTTP 429. Never fan out tablebase lookups from concurrent games.
+  with SYZYGY_HTTP_LOCK:
+   response=TABLEBASE_SESSION.get(TABLEBASE_URL,params={"fen":key},timeout=(5,15))
+   if response.status_code==429:
+    LOG.warning("Lichess tablebase API rate-limited Shadowbot; waiting 60 seconds")
+    time.sleep(60)
+    response=TABLEBASE_SESSION.get(TABLEBASE_URL,params={"fen":key},timeout=(5,15))
+   response.raise_for_status()
+   data=response.json()
   if data.get("category")=="unknown":
    with SYZYGY_CACHE_LOCK:SYZYGY_CACHE[key]=(now,None)
    return None
@@ -97,7 +99,7 @@ def get_online_tablebase_move(board):
     SYZYGY_CACHE.pop(min(SYZYGY_CACHE,key=lambda k:SYZYGY_CACHE[k][0]),None)
   return move
  except (requests.RequestException,ValueError,KeyError,TypeError,chess.InvalidMoveError):
-  LOG.warning("Online tablebase lookup failed; using Stockfish NNUE",exc_info=True)
+  LOG.warning("Online tablebase lookup failed; falling back to local engine search",exc_info=True)
  return None
 def _read_cgroup_int(path):
  try:return int(Path(path).read_text().strip())
@@ -229,7 +231,7 @@ def choose(b,state):
    LOG.info("Syzygy exact endgame move: %s",tb_move.uci())
    return tb_move
 
- # 3. Komodo Polyglot book is used for the first two full moves only.
+ # 3. Rebel Polyglot book is used for the first two full moves only.
  # Missing/corrupt book entries fall through cleanly to the search engine.
  if len(b.move_stack)<4 and b.occupied.bit_count()>7:
   try:
@@ -240,7 +242,7 @@ def choose(b,state):
     learned=learning_suggest_move(b)
     if learned in book_moves:
      book_move=learned
-     LOG.info("Learned Komodo book preference: %s (ply=%d)",book_move.uci(),len(b.move_stack))
+     LOG.info("Learned Rebel book preference: %s (ply=%d)",book_move.uci(),len(b.move_stack))
     else:
      with chess.polyglot.open_reader(BOOK) as reader:
       book_move=reader.weighted_choice(b).move
@@ -248,9 +250,9 @@ def choose(b,state):
      LOG.info("Komodo opening book move: %s (ply=%d)",book_move.uci(),len(b.move_stack))
      return book_move
   except (OSError,ValueError,IndexError,chess.polyglot.PolyglotError):
-   LOG.info("No usable Komodo book move; handing position to Shadowbot C++ search")
+   LOG.info("No usable Rebel book move; handing position to Shadowbot C++ search")
 
- # 4. Stockfish NNUE is the sole normal-play decision maker.
+ # 4. Shadowbot C++ is the normal-play decision maker.
  # Historical win/loss counts are recorded for analysis, never allowed to
  # overrule a fresh engine search with a statistically weak learned move.
  return run_shadowbot(b,state)
@@ -408,7 +410,7 @@ def main():
  threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True).start()
  retry_delay=2
  LOG.info("Lichess authentication OK: account=%s title=BOT; engine=Shadowbot C++ (%s); Komodo book=%s; Syzygy=%d-piece",
-          a.get("username",bid),ENGINE,BOOK,SYZYGY_MAX_PIECES)
+          a.get("username",bid),BOOK,SYZYGY_MAX_PIECES)
  while True:
   try:
    with S.get(f"{API}/api/stream/event",stream=True,timeout=(20,90)) as stream:
