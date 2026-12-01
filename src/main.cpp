@@ -602,6 +602,8 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     ++nodes;
     if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return 0;
     if (time_up()) return evaluate(b);
+    int tb_score=0;
+    if (probe_syzygy_wdl(b,0,ply,tb_score)) return tb_score;
     const bool in_check = b.inCheck();
     const int stand_pat = evaluate(b);
     if (ply >= MAX_PLY) return stand_pat;
@@ -631,6 +633,8 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     ++nodes;
     if (time_up()) return evaluate(b);
     if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return 0;
+    int tb_score=0;
+    if (probe_syzygy_wdl(b,depth,ply,tb_score)) return tb_score;
     if (ply >= MAX_PLY) return evaluate(b);
 
     // Mate-distance pruning: a side cannot possibly be mated sooner than
@@ -849,6 +853,13 @@ void go(const std::string& command) {
         return;
     }
 
+    chess::Move tb_move{chess::Move::NO_MOVE};
+    if (probe_syzygy_root(board, legal, tb_move)) {
+        std::cout << "info string Syzygy root DTZ move\\n";
+        std::cout << "bestmove " << chess::uci::moveToUci(tb_move) << "\\n";
+        return;
+    }
+
     if(own_book&&!depth_limited&&!infinite) {
         chess::Move book_move{chess::Move::NO_MOVE};
         if(choose_book_move(board,legal,book_move)) {
@@ -956,6 +967,10 @@ int main() {
                       << "option name OwnBook type check default true\n"
                       << "option name BookFile type string default " << shadowbot::book_file << "\n"
                       << "option name Move Overhead type spin default 250 min 0 max 1000\n"
+                      << "option name SyzygyPath type string default <empty>\n"
+                      << "option name SyzygyProbeLimit type spin default 5 min 0 max 7\n"
+                      << "option name SyzygyProbeDepth type spin default 1 min 1 max 100\n"
+                      << "option name Syzygy50MoveRule type check default true\n"
                       << "uciok\n";
         } else if (line == "isready") {
             std::cout << "readyok\n";
@@ -966,7 +981,17 @@ int main() {
             shadowbot::book_file=line.substr(std::string("setoption name BookFile value ").size());
             const bool ok=shadowbot::load_book(shadowbot::book_file);
             std::cout<<"info string Polyglot book "<<(ok?"loaded":"not loaded")<<"\n";
-        } else if(line.rfind("setoption name Move Overhead value ",0)==0) {
+        } else if(line.rfind("setoption name SyzygyPath value ",0)==0) {
+            shadowbot::set_syzygy_path(line.substr(std::string("setoption name SyzygyPath value ").size()));
+        } else if(line.rfind("setoption name SyzygyProbeLimit value ",0)==0) {
+            try { shadowbot::syzygy_probe_limit=std::clamp(std::stoi(line.substr(std::string("setoption name SyzygyProbeLimit value ").size())),0,7); }
+            catch(...) { std::cout << "info string invalid SyzygyProbeLimit value\n"; }
+        } else if(line.rfind("setoption name SyzygyProbeDepth value ",0)==0) {
+            try { shadowbot::syzygy_probe_depth=std::clamp(std::stoi(line.substr(std::string("setoption name SyzygyProbeDepth value ").size())),1,100); }
+            catch(...) { std::cout << "info string invalid SyzygyProbeDepth value\n"; }
+        } else if(line.rfind("setoption name Syzygy50MoveRule value ",0)==0) {
+            const std::string value=line.substr(std::string("setoption name Syzygy50MoveRule value ").size());
+            shadowbot::syzygy_50_move_rule=(value=="true"||value=="1");
             try { shadowbot::move_overhead_ms=std::clamp(std::stoi(line.substr(std::string("setoption name Move Overhead value ").size())),0,1000); }
             catch(...) { std::cout<<"info string invalid Move Overhead value\n"; }
         } else if (line.rfind("setoption name Hash value ", 0) == 0) {
