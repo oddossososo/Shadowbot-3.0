@@ -19,7 +19,7 @@ concurrency:
 jobs:
   train:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 185
     steps:
       - name: Check out Shadowbot
         uses: actions/checkout@v4
@@ -34,37 +34,52 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Download Shadowbot's completed Lichess games
+      - name: Train for a three-hour window while live bot runs separately
+        env:
+          LICHESS_USER: OfficalShadowbot
         run: |
           set -euo pipefail
-          if ! curl --fail --location --retry 2 --retry-delay 2 \
-            --header "Accept: application/x-chess-pgn" \
-            "https://lichess.org/api/games/user/OfficalShadowbot?max=100&moves=true&tags=true&clocks=false&evals=false" \
-            --output teacher-games.pgn; then
-            echo "Account game export unavailable; using the supplied Shadowbot game as a seed."
-            curl --fail --location --retry 3 --retry-delay 2 \
-              --header "Accept: application/x-chess-pgn" \
-              "https://lichess.org/game/export/WyVSAEAC" \
-              --output teacher-games.pgn
-          fi
-          test -s teacher-games.pgn
-          GAME_COUNT="$(grep -F -c '[Result ' teacher-games.pgn || true)"
-          echo "Downloaded $GAME_COUNT completed games"
-          test "$GAME_COUNT" -gt 0
-
-      - name: Train Shadowbot evaluation from Stockfish
-        run: |
-          set -euo pipefail
+          START=$SECONDS
+          WINDOW=10800
+          LAST_HASH=""
+          TRAINED=0
           STOCKFISH_BIN="$(command -v stockfish)"
-          echo "Teacher engine: $STOCKFISH_BIN"
-          python -u learning.py train-teacher \
-            --pgn teacher-games.pgn \
-            --teacher-engine "$STOCKFISH_BIN" \
-            --depth 10 \
-            --max-positions 300 \
-            --output eval-weights.json \
-            --data-output teacher-training.json
-          python - <<'PY'
+          echo "Stockfish teacher: $STOCKFISH_BIN"
+          echo "Training window: 3 hours. The Lichess bot runs in its separate workflow."
+
+          while (( SECONDS - START < WINDOW )); do
+            echo "Refreshing completed games from Lichess..."
+            if curl --fail --silent --show-error --location --retry 2 --retry-delay 2 \
+              --header "Accept: application/x-chess-pgn" \
+              "https://lichess.org/api/games/user/${LICHESS_USER}?max=100&moves=true&tags=true&clocks=false&evals=false" \
+              --output teacher-games-new.pgn; then
+              mv teacher-games-new.pgn teacher-games.pgn
+            elif [[ ! -s teacher-games.pgn ]]; then
+              echo "Account export unavailable; bootstrapping from the supplied completed game."
+              curl --fail --location --retry 3 --retry-delay 2 \
+                --header "Accept: application/x-chess-pgn" \
+                "https://lichess.org/game/export/WyVSAEAC" \
+                --output teacher-games.pgn
+            else
+              echo "Lichess export temporarily unavailable; retaining the last downloaded dataset."
+            fi
+
+            test -s teacher-games.pgn
+            GAME_COUNT="$(grep -F -c '[Result ' teacher-games.pgn || true)"
+            echo "Available completed games: $GAME_COUNT"
+            test "$GAME_COUNT" -gt 0
+            CURRENT_HASH="$(sha256sum teacher-games.pgn | cut -d' ' -f1)"
+
+            if [[ "$CURRENT_HASH" != "$LAST_HASH" ]]; then
+              echo "New or changed PGN dataset; running Stockfish teacher analysis."
+              python -u learning.py train-teacher \
+                --pgn teacher-games.pgn \
+                --teacher-engine "$STOCKFISH_BIN" \
+                --depth 12 \
+                --max-positions 1000 \
+                --output eval-weights.json \
+                --data-output teacher-training.json
+              python - <<'PY'
           import json
           from pathlib import Path
           weights = json.loads(Path("eval-weights.json").read_text())
@@ -72,6 +87,21 @@ jobs:
           assert weights["teacher"] == "stockfish", weights
           print("Verified Stockfish-trained weights:", weights)
           PY
+              LAST_HASH="$CURRENT_HASH"
+              TRAINED=$((TRAINED + 1))
+            else
+              echo "No new completed games since the last analysis; waiting for more games."
+            fi
+
+            ELAPSED=$((SECONDS - START))
+            if (( ELAPSED < WINDOW )); then
+              echo "Training session elapsed: ${ELAPSED}s / ${WINDOW}s. Checking again in 5 minutes."
+              sleep 300
+            fi
+          done
+
+          test "$TRAINED" -gt 0
+          echo "Three-hour training window complete. Dataset refresh/training cycles: $TRAINED"
 
       - name: Publish trained weights to this branch
         run: |
