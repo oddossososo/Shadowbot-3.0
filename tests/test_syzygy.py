@@ -2,6 +2,7 @@
 """Cross-check Shadowbot/Fathom against python-chess and the Lichess Syzygy API."""
 import argparse
 import time
+import subprocess
 from pathlib import Path
 
 import chess
@@ -92,6 +93,28 @@ def main():
             if index + 1 < len(POSITIONS):
                 time.sleep(3)  # serialize and space requests to the public API
 
+
+        # Six men at the root are outside the local 5-man limit. One legal
+        # capture reaches a five-man child during depth-2 search, proving
+        # the C++ search-node WDL probe is active (not just root DTZ).
+        six_man_fen = "4k3/R7/1rN5/4PK2/8/8/8/8 b - - 0 1"
+        search_commands = "\\n".join([
+            "uci", "isready",
+            "setoption name OwnBook value false",
+            f"setoption name SyzygyPath value {tb_path}",
+            "setoption name SyzygyProbeLimit value 5",
+            "setoption name SyzygyProbeDepth value 1",
+            "setoption name Syzygy50MoveRule value true",
+            f"position fen {six_man_fen}",
+            "go depth 2", "quit", ""
+        ])
+        search = subprocess.run([args.engine], input=search_commands, text=True,
+                                capture_output=True, timeout=90, check=True)
+        probe_lines = [line for line in search.stdout.splitlines()
+                       if line.startswith("info string Syzygy WDL probes ")]
+        if not probe_lines or int(probe_lines[-1].rsplit(" ", 1)[1]) <= 0:
+            raise AssertionError("Six-man search did not invoke any local Fathom WDL probes")
+        print("PASS in-search WDL: six-man root reached local five-man child probes")
     finally:
         engine.quit()
         tb.close()
