@@ -1,0 +1,91 @@
+name: Shadowbot 3.0 Stockfish Teacher Training
+
+on:
+  push:
+    paths:
+      - "learning.py"
+      - ".github/workflows/teacher-training.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "30 2 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shadowbot-stockfish-teacher-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out Shadowbot
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Install Stockfish and Python
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y stockfish
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Download Shadowbot's completed Lichess games
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-delay 2 \
+            --header "Accept: application/x-chess-pgn" \
+            "https://lichess.org/api/games/user/OfficalShadowbot?max=100&moves=true&tags=true&clocks=false&evals=false" \
+            --output teacher-games.pgn
+          test -s teacher-games.pgn
+          GAME_COUNT="$(grep -c '^\[Result ' teacher-games.pgn || true)"
+          echo "Downloaded $GAME_COUNT completed games"
+          test "$GAME_COUNT" -gt 0
+
+      - name: Train Shadowbot evaluation from Stockfish
+        run: |
+          set -euo pipefail
+          STOCKFISH_BIN="$(command -v stockfish)"
+          echo "Teacher engine: $STOCKFISH_BIN"
+          python -u learning.py train-teacher \
+            --pgn teacher-games.pgn \
+            --teacher-engine "$STOCKFISH_BIN" \
+            --depth 10 \
+            --max-positions 300 \
+            --output eval-weights.json \
+            --data-output teacher-training.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          weights = json.loads(Path("eval-weights.json").read_text())
+          assert weights["positions"] >= 30, weights
+          assert weights["teacher"] == "stockfish", weights
+          print("Verified Stockfish-trained weights:", weights)
+          PY
+
+      - name: Publish trained weights to this branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add eval-weights.json
+          if git diff --cached --quiet; then
+            echo "Weights unchanged; nothing to commit."
+          else
+            git commit -m "Train Shadowbot evaluation with Stockfish"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Save training report
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowbot-stockfish-training
+          path: |
+            eval-weights.json
+            teacher-training.json
+          if-no-files-found: error
+          retention-days: 30
