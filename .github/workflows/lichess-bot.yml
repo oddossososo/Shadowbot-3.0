@@ -23,17 +23,30 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install C++ build tools
         run: sudo apt-get update && sudo apt-get install -y cmake g++ unzip
-      - name: Extract Komodo Polyglot opening book
+      - name: Cache Rebel Polyglot opening book
+        id: rebel-book-cache
+        uses: actions/cache@v4
+        with:
+          path: book.bin
+          key: rebel-polyglot-book-v1-1b2ca430fc61b4a65ec71fa5be0eb6e2d8ed555ba9a06d893abf0fafe5cd01f8
+      - name: Download and verify Jeroen Noomen Rebel book
+        if: steps.rebel-book-cache.outputs.cache-hit != 'true'
         run: |
-          unzip -o komodo.zip -d komodo-book
-          BOOK_FILE="$(find komodo-book -type f -name '*.bin' -print -quit)"
-          if [ -z "$BOOK_FILE" ]; then
-            echo "No .bin Polyglot book found inside komodo.zip"
-            exit 1
-          fi
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-delay 2 https://github.com/ChrisWhittington/polyglot-books/releases/download/v1.0/book.zip --output rebel-book.zip
+          echo "1b2ca430fc61b4a65ec71fa5be0eb6e2d8ed555ba9a06d893abf0fafe5cd01f8  rebel-book.zip" | sha256sum --check
+          unzip -o rebel-book.zip -d rebel-book
+          BOOK_FILE="$(find rebel-book -type f -name '*.bin' -print -quit)"
+          test -n "$BOOK_FILE"
           cp "$BOOK_FILE" book.bin
+      - name: Validate Rebel Polyglot opening book
+        run: |
+          set -euo pipefail
           test -s book.bin
-          test $(( $(stat -c%s book.bin) % 16 )) -eq 0
+          BOOK_BYTES="$(stat -c%s book.bin)"
+          test "$BOOK_BYTES" -le 268435456
+          test $(( BOOK_BYTES % 16 )) -eq 0
+          echo "Verified Rebel Polyglot book: ${BOOK_BYTES} bytes"
           ls -lh book.bin
       - name: Build Shadowbot C++ engine
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --parallel 2
