@@ -136,6 +136,7 @@ jobs:
           path: |
             build/shadowbot
             book.bin
+            eval-weights.json
             syzygy/
           if-no-files-found: error
           compression-level: 0
