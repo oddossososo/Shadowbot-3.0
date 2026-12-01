@@ -98,7 +98,7 @@ def main():
         # capture reaches a five-man child during depth-2 search, proving
         # the C++ search-node WDL probe is active (not just root DTZ).
         six_man_fen = "4k3/R7/1rN5/4PK2/8/8/8/8 b - - 0 1"
-        search_commands = "\\n".join([
+        search_commands = "\n".join([
             "uci", "isready",
             "setoption name OwnBook value false",
             f"setoption name SyzygyPath value {tb_path}",
