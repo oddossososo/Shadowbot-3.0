@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
           mkdir -p books/cerebellum books/perfect
           curl --fail --location --retry 3 --retry-delay 2 \
-            https://raw.githubusercontent.com/gmcheems-org/free-opening-books/main/books/bin/Cerebellum_Light_3Merge_200916.7z \
+            https://media.githubusercontent.com/media/gmcheems-org/free-opening-books/main/books/bin/Cerebellum_Light_3Merge_200916.7z \
             --output books/cerebellum.7z
           curl --fail --location --retry 3 --retry-delay 2 \
             "https://raw.githubusercontent.com/gmcheems-org/free-opening-books/main/books/multi/Perfect%202021.7z" \
