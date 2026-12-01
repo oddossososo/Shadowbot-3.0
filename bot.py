@@ -194,6 +194,9 @@ def run_shadowbot(board,state):
      hash_mb=max(16,min(1024,int(HASH_OVERRIDE))) if HASH_OVERRIDE else max(16,min(1024,stockfish_hash_mb()))
      options={"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
               "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":5,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True}
+     eval_weights_path=os.environ.get("SHADOWBOT_EVAL_WEIGHTS_PATH","eval-weights.json")
+     if Path(eval_weights_path).is_file():
+      options["EvalWeightsFile"]=str(Path(eval_weights_path).resolve())
      supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
      configured={supported[k.lower()]:v for k,v in options.items() if k.lower() in supported}
      if configured:SHADOWBOT_PROCESS.configure(configured)
