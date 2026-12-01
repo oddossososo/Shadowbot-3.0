@@ -248,7 +248,7 @@ def choose(b,state):
      LOG.info("Komodo opening book move: %s (ply=%d)",book_move.uci(),len(b.move_stack))
      return book_move
   except (OSError,ValueError,IndexError,chess.polyglot.PolyglotError):
-   LOG.info("No usable Komodo book move; handing position to Stockfish")
+   LOG.info("No usable Komodo book move; handing position to Shadowbot C++ search")
 
  # 4. Stockfish NNUE is the sole normal-play decision maker.
  # Historical win/loss counts are recorded for analysis, never allowed to
@@ -379,9 +379,8 @@ def challenge_scheduler(botid):
 
 def main():
  LOG.info("LICHESS_TOKEN startup check: present=%s", bool(TOKEN))
- LOG.info("Performance profile: quota=%.2f vCPUs, threads=%s, hash=%s MB, NNUE=%s",
-          allocated_vcpus(),THREADS_OVERRIDE or physical_core_count(),
-          HASH_OVERRIDE or stockfish_hash_mb(),EVALFILE or "Stockfish bundled network")
+ LOG.info("Performance profile: quota=%.2f vCPUs, engine=Shadowbot C++, hash=%s MB, evaluator=handcrafted",
+          allocated_vcpus(),HASH_OVERRIDE or min(1024,stockfish_hash_mb()))
  # Verify the exact OAuth scopes: /api/account proves identity, not Bot API permission.
  scope_response=S.post(f"{API}/api/token/test",data=TOKEN,
                        headers={"Content-Type":"text/plain"},timeout=20)
@@ -408,8 +407,8 @@ def main():
           CHALLENGE_USER,CHALLENGE_INTERVAL,CHALLENGE_CLOCK,CHALLENGE_INCREMENT)
  threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True).start()
  retry_delay=2
- LOG.info("Lichess authentication OK: account=%s title=BOT; engine=Stockfish NNUE/Lazy SMP (%s); Komodo book=%s; Syzygy=%d-piece",
-          a.get("username",bid),STOCKFISH,BOOK,SYZYGY_MAX_PIECES)
+ LOG.info("Lichess authentication OK: account=%s title=BOT; engine=Shadowbot C++ (%s); Komodo book=%s; Syzygy=%d-piece",
+          a.get("username",bid),ENGINE,BOOK,SYZYGY_MAX_PIECES)
  while True:
   try:
    with S.get(f"{API}/api/stream/event",stream=True,timeout=(20,90)) as stream:
