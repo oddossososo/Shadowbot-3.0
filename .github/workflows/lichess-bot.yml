@@ -85,16 +85,19 @@ jobs:
           cache-dependency-path: requirements.txt
       - name: Install bot dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
-      - name: Run bot for 5 hours 50 minutes
+      - name: Verify Fathom and Lichess tablebase endgames
+        run: python tests/test_syzygy.py --engine build/shadowbot --syzygy-path syzygy
+      - name: Run bot for 5 hours 15 minutes
         env:
           LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
           SHADOWBOT_ENGINE_PATH: build/shadowbot
           SHADOWBOT_BOOK_PATH: book.bin
+          SHADOWBOT_SYZYGY_PATH: syzygy
           LOG_LEVEL: INFO
         shell: bash
         run: |
           set +e
-          timeout --signal=TERM --kill-after=30s 350m python -u bot.py
+          timeout --signal=TERM --kill-after=30s 315m python -u bot.py
           status=$?
           if [ "$status" -eq 124 ] || [ "$status" -eq 143 ]; then
             echo "Scheduled run window ended; the next run will restart the bot."
