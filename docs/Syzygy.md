@@ -24,6 +24,8 @@ The Actions workflow runs `tests/test_syzygy.py` against:
 - Lucena rook-and-pawn win
 - Philidor rook-and-pawn draw
 - KBN versus king
+- Six- and seven-piece remote API positions
+- A six-piece root that reaches five-piece child positions, confirming in-search WDL probes
 
 For each position it checks the local tablebase result, asks Shadowbot for a root move, verifies that the move preserves the optimal WDL result, and compares that move with Lichess's independently returned optimal move category.
 
