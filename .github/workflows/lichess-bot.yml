@@ -64,7 +64,7 @@ jobs:
           mkdir -p syzygy
           # Wget downloads one file at a time and waits between requests.
           wget --execute robots=off --recursive --no-parent --no-directories --level=1 --accept='*.rtbw' --wait=1 --random-wait --tries=5 --timeout=30 --user-agent='Shadowbot 3.0 tablebase downloader' --directory-prefix=syzygy https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/
-          wget --recursive --no-parent --no-directories --level=1 --accept='*.rtbz' --wait=1 --random-wait --tries=5 --timeout=30 --user-agent='Shadowbot 3.0 tablebase downloader' --directory-prefix=syzygy https://tablebase.lichess.ovh/tables/standard/3-4-5-dtz/
+          wget --execute robots=off --recursive --no-parent --no-directories --level=1 --accept='*.rtbz' --wait=1 --random-wait --tries=5 --timeout=30 --user-agent='Shadowbot 3.0 tablebase downloader' --directory-prefix=syzygy https://tablebase.lichess.ovh/tables/standard/3-4-5-dtz/
       - name: Verify complete Syzygy 3-4-5 collection
         run: |
           set -euo pipefail
