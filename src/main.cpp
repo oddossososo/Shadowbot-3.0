@@ -793,10 +793,10 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         if (alpha >= beta) {
             record_quiet_cutoff(b, move, ply, depth);
             // Penalize earlier quiet moves that failed to improve alpha.
-            const int bonus = std::min(2048, depth * depth * 16);
+            const int penalty = std::max(1, depth * depth / 2);
             for (int i = 0; i < searched_quiet_count; ++i)
                 if (searched_quiets[i] != move)
-                    update_quiet_history(b, searched_quiets[i], -bonus / 2);
+                    update_quiet_history(b, searched_quiets[i], -penalty);
             break;
         }
     }
@@ -804,6 +804,37 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
                                best_score >= beta ? TT_BETA : TT_EXACT;
     tt_store(key, depth, best_score, ply, bound, best_move);
     return best_score;
+}
+
+std::uint64_t perft(chess::Board& b, int depth) {
+    if (depth <= 0) return 1;
+    chess::Movelist moves;
+    chess::movegen::legalmoves(moves, b);
+    std::uint64_t total = 0;
+    for (const auto& move : moves) {
+        b.makeMove(move);
+        total += perft(b, depth - 1);
+        b.unmakeMove(move);
+    }
+    return total;
+}
+void run_perft(const std::string& command) {
+    std::istringstream input(command);
+    std::string token;
+    int depth = 0;
+    input >> token >> depth;
+    if (depth < 1 || depth > 6) {
+        std::cout << "info string perft depth must be 1..6\\n";
+        return;
+    }
+    chess::Board copy = board;
+    const auto start = std::chrono::steady_clock::now();
+    const std::uint64_t count = perft(copy, depth);
+    const auto elapsed = std::max<std::int64_t>(1,
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start).count());
+    std::cout << "info string perft depth " << depth << " nodes " << count
+              << " time " << elapsed << " nps " << (count * 1000 / elapsed) << "\\n";
 }
 
 void set_position(const std::string& command) {
@@ -1036,6 +1067,8 @@ int main() {
             }
         } else if (line.rfind("position ", 0) == 0) {
             shadowbot::set_position(line);
+        } else if (line.rfind("perft ", 0) == 0) {
+            shadowbot::run_perft(line);
         } else if (line.rfind("go", 0) == 0) {
             shadowbot::go(line);
         } else if (line == "ucinewgame") {
