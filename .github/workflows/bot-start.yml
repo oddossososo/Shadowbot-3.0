@@ -4,7 +4,6 @@ on:
   workflow_run:
     workflows: ["Shadowbot 3.0 Build and Verification"]
     types: [completed]
-  workflow_dispatch:
 
 permissions:
   actions: read
@@ -16,11 +15,7 @@ concurrency:
 
 jobs:
   start-bot:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_branch == 'main')
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
@@ -33,22 +28,13 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: runtime
 
-      - name: Checkout main for manual startup
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/checkout@v4
-
       - name: Prepare runtime paths
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_run" ]; then
-            mkdir -p build
-            cp runtime/build/shadowbot build/shadowbot
-            cp runtime/book.bin book.bin
-            cp -a runtime/syzygy syzygy
-          else
-            echo "Manual startup requires the verified runtime artifact; run Build and Verification first."
-            exit 1
-          fi
+          mkdir -p build
+          cp runtime/build/shadowbot build/shadowbot
+          cp runtime/book.bin book.bin
+          cp -a runtime/syzygy syzygy
           chmod +x build/shadowbot
           test -s book.bin
           test -x build/shadowbot
