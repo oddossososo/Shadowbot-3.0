@@ -14,6 +14,7 @@
 #include <vector>
 #include "chess.hpp"
 #include "polyglot_random.h"
+#include "tbprobe.h"
 
 namespace shadowbot {
 constexpr int MATE = 30000;
@@ -27,6 +28,11 @@ std::chrono::steady_clock::time_point hard_deadline, soft_deadline;
 bool use_deadline = false;
 int move_overhead_ms = 250;
 bool own_book = true;
+std::string syzygy_path;
+int syzygy_probe_limit = 5;
+int syzygy_probe_depth = 1;
+bool syzygy_50_move_rule = true;
+bool syzygy_initialized = false;
 #ifndef SHADOWBOT_DEFAULT_BOOK_PATH
 #define SHADOWBOT_DEFAULT_BOOK_PATH "book.bin"
 #endif
@@ -34,6 +40,53 @@ std::string book_file = SHADOWBOT_DEFAULT_BOOK_PATH;
 struct PolyglotEntry { std::uint64_t key; std::uint16_t move, weight; };
 std::vector<PolyglotEntry> opening_book;
 std::mt19937_64 book_rng{std::random_device{}()};
+
+// Fathom uses the same A1=0 square indexing as the chess library.
+struct TbPosition { std::uint64_t white, black, kings, queens, rooks, bishops, knights, pawns; unsigned rule50, castling, ep; bool turn; };
+TbPosition to_tb_position(const chess::Board& b, bool apply_rule50) {
+ int ep=b.enpassantSq().index(); if(ep<0||ep>=64) ep=0;
+ return {b.us(chess::Color::WHITE).getBits(),b.us(chess::Color::BLACK).getBits(),
+  b.pieces(chess::PieceType::KING).getBits(),b.pieces(chess::PieceType::QUEEN).getBits(),
+  b.pieces(chess::PieceType::ROOK).getBits(),b.pieces(chess::PieceType::BISHOP).getBits(),
+  b.pieces(chess::PieceType::KNIGHT).getBits(),b.pieces(chess::PieceType::PAWN).getBits(),
+  apply_rule50?std::min<unsigned>(100,b.halfMoveClock()):0U,
+  static_cast<unsigned>(b.castlingRights().hashIndex()),static_cast<unsigned>(ep),b.sideToMove()==chess::Color::WHITE};
+}
+bool syzygy_can_probe(const chess::Board& b) {
+ if(!syzygy_initialized||syzygy_probe_limit<=0||TB_LARGEST==0) return false;
+ const unsigned count=b.occ().count(); return count<=static_cast<unsigned>(syzygy_probe_limit)&&count<=TB_LARGEST;
+}
+bool probe_syzygy_wdl(const chess::Board& b,int depth,int ply,int& score) {
+ if(!syzygy_can_probe(b)||depth<syzygy_probe_depth) return false;
+ if(syzygy_50_move_rule&&b.halfMoveClock()!=0) return false;
+ const auto p=to_tb_position(b,false);
+ const unsigned r=tb_probe_wdl(p.white,p.black,p.kings,p.queens,p.rooks,p.bishops,p.knights,p.pawns,0,p.castling,p.ep,p.turn);
+ if(r==TB_RESULT_FAILED) return false;
+ switch(r) { case TB_WIN: score=MATE-ply-1; return true; case TB_LOSS: score=-MATE+ply+1; return true;
+ case TB_CURSED_WIN: score=syzygy_50_move_rule?0:MATE-ply-1; return true;
+ case TB_BLESSED_LOSS: score=syzygy_50_move_rule?0:-MATE+ply+1; return true; case TB_DRAW: score=0; return true; default:return false; }
+}
+bool probe_syzygy_root(const chess::Board& b,const chess::Movelist& legal,chess::Move& best) {
+ if(!syzygy_can_probe(b)) return false;
+ const auto p=to_tb_position(b,syzygy_50_move_rule);
+ const unsigned r=tb_probe_root(p.white,p.black,p.kings,p.queens,p.rooks,p.bishops,p.knights,p.pawns,p.rule50,p.castling,p.ep,p.turn,nullptr);
+ if(r==TB_RESULT_FAILED||r==TB_RESULT_CHECKMATE||r==TB_RESULT_STALEMATE) return false;
+ const int from=TB_GET_FROM(r),to=TB_GET_TO(r),promotion=TB_GET_PROMOTES(r); const bool ep=TB_GET_EP(r)!=0;
+ for(const auto& m:legal) {
+  if(m.from().index()!=from||m.to().index()!=to||(m.typeOf()==chess::Move::ENPASSANT)!=ep) continue;
+  int pcode=0; if(m.typeOf()==chess::Move::PROMOTION) {
+   switch(m.promotionType()) { case chess::PieceType::QUEEN:pcode=TB_PROMOTES_QUEEN;break; case chess::PieceType::ROOK:pcode=TB_PROMOTES_ROOK;break; case chess::PieceType::BISHOP:pcode=TB_PROMOTES_BISHOP;break; case chess::PieceType::KNIGHT:pcode=TB_PROMOTES_KNIGHT;break; default:break; }
+  }
+  if(pcode==promotion) {best=m;return true;}
+ } return false;
+}
+void set_syzygy_path(const std::string& path) {
+ if(syzygy_initialized) tb_free(); syzygy_initialized=false; syzygy_path=(path=="<empty>"?"":path);
+ if(syzygy_path.empty()) {std::cout<<"info string Syzygy disabled\\n";return;}
+ syzygy_initialized=tb_init(syzygy_path.c_str());
+ if(syzygy_initialized) std::cout<<"info string Syzygy initialized: pieces="<<TB_LARGEST<<" path="<<syzygy_path<<"\\n";
+ else std::cout<<"info string Syzygy initialization failed: "<<syzygy_path<<"\\n";
+}
 
 enum : std::uint8_t { TT_EXACT = 0, TT_ALPHA = 1, TT_BETA = 2 };
 struct TTEntry {
