@@ -824,7 +824,7 @@ void run_perft(const std::string& command) {
     int depth = 0;
     input >> token >> depth;
     if (depth < 1 || depth > 6) {
-        std::cout << "info string perft depth must be 1..6\\n";
+        std::cout << "info string perft depth must be 1..6\n";
         return;
     }
     chess::Board copy = board;
@@ -834,7 +834,7 @@ void run_perft(const std::string& command) {
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - start).count());
     std::cout << "info string perft depth " << depth << " nodes " << count
-              << " time " << elapsed << " nps " << (count * 1000 / elapsed) << "\\n";
+              << " time " << elapsed << " nps " << (count * 1000 / elapsed) << "\n";
 }
 
 void set_position(const std::string& command) {
