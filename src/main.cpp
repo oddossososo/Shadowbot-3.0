@@ -269,7 +269,7 @@ bool load_book(const std::string& path) {
     f.seekg(0, std::ios::end);
     const std::streamoff n = f.tellg();
     constexpr std::streamoff ENTRY_BYTES = 16;
-    constexpr std::streamoff MAX_BOOK_BYTES = 256LL * 1024 * 1024;
+    constexpr std::streamoff MAX_BOOK_BYTES = 1024LL * 1024 * 1024;
     if (n < ENTRY_BYTES || n % ENTRY_BYTES != 0 || n > MAX_BOOK_BYTES)
         return false;
 
