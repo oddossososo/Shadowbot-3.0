@@ -3,6 +3,8 @@
 import argparse
 import re
 import subprocess
+import tempfile
+from pathlib import Path
 import chess
 
 def run_engine(engine, commands, timeout=120):
@@ -67,6 +69,22 @@ def tactical_tests(engine):
         raise AssertionError("Rg8 regression: engine repeated the rook move from the blunder game")
     print(f"PASS Rg8 regression: chose {best[-1]}, not h8g8")
 
+def eval_weight_tests(engine):
+    with tempfile.TemporaryDirectory() as directory:
+        weights = Path(directory) / "eval-weights.json"
+        weights.write_text(
+            '{"pawn_structure":1200,"king_safety":1100,"mobility":2}',
+            encoding="utf-8",
+        )
+        output = run_engine(engine, [
+            "uci", f"setoption name EvalWeightsFile value {weights}",
+            "position startpos", "go depth 2", "quit",
+        ])
+        if "evaluation weights loaded: pawn=1200 king=1100 mobility=2" not in output:
+            raise AssertionError(f"evaluation weights were not loaded:\\n{output}")
+        print("PASS offline-trained evaluation weights load")
+
+
 def benchmark(engine):
     output = run_engine(engine, ["uci", "setoption name OwnBook value false",
                                  "setoption name SyzygyPath value <empty>",
@@ -85,6 +103,7 @@ def main():
     args = parser.parse_args()
     perft_tests(args.engine)
     tactical_tests(args.engine)
+    eval_weight_tests(args.engine)
     benchmark(args.engine)
 
 if __name__ == "__main__":
