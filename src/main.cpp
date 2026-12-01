@@ -42,6 +42,9 @@ struct PolyglotEntry { std::uint64_t key; std::uint16_t move, weight; };
 std::vector<PolyglotEntry> opening_book;
 std::mt19937_64 book_rng{std::random_device{}()};
 
+struct EvalWeights { int pawn_structure = 1000; int king_safety = 1000; int mobility = 0; };
+EvalWeights eval_weights;
+
 // Fathom uses the same A1=0 square indexing as the chess library.
 struct TbPosition { std::uint64_t white, black, kings, queens, rooks, bishops, knights, pawns; unsigned rule50, castling, ep; bool turn; };
 TbPosition to_tb_position(const chess::Board& b, bool apply_rule50) {
@@ -481,6 +484,8 @@ int evaluate(const chess::Board& b) {
     // All terms are accumulated from White's point of view, then converted
     // to side-to-move perspective for the negamax search.
     int score = 0;
+    int pawn_structure_score = 0;
+    int king_safety_score = 0;
     int pawn_files[2][8]{};
     int bishops[2]{};
     int non_pawn_material = 0;
@@ -529,7 +534,7 @@ int evaluate(const chess::Board& b) {
         const int sign = side == 0 ? 1 : -1;
         for (int file = 0; file < 8; ++file) {
             if (pawn_files[side][file] > 1)
-                score -= sign * 12 * (pawn_files[side][file] - 1);
+                pawn_structure_score -= sign * 12 * (pawn_files[side][file] - 1);
         }
         for (int i = 0; i < 64; ++i) {
             const chess::Piece p = b.at(chess::Square(i));
@@ -540,7 +545,7 @@ int evaluate(const chess::Board& b) {
             const int rr = side == 0 ? rank : 7 - rank;
             const bool left_neighbor = file > 0 && pawn_files[side][file - 1] > 0;
             const bool right_neighbor = file < 7 && pawn_files[side][file + 1] > 0;
-            if (!left_neighbor && !right_neighbor) score -= sign * 10;
+            if (!left_neighbor && !right_neighbor) pawn_structure_score -= sign * 10;
 
             bool passed = true;
             for (int enemy_file = std::max(0, file - 1);
@@ -555,7 +560,7 @@ int evaluate(const chess::Board& b) {
                     }
                 }
             }
-            if (passed) score += sign * (12 + rr * rr * 3);
+            if (passed) pawn_structure_score += sign * (12 + rr * rr * 3);
         }
     }
 
@@ -590,11 +595,11 @@ int evaluate(const chess::Board& b) {
         const int file = king_square[side] % 8;
         const int rank = king_square[side] / 8;
         const int center = 6 - std::abs(3 - file) - std::abs(3 - rank);
-        if (endgame) score += sign * center * 8;
+        if (endgame) king_safety_score += sign * center * 8;
         else {
             const int home_rank = side == 0 ? 0 : 7;
             const int distance = std::abs(rank - home_rank);
-            score -= sign * distance * 9;
+            king_safety_score -= sign * distance * 9;
             const int shield_rank = side == 0 ? rank + 1 : rank - 1;
             if (shield_rank >= 0 && shield_rank < 8) {
                 for (int df = -1; df <= 1; ++df) {
@@ -604,13 +609,68 @@ int evaluate(const chess::Board& b) {
                     if (shield != chess::Piece::NONE &&
                         static_cast<int>(shield.type()) == 0 &&
                         (shield.color() == chess::Color::WHITE ? 0 : 1) == side)
-                        score += sign * 8;
+                        king_safety_score += sign * 8;
                 }
             }
         }
     }
 
+    // Mobility counts safe pseudo-legal destinations for non-pawn pieces.
+    // It is a separate tunable term for offline teacher fitting.
+    int mobility[2]{};
+    for (int i = 0; i < 64; ++i) {
+        const chess::Square square(i);
+        const chess::Piece piece = b.at(square);
+        if (piece == chess::Piece::NONE) continue;
+        const int type = static_cast<int>(piece.type());
+        if (type < 1 || type > 4) continue;
+        std::uint64_t mask = 0;
+        if (type == 1) mask = chess::attacks::knight(square).getBits();
+        else if (type == 2) mask = chess::attacks::bishop(square, b.occ()).getBits();
+        else if (type == 3) mask = chess::attacks::rook(square, b.occ()).getBits();
+        else mask = chess::attacks::bishop(square, b.occ()).getBits() |
+                    chess::attacks::rook(square, b.occ()).getBits();
+        mask &= ~b.us(piece.color()).getBits();
+        const int side = piece.color() == chess::Color::WHITE ? 0 : 1;
+        mobility[side] += __builtin_popcountll(mask);
+    }
+    const int mobility_score = mobility[0] - mobility[1];
+    score += pawn_structure_score * eval_weights.pawn_structure / 1000;
+    score += king_safety_score * eval_weights.king_safety / 1000;
+    score += mobility_score * eval_weights.mobility;
     return b.sideToMove() == chess::Color::WHITE ? score : -score;
+}
+
+void set_eval_weights_file(const std::string& path) {
+    if (path.empty() || path == "<empty>") {
+        eval_weights = EvalWeights{};
+        std::cout << "info string evaluation weights reset to defaults\n";
+        return;
+    }
+    std::ifstream file(path);
+    if (!file) {
+        std::cout << "info string evaluation weights file could not be opened: " << path << "\n";
+        return;
+    }
+    const std::string json((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    auto read_weight = [&](const char* key, int current) {
+        const std::string token = std::string("\"") + key + "\"";
+        const auto key_pos = json.find(token);
+        if (key_pos == std::string::npos) return current;
+        const auto colon = json.find(':', key_pos + token.size());
+        if (colon == std::string::npos) return current;
+        try { return std::stoi(json.substr(colon + 1)); }
+        catch (...) { return current; }
+    };
+    EvalWeights loaded;
+    loaded.pawn_structure = std::clamp(read_weight("pawn_structure", loaded.pawn_structure), 500, 1500);
+    loaded.king_safety = std::clamp(read_weight("king_safety", loaded.king_safety), 500, 1500);
+    loaded.mobility = std::clamp(read_weight("mobility", loaded.mobility), -5, 5);
+    eval_weights = loaded;
+    std::cout << "info string evaluation weights loaded: pawn="
+              << loaded.pawn_structure << " king=" << loaded.king_safety
+              << " mobility=" << loaded.mobility << "\n";
 }
 
 inline bool time_up(bool force_check=false) {
@@ -1033,6 +1093,7 @@ int main() {
                       << "option name SyzygyProbeLimit type spin default 5 min 0 max 7\n"
                       << "option name SyzygyProbeDepth type spin default 1 min 1 max 100\n"
                       << "option name Syzygy50MoveRule type check default true\n"
+                      << "option name EvalWeightsFile type string default <empty>\n"
                       << "uciok\n";
         } else if (line == "isready") {
             std::cout << "readyok\n";
@@ -1043,6 +1104,8 @@ int main() {
             shadowbot::book_file=line.substr(std::string("setoption name BookFile value ").size());
             const bool ok=shadowbot::load_book(shadowbot::book_file);
             std::cout<<"info string Polyglot book "<<(ok?"loaded":"not loaded")<<"\n";
+        } else if(line.rfind("setoption name EvalWeightsFile value ",0)==0) {
+            shadowbot::set_eval_weights_file(line.substr(std::string("setoption name EvalWeightsFile value ").size()));
         } else if(line.rfind("setoption name SyzygyPath value ",0)==0) {
             shadowbot::set_syzygy_path(line.substr(std::string("setoption name SyzygyPath value ").size()));
         } else if(line.rfind("setoption name SyzygyProbeLimit value ",0)==0) {
