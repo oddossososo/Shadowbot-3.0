@@ -83,7 +83,7 @@ def tactical_tests(engine):
         "setoption name SyzygyPath value <empty>",
         f"position startpos moves {moves}", "go depth 8", "quit",
     ], timeout=180)
-    best = re.findall(r"^bestmove (\\S+)", output, re.MULTILINE)
+    best = re.findall(r"^bestmove (\S+)", output, re.MULTILINE)
     if not best:
         raise AssertionError(f"queen-hang regression: engine returned no move:\\n{output}")
     if best[-1] == "h6c1":
