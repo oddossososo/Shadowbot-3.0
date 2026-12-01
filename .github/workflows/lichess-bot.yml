@@ -24,13 +24,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install C++ build tools
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ unzip wget
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ unzip wget p7zip-full polyglot
       - name: Cache Rebel Polyglot opening book
         id: rebel-book-cache
         uses: actions/cache@v4
         with:
           path: book.bin
-          key: rebel-polyglot-book-v1-1b2ca430fc61b4a65ec71fa5be0eb6e2d8ed555ba9a06d893abf0fafe5cd01f8
+          key: shadowbot-merged-polyglot-v1-rebel-1b2ca430-cerebellum-200916-perfect-2021
       - name: Download and verify Jeroen Noomen Rebel book
         if: steps.rebel-book-cache.outputs.cache-hit != 'true'
         run: |
@@ -41,14 +41,41 @@ jobs:
           BOOK_FILE="$(find rebel-book -type f -name '*.bin' -print -quit)"
           test -n "$BOOK_FILE"
           cp "$BOOK_FILE" book.bin
-      - name: Validate Rebel Polyglot opening book
+      - name: Download and merge Cerebellum, Perfect and Rebel books
+        if: steps.rebel-book-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p books/cerebellum books/perfect
+          curl --fail --location --retry 3 --retry-delay 2 \
+            https://raw.githubusercontent.com/gmcheems-org/free-opening-books/main/books/bin/Cerebellum_Light_3Merge_200916.7z \
+            --output books/cerebellum.7z
+          curl --fail --location --retry 3 --retry-delay 2 \
+            "https://raw.githubusercontent.com/gmcheems-org/free-opening-books/main/books/multi/Perfect%202021.7z" \
+            --output books/perfect-2021.7z
+          7z x -y books/cerebellum.7z -obooks/cerebellum >/dev/null
+          7z x -y books/perfect-2021.7z -obooks/perfect >/dev/null
+          CEREBELLUM_BOOK="$(find books/cerebellum -type f -iname '*cerebellum*merge*.bin' -print -quit)"
+          PERFECT_BOOK="$(find books/perfect -type f -iname '*perfect*.bin' -print -quit)"
+          test -n "$CEREBELLUM_BOOK"
+          test -n "$PERFECT_BOOK"
+          test -s "$CEREBELLUM_BOOK"
+          test -s "$PERFECT_BOOK"
+          # Polyglot adds weights for duplicate moves and combines distinct
+          # moves for the same position. Keep the original source files intact.
+          polyglot merge-book -in1 book.bin -in2 "$PERFECT_BOOK" -out books/rebel-perfect.bin
+          polyglot merge-book -in1 books/rebel-perfect.bin -in2 "$CEREBELLUM_BOOK" -out book-merged.bin
+          mv book-merged.bin book.bin
+          echo "Merged Rebel + Perfect 2021 + Cerebellum Light 3Merge"
+          ls -lh book.bin "$CEREBELLUM_BOOK" "$PERFECT_BOOK"
+      - name: Validate merged Polyglot opening book
         run: |
           set -euo pipefail
           test -s book.bin
           BOOK_BYTES="$(stat -c%s book.bin)"
-          test "$BOOK_BYTES" -le 268435456
+          # The three-source merged book can exceed the size of any one source.
+          test "$BOOK_BYTES" -le 1073741824
           test $(( BOOK_BYTES % 16 )) -eq 0
-          echo "Verified Rebel Polyglot book: ${BOOK_BYTES} bytes"
+          echo "Verified merged Polyglot book: ${BOOK_BYTES} bytes"
           ls -lh book.bin
       - name: Restore Syzygy 3-4-5 cache
         id: syzygy-cache
