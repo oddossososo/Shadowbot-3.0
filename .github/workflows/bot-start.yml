@@ -35,6 +35,12 @@ jobs:
           cp runtime/build/shadowbot build/shadowbot
           cp runtime/book.bin book.bin
           cp -a runtime/syzygy syzygy
+          if [ -f runtime/eval-weights.json ]; then
+            cp runtime/eval-weights.json eval-weights.json
+            echo "Loaded Stockfish-trained evaluation weights"
+          else
+            echo "No trained weights artifact yet; using built-in evaluation defaults"
+          fi
           chmod +x build/shadowbot
           test -s book.bin
           test -x build/shadowbot
