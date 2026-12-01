@@ -77,9 +77,16 @@ def main():
             # API's set of moves preserving the API's exact root category.
             api = lichess_tablebase(fen)
             category = api.get("category")
+            inverse = {
+                "win": "loss", "syzygy-win": "syzygy-loss", "maybe-win": "maybe-loss",
+                "cursed-win": "blessed-loss", "draw": "draw",
+                "blessed-loss": "cursed-win", "maybe-loss": "maybe-win",
+                "syzygy-loss": "syzygy-win", "loss": "win",
+            }
+            expected_move_category = inverse.get(category)
             optimal_api_moves = {
                 item.get("uci") for item in api.get("moves", [])
-                if item.get("category") == category
+                if item.get("category") == expected_move_category
             }
             if category in (None, "unknown") or result.move.uci() not in optimal_api_moves:
                 raise AssertionError(
