@@ -46,9 +46,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p books/cerebellum books/perfect
-          curl --fail --location --retry 3 --retry-delay 2 \
-            https://media.githubusercontent.com/media/gmcheems-org/free-opening-books/main/books/bin/Cerebellum_Light_3Merge_200916.7z \
-            --output books/cerebellum.7z
+          # This source file is stored with Git LFS. Resolve its pinned object
+          # through the public LFS batch API rather than downloading the 133-byte pointer.
+          LFS_RESPONSE="$(curl --fail --silent --show-error --retry 3 \
+            -X POST https://github.com/gmcheems-org/free-opening-books.git/info/lfs/objects/batch \
+            -H 'Accept: application/vnd.git-lfs+json' \
+            -H 'Content-Type: application/vnd.git-lfs+json' \
+            --data '{"operation":"download","transfers":["basic"],"objects":[{"oid":"ee59412308aa98d6f5487b3cb1fcb5325842f63c239223d8e3a98834d81addff","size":77814139}]}')"
+          LFS_URL="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["objects"][0]["actions"]["download"]["href"])' <<< "$LFS_RESPONSE")"
+          curl --fail --location --retry 3 --retry-delay 2 "$LFS_URL" --output books/cerebellum.7z
+          echo "ee59412308aa98d6f5487b3cb1fcb5325842f63c239223d8e3a98834d81addff  books/cerebellum.7z" | sha256sum --check
           curl --fail --location --retry 3 --retry-delay 2 \
             "https://raw.githubusercontent.com/gmcheems-org/free-opening-books/main/books/multi/Perfect%202021.7z" \
             --output books/perfect-2021.7z
