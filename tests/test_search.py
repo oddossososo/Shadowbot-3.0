@@ -69,6 +69,27 @@ def tactical_tests(engine):
         raise AssertionError("Rg8 regression: engine repeated the rook move from the blunder game")
     print(f"PASS Rg8 regression: chose {best[-1]}, not h8g8")
 
+    # Regression from the 2026-12-01 Lichess game. After 14.Rhg1,
+    # 14...Qc1+?? allows the white king on b1 to capture the queen.
+    # The root safety guard must reject this one-move queen blunder.
+    moves = (
+        "e2e4 e7e5 b1c3 g8f6 g1f3 b8c6 d2d4 e5d4 "
+        "d1d4 f8b4 c1g5 d8e7 d4f6 g7f6 g5f6 e7f6 "
+        "f1c4 h8g8 e1c1 f6h6 c1b1 g8g2 d1g1 "
+        "g2f2 g1f1 f2g2 h1g1"
+    )
+    output = run_engine(engine, [
+        "uci", "setoption name OwnBook value false",
+        "setoption name SyzygyPath value <empty>",
+        f"position startpos moves {moves}", "go depth 8", "quit",
+    ], timeout=180)
+    best = re.findall(r"^bestmove (\\S+)", output, re.MULTILINE)
+    if not best:
+        raise AssertionError(f"queen-hang regression: engine returned no move:\\n{output}")
+    if best[-1] == "h6c1":
+        raise AssertionError("queen-hang regression: engine played Qc1+?? into Kxc1")
+    print(f"PASS queen-hang regression: chose {best[-1]}, not h6c1")
+
 def eval_weight_tests(engine):
     with tempfile.TemporaryDirectory() as directory:
         weights = Path(directory) / "eval-weights.json"
