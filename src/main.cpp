@@ -82,10 +82,10 @@ bool probe_syzygy_root(const chess::Board& b,const chess::Movelist& legal,chess:
 }
 void set_syzygy_path(const std::string& path) {
  if(syzygy_initialized) tb_free(); syzygy_initialized=false; syzygy_path=(path=="<empty>"?"":path);
- if(syzygy_path.empty()) {std::cout<<"info string Syzygy disabled\\n";return;}
+ if(syzygy_path.empty()) {std::cout<<"info string Syzygy disabled\n";return;}
  syzygy_initialized=tb_init(syzygy_path.c_str());
- if(syzygy_initialized) std::cout<<"info string Syzygy initialized: pieces="<<TB_LARGEST<<" path="<<syzygy_path<<"\\n";
- else std::cout<<"info string Syzygy initialization failed: "<<syzygy_path<<"\\n";
+ if(syzygy_initialized) std::cout<<"info string Syzygy initialized: pieces="<<TB_LARGEST<<" path="<<syzygy_path<<"\n";
+ else std::cout<<"info string Syzygy initialization failed: "<<syzygy_path<<"\n";
 }
 
 enum : std::uint8_t { TT_EXACT = 0, TT_ALPHA = 1, TT_BETA = 2 };
@@ -855,8 +855,8 @@ void go(const std::string& command) {
 
     chess::Move tb_move{chess::Move::NO_MOVE};
     if (probe_syzygy_root(board, legal, tb_move)) {
-        std::cout << "info string Syzygy root DTZ move\\n";
-        std::cout << "bestmove " << chess::uci::moveToUci(tb_move) << "\\n";
+        std::cout << "info string Syzygy root DTZ move\n";
+        std::cout << "bestmove " << chess::uci::moveToUci(tb_move) << "\n";
         return;
     }
 
