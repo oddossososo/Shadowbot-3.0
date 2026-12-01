@@ -72,28 +72,31 @@ def get_online_tablebase_move(board):
   if data.get("category")=="unknown":
    with SYZYGY_CACHE_LOCK:SYZYGY_CACHE[key]=(now,None)
    return None
-  # Rank tablebase categories from the side-to-move perspective.
-  rank={"win":5,"cursed-win":4,"draw":3,"blessed-loss":2,"loss":1}
+  # The root category is from our side-to-move perspective; each move's
+  # category is from the opponent's perspective after that move.
+  inverse={"win":"loss","syzygy-win":"syzygy-loss","maybe-win":"maybe-loss",
+           "cursed-win":"blessed-loss","draw":"draw",
+           "blessed-loss":"cursed-win","maybe-loss":"maybe-win",
+           "syzygy-loss":"syzygy-win","loss":"win"}
+  root_category=data.get("category","unknown")
+  wanted_category=inverse.get(root_category)
   candidates=[]
   for item in data.get("moves",[]):
    uci=item.get("uci")
-   if not uci:continue
+   if not uci or item.get("category")!=wanted_category:continue
    try:move=chess.Move.from_uci(uci)
    except ValueError:continue
-   if move in board.legal_moves:
-    candidates.append((rank.get(item.get("category","unknown"),0),item.get("dtz"),move))
+   if move in board.legal_moves:candidates.append((item.get("dtz"),move))
   if not candidates:
    with SYZYGY_CACHE_LOCK:SYZYGY_CACHE[key]=(now,None)
    return None
-  best_rank=max(x[0] for x in candidates)
-  best=[x for x in candidates if x[0]==best_rank]
-  if best_rank>=4:
-   chosen=min(best,key=lambda x:abs(x[1]) if isinstance(x[1],int) else 10**9)
-  elif best_rank<=2:
-   chosen=max(best,key=lambda x:abs(x[1]) if isinstance(x[1],int) else -1)
+  if root_category in ("win","syzygy-win","maybe-win","cursed-win"):
+   chosen=min(candidates,key=lambda x:abs(x[0]) if isinstance(x[0],int) else 10**9)
+  elif root_category in ("loss","syzygy-loss","maybe-loss","blessed-loss"):
+   chosen=max(candidates,key=lambda x:abs(x[0]) if isinstance(x[0],int) else -1)
   else:
-   chosen=best[0]
-  move=chosen[2]
+   chosen=candidates[0]
+  move=chosen[1]
   with SYZYGY_CACHE_LOCK:
    SYZYGY_CACHE[key]=(now,move.uci())
    if len(SYZYGY_CACHE)>5000:
