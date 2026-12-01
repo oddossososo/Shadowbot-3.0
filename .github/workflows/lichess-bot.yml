@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - ".github/workflows/lichess-bot.yml"
+      - "bot.py"
+      - "requirements.txt"
   workflow_dispatch:
   schedule:
     - cron: "0 */6 * * *" # Start every 6 hours (UTC)
