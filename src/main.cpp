@@ -954,7 +954,7 @@ void go(const std::string& command) {
     int soft_budget=-1, hard_budget=-1;
     if(move_time>=0) {
         const int usable=std::max(1,move_time-move_overhead_ms);
-        soft_budget=std::max(1,usable*3/5); hard_budget=usable;
+        soft_budget=usable; hard_budget=usable; // use the full requested movetime unless the hard deadline intervenes
     } else if(!depth_limited&&!infinite) {
         const int remaining=board.sideToMove()==chess::Color::WHITE?wtime:btime;
         const int increment=board.sideToMove()==chess::Color::WHITE?winc:binc;
