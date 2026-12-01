@@ -23,6 +23,31 @@ Shadowbot currently uses the pinned chess-library dependency for legal move gene
 
 See the [persistent VPS hosting and GitHub Actions deployment guide](docs/VPS_DEPLOYMENT.md), the [original-engine roadmap toward 2500 Elo](docs/ROADMAP_2500.md), [general roadmap](docs/ROADMAP.md), and [Lichess bot setup](docs/LICHESS_BOT.md).
 
+
+## Merged opening book and offline teacher training
+
+The GitHub Actions bot job builds a temporary merged Polyglot book from:
+- Jeroen Noomen's Rebel book,
+- Cerebellum Light 3Merge (200916),
+- Sedat Canbaz's Perfect 2021 book.
+
+The workflow keeps the downloaded source archives unchanged, merges their Polyglot entries with the Polyglot `merge-book` command, validates the final 16-byte-entry format, and caches the merged `book.bin`. Perfect 2021 is offered for non-commercial use; respect the author's distribution terms and do not sell or redistribute modified source packages.
+
+The C++ search already contains TT-first move ordering, MVV-LVA/SEE capture ordering, two killer slots per ply, history and countermove heuristics, zugzwang-aware null-move pruning, and late-move reductions with full-depth re-search. Perft and tactical regression checks run in GitHub Actions.
+
+Stockfish (or another UCI engine) can be used **offline only** to fit Shadowbot's own positional evaluation weights from PGN positions. The teacher does not participate in live games. Example:
+
+```sh
+python learning.py train-teacher \
+  --pgn master-games.pgn \
+  --teacher-engine /usr/games/stockfish \
+  --depth 12 \
+  --max-positions 1000 \
+  --output eval-weights.json
+```
+
+Commit or otherwise provide the resulting `eval-weights.json` to the Actions runtime to load it into Shadowbot's original C++ evaluator through its `EvalWeightsFile` UCI option. The trainer also writes `teacher-training.json` for inspection. The current fitted terms are pawn structure, king safety, and piece mobility; training quality depends on the PGN sample and teacher depth.
+
 ## Build
 Requires CMake 3.20+ and a C++20 compiler.
 
