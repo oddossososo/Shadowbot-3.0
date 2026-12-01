@@ -101,6 +101,33 @@ def main():
                 time.sleep(3)  # serialize and space requests to the public API
 
 
+        # Remote-only 6- and 7-man examples exercise the API path used by bot.py.
+        inverse = {
+            "win": "loss", "syzygy-win": "syzygy-loss", "maybe-win": "maybe-loss",
+            "cursed-win": "blessed-loss", "draw": "draw",
+            "blessed-loss": "cursed-win", "maybe-loss": "maybe-win",
+            "syzygy-loss": "syzygy-win", "loss": "win",
+        }
+        remote_positions = [
+            ("six-piece remote lookup", "4k3/R7/1rN5/4PK2/8/8/8/8 b - - 0 1"),
+            ("seven-piece remote lookup", "4k3/R6p/1rN5/4PK2/8/8/8/8 b - - 0 1"),
+        ]
+        for label, fen in remote_positions:
+            board = chess.Board(fen)
+            if not board.is_valid():
+                raise AssertionError(f"{label}: invalid test FEN")
+            api = lichess_tablebase(fen)
+            expected_category = inverse.get(api.get("category"))
+            best_moves = [item for item in api.get("moves", [])
+                          if item.get("category") == expected_category]
+            if not best_moves:
+                raise AssertionError(f"{label}: API did not return an optimal move category")
+            api_move = chess.Move.from_uci(best_moves[0]["uci"])
+            if api_move not in board.legal_moves:
+                raise AssertionError(f"{label}: API returned illegal move {api_move.uci()}")
+            print(f"PASS {label}: category={api.get('category')}, move={api_move.uci()}")
+            time.sleep(3)
+
         # Six men at the root are outside the local 5-man limit. One legal
         # capture reaches a five-man child during depth-2 search, proving
         # the C++ search-node WDL probe is active (not just root DTZ).
