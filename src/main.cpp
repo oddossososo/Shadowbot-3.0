@@ -33,6 +33,7 @@ int syzygy_probe_limit = 5;
 int syzygy_probe_depth = 1;
 bool syzygy_50_move_rule = true;
 bool syzygy_initialized = false;
+std::uint64_t syzygy_wdl_probe_count = 0;
 #ifndef SHADOWBOT_DEFAULT_BOOK_PATH
 #define SHADOWBOT_DEFAULT_BOOK_PATH "book.bin"
 #endif
@@ -62,6 +63,7 @@ bool probe_syzygy_wdl(const chess::Board& b,int depth,int ply,int& score) {
  const auto p=to_tb_position(b,false);
  const unsigned r=tb_probe_wdl(p.white,p.black,p.kings,p.queens,p.rooks,p.bishops,p.knights,p.pawns,0,p.castling,p.ep,p.turn);
  if(r==TB_RESULT_FAILED) return false;
+ ++syzygy_wdl_probe_count;
  switch(r) { case TB_WIN: score=MATE-ply-1; return true; case TB_LOSS: score=-MATE+ply+1; return true;
  case TB_CURSED_WIN: score=syzygy_50_move_rule?0:MATE-ply-1; return true;
  case TB_BLESSED_LOSS: score=syzygy_50_move_rule?0:-MATE+ply+1; return true; case TB_DRAW: score=0; return true; default:return false; }
@@ -876,7 +878,7 @@ void go(const std::string& command) {
     }
     chess::Move best_move=legal[0];
     int previous_score=0;
-    nodes=0; stopped=false;
+    nodes=0; stopped=false; syzygy_wdl_probe_count=0;
     use_deadline=hard_budget>=0&&!infinite;
     const auto search_start=std::chrono::steady_clock::now();
     if(use_deadline) {
@@ -950,6 +952,7 @@ void go(const std::string& command) {
     const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now()-search_start).count();
     std::cout << "info nodes " << nodes << " time " << elapsed << "\n";
+    std::cout << "info string Syzygy WDL probes " << syzygy_wdl_probe_count << "\n";
     std::cout << "bestmove " << chess::uci::moveToUci(best_move) << "\n";
     use_deadline = false;
 }
