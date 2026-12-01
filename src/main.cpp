@@ -77,13 +77,14 @@ bool probe_syzygy_root(const chess::Board& b,const chess::Movelist& legal,chess:
  for(const auto& m:legal) {
   if(m.from().index()!=from||m.to().index()!=to||(m.typeOf()==chess::Move::ENPASSANT)!=ep) continue;
   int pcode=0; if(m.typeOf()==chess::Move::PROMOTION) {
-   switch(m.promotionType()) { case chess::PieceType::QUEEN:pcode=TB_PROMOTES_QUEEN;break; case chess::PieceType::ROOK:pcode=TB_PROMOTES_ROOK;break; case chess::PieceType::BISHOP:pcode=TB_PROMOTES_BISHOP;break; case chess::PieceType::KNIGHT:pcode=TB_PROMOTES_KNIGHT;break; default:break; }
+   if(m.promotionType()==chess::PieceType::QUEEN) pcode=TB_PROMOTES_QUEEN; else if(m.promotionType()==chess::PieceType::ROOK) pcode=TB_PROMOTES_ROOK; else if(m.promotionType()==chess::PieceType::BISHOP) pcode=TB_PROMOTES_BISHOP; else if(m.promotionType()==chess::PieceType::KNIGHT) pcode=TB_PROMOTES_KNIGHT;
   }
   if(pcode==promotion) {best=m;return true;}
  } return false;
 }
 void set_syzygy_path(const std::string& path) {
- if(syzygy_initialized) tb_free(); syzygy_initialized=false; syzygy_path=(path=="<empty>"?"":path);
+ if(syzygy_initialized) tb_free();
+ syzygy_initialized=false; syzygy_path=(path=="<empty>"?"":path);
  if(syzygy_path.empty()) {std::cout<<"info string Syzygy disabled\n";return;}
  syzygy_initialized=tb_init(syzygy_path.c_str());
  if(syzygy_initialized) std::cout<<"info string Syzygy initialized: pieces="<<TB_LARGEST<<" path="<<syzygy_path<<"\n";
