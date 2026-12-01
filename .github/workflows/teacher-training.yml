@@ -44,7 +44,7 @@ jobs:
             echo "Account game export unavailable; using the supplied Shadowbot game as a seed."
             curl --fail --location --retry 3 --retry-delay 2 \
               --header "Accept: application/x-chess-pgn" \
-              "https://lichess.org/api/game/export/WyVSAEAC" \
+              "https://lichess.org/game/export/WyVSAEAC" \
               --output teacher-games.pgn
           fi
           test -s teacher-games.pgn
