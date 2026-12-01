@@ -11,7 +11,6 @@ TOKEN="".join(raw_token.split())
 if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Set the raw Lichess BOT token in Railway > Marlin-2.0 > Variables.")
 if any(ord(ch)<33 or ord(ch)>126 for ch in TOKEN):raise SystemExit("LICHESS_TOKEN contains invalid whitespace, non-ASCII, or control characters. Set the raw token in Railway without quotes or a Bearer prefix.")
 ENGINE=os.environ.get("SHADOWBOT_ENGINE_PATH",os.environ.get("MARLIN_ENGINE_PATH","build/shadowbot"))
-STOCKFISH=os.environ.get("STOCKFISH_ENGINE_PATH","/app/stockfish/src/stockfish")
 BOOK=os.environ.get("SHADOWBOT_BOOK_PATH",os.environ.get("MARLIN_BOOK_PATH","book.bin"))
 SYZYGY_MAX_PIECES=7
 SYZYGY_CACHE_TTL=max(30,int(os.environ.get("SHADOWBOT_SYZYGY_CACHE_TTL","3600")))
@@ -141,73 +140,66 @@ def stockfish_hash_mb():
  # 35% of the container RAM limit leaves room for Python and OS/network buffers.
  return max(16,min(33554432,int(container_memory_bytes()*0.35/(1024*1024))))
 
-STOCKFISH_ENGINE=None
-STOCKFISH_LOCK=threading.Lock()
+SHADOWBOT_PROCESS=None
+SHADOWBOT_LOCK=threading.Lock()
 MOVE_OVERHEAD_MS=max(150,min(300,int(os.environ.get("STOCKFISH_MOVE_OVERHEAD_MS","200"))))
 THREADS_OVERRIDE=os.environ.get("STOCKFISH_THREADS","").strip()
 HASH_OVERRIDE=os.environ.get("STOCKFISH_HASH_MB","").strip()
 EVALFILE=os.environ.get("STOCKFISH_EVALFILE","").strip()
 
-def _stop_stockfish():
- global STOCKFISH_ENGINE
- if STOCKFISH_ENGINE is not None:
-  try:STOCKFISH_ENGINE.quit()
+def _stop_shadowbot():
+ global SHADOWBOT_PROCESS
+ if SHADOWBOT_PROCESS is not None:
+  try:SHADOWBOT_PROCESS.quit()
   except Exception:pass
-  STOCKFISH_ENGINE=None
+  SHADOWBOT_PROCESS=None
 
 def _fallback_move(board):
- # Last-resort legal move if the external engine cannot be restarted.
- # Prefer checks, promotions, and profitable captures over arbitrary moves.
  values={chess.PAWN:100,chess.KNIGHT:320,chess.BISHOP:335,
          chess.ROOK:500,chess.QUEEN:900,chess.KING:20000}
  moves=list(board.legal_moves)
  if not moves:return None
  def score(move):
-  value=0
-  if board.gives_check(move):value+=80
+  value=80 if board.gives_check(move) else 0
   if board.is_capture(move):
-   victim=board.piece_at(move.to_square)
-   attacker=board.piece_at(move.from_square)
+   victim=board.piece_at(move.to_square);attacker=board.piece_at(move.from_square)
    value+=10*(values.get(victim.piece_type,0) if victim else 100)
    value-=values.get(attacker.piece_type,0)//5 if attacker else 0
   if move.promotion:value+=values.get(move.promotion,0)
   return value
  move=max(moves,key=score)
- LOG.error("EMERGENCY fallback selected %s; Stockfish search unavailable",move.uci())
+ LOG.error("EMERGENCY fallback selected %s; Shadowbot C++ search unavailable",move.uci())
  return move
 
-def run_stockfish(board,state):
- global STOCKFISH_ENGINE
+def run_shadowbot(board,state):
+ global SHADOWBOT_PROCESS
  wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
  winc=int(state.get("winc",0));binc=int(state.get("binc",0))
  limit=chess.engine.Limit(white_clock=max(0,wtime/1000),black_clock=max(0,btime/1000),
                           white_inc=max(0,winc/1000),black_inc=max(0,binc/1000))
- # Reuse the NNUE process. If it crashes, restart it once rather than
- # abandoning the game; the lock prevents concurrent games sharing it.
- with STOCKFISH_LOCK:
+ with SHADOWBOT_LOCK:
   for attempt in range(2):
    try:
-    if STOCKFISH_ENGINE is None:
-     exe=shutil.which(STOCKFISH)
-     if exe is None and Path(STOCKFISH).is_file():exe=str(Path(STOCKFISH).resolve())
-     if exe is None:raise RuntimeError("Stockfish executable missing: "+STOCKFISH)
-     STOCKFISH_ENGINE=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
-     threads=max(1,min(1024,int(THREADS_OVERRIDE))) if THREADS_OVERRIDE else physical_core_count()
-     hash_mb=max(16,min(33554432,int(HASH_OVERRIDE))) if HASH_OVERRIDE else stockfish_hash_mb()
-     options={"Threads":threads,"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS}
-     if EVALFILE and "EvalFile" in STOCKFISH_ENGINE.options:
-      options["EvalFile"]=EVALFILE
-     STOCKFISH_ENGINE.configure(options)
-     LOG.info("Stockfish NNUE/Lazy SMP ready: Threads=%d (quota %.2f vCPUs), Hash=%d MB, Move Overhead=%d ms, EvalFile=%s",
-              threads,allocated_vcpus(),hash_mb,MOVE_OVERHEAD_MS,EVALFILE or "Stockfish bundled default")
-    result=STOCKFISH_ENGINE.play(board,limit)
-    if result.move is None:raise RuntimeError("Stockfish returned no move")
-    if result.move not in board.legal_moves:raise RuntimeError("Stockfish returned illegal move "+result.move.uci())
-    LOG.info("Stockfish search plays %s",result.move.uci())
+    if SHADOWBOT_PROCESS is None:
+     exe=shutil.which(ENGINE)
+     if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
+     if exe is None:raise RuntimeError("Shadowbot C++ executable missing: "+ENGINE)
+     SHADOWBOT_PROCESS=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
+     hash_mb=max(16,min(1024,int(HASH_OVERRIDE))) if HASH_OVERRIDE else max(16,min(1024,stockfish_hash_mb()))
+     options={"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK}
+     supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
+     configured={supported[k.lower()]:v for k,v in options.items() if k.lower() in supported}
+     if configured:SHADOWBOT_PROCESS.configure(configured)
+     LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Move Overhead=%d ms, own book=%s",
+              hash_mb,MOVE_OVERHEAD_MS,BOOK)
+    result=SHADOWBOT_PROCESS.play(board,limit)
+    if result.move is None:raise RuntimeError("Shadowbot returned no move")
+    if result.move not in board.legal_moves:raise RuntimeError("Shadowbot returned illegal move "+result.move.uci())
+    LOG.info("Shadowbot C++ search plays %s",result.move.uci())
     return result.move
    except Exception:
-    LOG.exception("Stockfish attempt %d/2 failed",attempt+1)
-    _stop_stockfish()
+    LOG.exception("Shadowbot C++ engine attempt %d/2 failed",attempt+1)
+    _stop_shadowbot()
   return _fallback_move(board)
 
 def choose(b,state):
@@ -261,7 +253,7 @@ def choose(b,state):
  # 4. Stockfish NNUE is the sole normal-play decision maker.
  # Historical win/loss counts are recorded for analysis, never allowed to
  # overrule a fresh engine search with a statistically weak learned move.
- return run_stockfish(b,state)
+ return run_shadowbot(b,state)
 
 def parse(fen,moves):
  b=chess.Board() if fen in ("","startpos") else chess.Board(fen)
