@@ -384,8 +384,8 @@ def train_teacher_weights(pgn_path, teacher_engine, depth=12, max_positions=1000
         "depth": depth,
         "format": 1,
     }
-    Path(output_path).write_text(json.dumps(weights, indent=2) + "\\n", encoding="utf-8")
-    Path(data_path).write_text(json.dumps(examples, separators=(",", ":")) + "\\n",
+    Path(output_path).write_text(json.dumps(weights, indent=2) + "\n", encoding="utf-8")
+    Path(data_path).write_text(json.dumps(examples, separators=(",", ":")) + "\n",
                                 encoding="utf-8")
     LOG.info("Offline teacher fitted %d positions; weights=%s", len(examples), weights)
     return weights
