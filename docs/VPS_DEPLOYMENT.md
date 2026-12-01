@@ -114,7 +114,7 @@ In GitHub repository **Settings → Secrets and variables → Actions**, add the
 
 Add the repository Actions variable `VPS_DEPLOY_ENABLED` and set it to `true` only after all five secrets are configured and the manual Docker Compose test succeeded.
 
-The `Shadowbot VPS Deploy` workflow then:
+After the secrets and variable are ready, open **Actions → Shadowbot VPS Deploy → Run workflow** for the first deployment. Later pushes to the tracked production files deploy automatically. The `Shadowbot VPS Deploy` workflow:
 1. Builds the production Docker image on a GitHub-hosted runner.
 2. Checks Python syntax and starts the C++ UCI engine for a smoke test.
 3. If validation passes, connects to the VPS over SSH, fetches `main`, and runs `docker compose up -d --build`.
