@@ -1,0 +1,75 @@
+name: Shadowbot 3.0 Bot Startup
+
+on:
+  workflow_run:
+    workflows: ["Shadowbot 3.0 Build and Verification"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: shadowbot-live-bot
+  cancel-in-progress: true
+
+jobs:
+  start-bot:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Download verified Shadowbot runtime
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          name: shadowbot-runtime
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: runtime
+
+      - name: Prepare runtime paths
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          cp runtime/build/shadowbot build/shadowbot
+          cp runtime/book.bin book.bin
+          cp -a runtime/syzygy syzygy
+          if [ -f runtime/eval-weights.json ]; then
+            cp runtime/eval-weights.json eval-weights.json
+            echo "Loaded Stockfish-trained evaluation weights"
+          else
+            echo "No trained weights artifact yet; using built-in evaluation defaults"
+          fi
+          chmod +x build/shadowbot
+          test -s book.bin
+          test -x build/shadowbot
+          test -d syzygy
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install bot dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Start Shadowbot on Lichess
+        env:
+          LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
+          SHADOWBOT_ENGINE_PATH: build/shadowbot
+          SHADOWBOT_BOOK_PATH: book.bin
+          SHADOWBOT_SYZYGY_PATH: syzygy
+          SHADOWBOT_EVAL_WEIGHTS_PATH: eval-weights.json
+          LOG_LEVEL: INFO
+        shell: bash
+        run: |
+          set +e
+          timeout --signal=TERM --kill-after=30s 315m python -u bot.py
+          status=$?
+          if [ "$status" -eq 124 ] || [ "$status" -eq 143 ]; then
+            echo "Scheduled run window ended; the next verified build will restart Shadowbot."
+            exit 0
+          fi
+          exit "$status"

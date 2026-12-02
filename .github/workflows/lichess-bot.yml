@@ -1,34 +1,37 @@
-name: Shadowbot 3.0 Lichess Bot
+name: Shadowbot 3.0 Build and Verification
 on:
   push:
     paths:
       - ".github/workflows/lichess-bot.yml"
+      - ".github/workflows/bot-start.yml"
       - "bot.py"
       - "requirements.txt"
+      - "CMakeLists.txt"
+      - "src/**"
+      - "tests/**"
   workflow_dispatch:
   schedule:
     - cron: "0 */6 * * *" # Start every 6 hours (UTC)
 permissions:
   contents: read
 concurrency:
-  group: shadowbot-lichess-bot
+  group: shadowbot-lichess-bot-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   run-bot:
-    # Keep the Actions-hosted fallback only until VPS hosting is enabled.
-    if: ${{ vars.VPS_DEPLOY_ENABLED != 'true' }}
+    # Build/test every branch; only the default branch may run the live bot.
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - name: Install C++ build tools
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ unzip
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ unzip wget p7zip-full polyglot
       - name: Cache Rebel Polyglot opening book
         id: rebel-book-cache
         uses: actions/cache@v4
         with:
           path: book.bin
-          key: rebel-polyglot-book-v1-1b2ca430fc61b4a65ec71fa5be0eb6e2d8ed555ba9a06d893abf0fafe5cd01f8
+          key: shadowbot-merged-polyglot-v1-rebel-1b2ca430-cerebellum-200916-perfect-2021
       - name: Download and verify Jeroen Noomen Rebel book
         if: steps.rebel-book-cache.outputs.cache-hit != 'true'
         run: |
@@ -39,16 +42,92 @@ jobs:
           BOOK_FILE="$(find rebel-book -type f -name '*.bin' -print -quit)"
           test -n "$BOOK_FILE"
           cp "$BOOK_FILE" book.bin
-      - name: Validate Rebel Polyglot opening book
+      - name: Add optional Cerebellum and Perfect books when mirrors are available
+        if: steps.rebel-book-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p books/cerebellum books/perfect
+          # Rebel is the required, checksum-verified baseline book. These
+          # additional public mirrors are optional: never fail the whole
+          # engine build because a third-party host blocks CI with HTTP 403.
+          if curl --fail --location --retry 2 --retry-delay 2 \
+            "https://onedrive.live.com/download?cid=2D02CAF4846BF413&resid=2D02CAF4846BF413%21326&authkey=AGWhBN9O0T934Qk" \
+            --output books/cerebellum.7z; then
+            if test "$(stat -c%s books/cerebellum.7z)" -gt 1000000 && 7z t books/cerebellum.7z >/dev/null; then
+              7z x -y books/cerebellum.7z -obooks/cerebellum >/dev/null
+            else
+              echo "Cerebellum archive was invalid; keeping verified Rebel book."
+            fi
+          else
+            echo "Cerebellum mirror unavailable; keeping verified Rebel book."
+          fi
+          if curl --fail --location --retry 2 --retry-delay 2 \
+            "https://raw.githubusercontent.com/gmcheems-org/free-opening-books/main/books/multi/Perfect%202021.7z" \
+            --output books/perfect-2021.7z; then
+            if 7z t books/perfect-2021.7z >/dev/null; then
+              7z x -y books/perfect-2021.7z -obooks/perfect >/dev/null
+            else
+              echo "Perfect archive was invalid; skipping it."
+            fi
+          else
+            echo "Perfect mirror unavailable; skipping it."
+          fi
+          PERFECT_BOOK="$(find books/perfect -type f -iname '*perfect*.bin' -print -quit)"
+          CEREBELLUM_BOOK="$(find books/cerebellum -type f -iname '*cerebellum*merge*.bin' -print -quit)"
+          if test -n "$PERFECT_BOOK" && test -s "$PERFECT_BOOK"; then
+            polyglot merge-book -in1 book.bin -in2 "$PERFECT_BOOK" -out books/rebel-perfect.bin
+            mv books/rebel-perfect.bin book.bin
+            echo "Added verified Perfect book."
+          fi
+          if test -n "$CEREBELLUM_BOOK" && test -s "$CEREBELLUM_BOOK"; then
+            polyglot merge-book -in1 book.bin -in2 "$CEREBELLUM_BOOK" -out books/rebel-perfect-cerebellum.bin
+            mv books/rebel-perfect-cerebellum.bin book.bin
+            echo "Added verified Cerebellum book."
+          fi
+          echo "Opening book assembly complete."
+          ls -lh book.bin
+      - name: Validate merged Polyglot opening book
         run: |
           set -euo pipefail
           test -s book.bin
           BOOK_BYTES="$(stat -c%s book.bin)"
-          test "$BOOK_BYTES" -le 268435456
+          # The three-source merged book can exceed the size of any one source.
+          test "$BOOK_BYTES" -le 1073741824
           test $(( BOOK_BYTES % 16 )) -eq 0
-          echo "Verified Rebel Polyglot book: ${BOOK_BYTES} bytes"
+          echo "Verified merged Polyglot book: ${BOOK_BYTES} bytes"
           ls -lh book.bin
-      - name: Build Shadowbot C++ engine
+      - name: Restore Syzygy 3-4-5 cache
+        id: syzygy-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: syzygy
+          key: syzygy-345-lichess-v2
+      - name: Download Syzygy 3-4-5 from Lichess (single stream)
+        if: steps.syzygy-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p syzygy
+          # Wget downloads one file at a time and waits between requests.
+          wget --execute robots=off --recursive --no-parent --no-directories --level=1 --accept='*.rtbw' --wait=1 --random-wait --tries=5 --timeout=30 --user-agent='Shadowbot 3.0 tablebase downloader' --directory-prefix=syzygy https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/
+          wget --execute robots=off --recursive --no-parent --no-directories --level=1 --accept='*.rtbz' --wait=1 --random-wait --tries=5 --timeout=30 --user-agent='Shadowbot 3.0 tablebase downloader' --directory-prefix=syzygy https://tablebase.lichess.ovh/tables/standard/3-4-5-dtz/
+      - name: Verify complete Syzygy 3-4-5 collection
+        run: |
+          set -euo pipefail
+          WDL_COUNT=$(find syzygy -maxdepth 1 -type f -name '*.rtbw' | wc -l)
+          DTZ_COUNT=$(find syzygy -maxdepth 1 -type f -name '*.rtbz' | wc -l)
+          TOTAL_BYTES=$(du -sb syzygy | cut -f1)
+          echo "WDL files: $WDL_COUNT; DTZ files: $DTZ_COUNT; bytes: $TOTAL_BYTES"
+          test "$WDL_COUNT" -eq 145
+          test "$DTZ_COUNT" -eq 145
+          test "$TOTAL_BYTES" -ge 943718400
+          test "$TOTAL_BYTES" -le 1200000000
+      - name: Save verified Syzygy 3-4-5 cache
+        if: steps.syzygy-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: syzygy
+          key: syzygy-345-lichess-v2
+      - name: Build Shadowbot C++ engine with Fathom
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --parallel 2
       - uses: actions/setup-python@v5
         with:
@@ -57,19 +136,22 @@ jobs:
           cache-dependency-path: requirements.txt
       - name: Install bot dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
-      - name: Run bot for 5 hours 50 minutes
-        env:
-          LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
-          SHADOWBOT_ENGINE_PATH: build/shadowbot
-          SHADOWBOT_BOOK_PATH: book.bin
-          LOG_LEVEL: INFO
-        shell: bash
-        run: |
-          set +e
-          timeout --signal=TERM --kill-after=30s 350m python -u bot.py
-          status=$?
-          if [ "$status" -eq 124 ] || [ "$status" -eq 143 ]; then
-            echo "Scheduled run window ended; the next run will restart the bot."
-            exit 0
-          fi
-          exit "$status"
+      - name: Check Python bot and offline training syntax
+        run: python -m py_compile bot.py learning.py
+      - name: Verify Fathom and Lichess tablebase endgames
+        run: python tests/test_syzygy.py --engine build/shadowbot --syzygy-path syzygy
+      - name: Verify search, perft, tactics and NPS
+        run: python tests/test_search.py --engine build/shadowbot
+      - name: Package verified runtime for separate bot workflow
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowbot-runtime
+          path: |
+            build/shadowbot
+            book.bin
+            eval-weights.json
+            syzygy/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

@@ -170,3 +170,244 @@ def record_game(positions, result):
         _publish(data)
     LOG.info("Learning updated: result=%s bot_moves=%d positions=%d",
              result, len(positions), len(data))
+
+
+# Offline teacher training -------------------------------------------------
+# This code is invoked manually during development. The live Lichess bot
+# never starts or consults a teacher engine; it only loads the resulting
+# small numeric weights file into Shadowbot's own C++ evaluator.
+
+def _teacher_features(board):
+    import chess
+
+    values = {chess.PAWN: 100, chess.KNIGHT: 320, chess.BISHOP: 335,
+              chess.ROOK: 500, chess.QUEEN: 900, chess.KING: 0}
+    base = 0
+    pawn_files = [[0] * 8 for _ in range(2)]
+    bishops = [0, 0]
+    non_pawn_material = 0
+    king_squares = [-1, -1]
+    mobility = [0, 0]
+
+    for square, piece in board.piece_map().items():
+        side = 0 if piece.color else 1
+        sign = 1 if side == 0 else -1
+        file_index, rank = chess.square_file(square), chess.square_rank(square)
+        relative_rank = rank if side == 0 else 7 - rank
+        center = 6 - abs(3 - file_index) - abs(3 - rank)
+        value = values[piece.piece_type]
+        if piece.piece_type == chess.PAWN:
+            pawn_files[side][file_index] += 1
+            value += relative_rank * 7
+            if 2 <= file_index <= 5:
+                value += 5
+        elif piece.piece_type == chess.KNIGHT:
+            value += center * 5
+            non_pawn_material += values[piece.piece_type]
+        elif piece.piece_type == chess.BISHOP:
+            value += center * 3
+            bishops[side] += 1
+            non_pawn_material += values[piece.piece_type]
+        elif piece.piece_type == chess.ROOK:
+            non_pawn_material += values[piece.piece_type]
+            if relative_rank == 6:
+                value += 18
+        elif piece.piece_type == chess.QUEEN:
+            non_pawn_material += values[piece.piece_type]
+            value += center
+        else:
+            king_squares[side] = square
+        base += sign * value
+
+        if piece.piece_type in (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN):
+            mobility[side] += len(board.attacks(square) - board.occupied_co[piece.color])
+
+    pawn_structure = 0
+    for side in range(2):
+        sign = 1 if side == 0 else -1
+        for file_index in range(8):
+            if pawn_files[side][file_index] > 1:
+                pawn_structure -= sign * 12 * (pawn_files[side][file_index] - 1)
+        for square, piece in board.piece_map().items():
+            if piece.piece_type != chess.PAWN or (0 if piece.color else 1) != side:
+                continue
+            file_index, rank = chess.square_file(square), chess.square_rank(square)
+            relative_rank = rank if side == 0 else 7 - rank
+            left = file_index > 0 and pawn_files[side][file_index - 1] > 0
+            right = file_index < 7 and pawn_files[side][file_index + 1] > 0
+            if not left and not right:
+                pawn_structure -= sign * 10
+            passed = True
+            for enemy_file in range(max(0, file_index - 1), min(7, file_index + 1) + 1):
+                for enemy_rank in range(8):
+                    enemy = board.piece_at(chess.square(enemy_file, enemy_rank))
+                    if enemy and enemy.piece_type == chess.PAWN and enemy.color != piece.color:
+                        enemy_relative_rank = enemy_rank if side == 0 else 7 - enemy_rank
+                        if enemy_relative_rank > relative_rank:
+                            passed = False
+                            break
+                if not passed:
+                    break
+            if passed:
+                pawn_structure += sign * (12 + relative_rank * relative_rank * 3)
+
+    # Keep these non-pawn positional terms fixed in the C++ baseline.
+    for side in range(2):
+        sign = 1 if side == 0 else -1
+        if bishops[side] >= 2:
+            base += sign * 28
+        for square, piece in board.piece_map().items():
+            if piece.piece_type != chess.ROOK or (0 if piece.color else 1) != side:
+                continue
+            file_index = chess.square_file(square)
+            friendly = enemy = False
+            for rank in range(8):
+                pawn = board.piece_at(chess.square(file_index, rank))
+                if pawn and pawn.piece_type == chess.PAWN:
+                    if (0 if pawn.color else 1) == side:
+                        friendly = True
+                    else:
+                        enemy = True
+            if not friendly and not enemy:
+                base += sign * 18
+            elif not friendly:
+                base += sign * 10
+
+    king_safety = 0
+    endgame = non_pawn_material <= 2600
+    for side, square in enumerate(king_squares):
+        if square < 0:
+            continue
+        sign = 1 if side == 0 else -1
+        file_index, rank = chess.square_file(square), chess.square_rank(square)
+        center = 6 - abs(3 - file_index) - abs(3 - rank)
+        if endgame:
+            king_safety += sign * center * 8
+        else:
+            home_rank = 0 if side == 0 else 7
+            king_safety -= sign * abs(rank - home_rank) * 9
+            shield_rank = rank + 1 if side == 0 else rank - 1
+            if 0 <= shield_rank < 8:
+                for shield_file in range(max(0, file_index - 1), min(7, file_index + 1) + 1):
+                    shield = board.piece_at(chess.square(shield_file, shield_rank))
+                    if shield and shield.piece_type == chess.PAWN and (0 if shield.color else 1) == side:
+                        king_safety += sign * 8
+
+    return {
+        "base": base,
+        "pawn_structure": pawn_structure,
+        "king_safety": king_safety,
+        "mobility": mobility[0] - mobility[1],
+    }
+
+
+def _solve_three_by_three(matrix, vector):
+    # Gaussian elimination with partial pivoting; no NumPy dependency needed.
+    a = [list(row) + [vector[i]] for i, row in enumerate(matrix)]
+    for col in range(3):
+        pivot = max(range(col, 3), key=lambda row: abs(a[row][col]))
+        if abs(a[pivot][col]) < 1e-9:
+            raise ValueError("Not enough varied teacher positions to fit evaluation weights")
+        a[col], a[pivot] = a[pivot], a[col]
+        divisor = a[col][col]
+        for j in range(col, 4):
+            a[col][j] /= divisor
+        for row in range(3):
+            if row == col:
+                continue
+            factor = a[row][col]
+            for j in range(col, 4):
+                a[row][j] -= factor * a[col][j]
+    return [a[i][3] for i in range(3)]
+
+
+def train_teacher_weights(pgn_path, teacher_engine, depth=12, max_positions=1000,
+                          output_path="eval-weights.json", data_path="teacher-training.json"):
+    """Fit Shadowbot's tunable positional terms to offline UCI teacher scores."""
+    import chess
+    import chess.engine
+    import chess.pgn
+
+    examples = []
+    engine = chess.engine.SimpleEngine.popen_uci(teacher_engine, timeout=60)
+    try:
+        with open(pgn_path, "r", encoding="utf-8", errors="replace") as pgn:
+            while len(examples) < max_positions:
+                game = chess.pgn.read_game(pgn)
+                if game is None:
+                    break
+                board = game.board()
+                for move in game.mainline_moves():
+                    if len(examples) >= max_positions:
+                        break
+                    if board.is_valid() and not board.is_game_over():
+                        info = engine.analyse(board, chess.engine.Limit(depth=depth))
+                        score = info["score"].pov(chess.WHITE).score(mate_score=10000)
+                        if score is not None:
+                            features = _teacher_features(board)
+                            examples.append({
+                                "fen": board.fen(),
+                                "teacher_cp_white": int(score),
+                                **features,
+                            })
+                    board.push(move)
+    finally:
+        engine.quit()
+
+    if len(examples) < 20:
+        raise ValueError(f"Need at least 20 analysed positions; got {len(examples)}")
+
+    # Ridge regression toward the current hand-tuned defaults prevents a
+    # small or biased PGN sample from producing extreme evaluation weights.
+    prior = [1.0, 1.0, 0.0]
+    ridge = 250.0
+    matrix = [[0.0] * 3 for _ in range(3)]
+    vector = [0.0] * 3
+    for item in examples:
+        x = [float(item["pawn_structure"]), float(item["king_safety"]),
+             float(item["mobility"])]
+        target = float(item["teacher_cp_white"] - item["base"])
+        for i in range(3):
+            vector[i] += x[i] * target
+            for j in range(3):
+                matrix[i][j] += x[i] * x[j]
+    for i in range(3):
+        matrix[i][i] += ridge
+        vector[i] += ridge * prior[i]
+    fitted = _solve_three_by_three(matrix, vector)
+    weights = {
+        "pawn_structure": max(500, min(1500, round(fitted[0] * 1000))),
+        "king_safety": max(500, min(1500, round(fitted[1] * 1000))),
+        "mobility": max(-5, min(5, round(fitted[2]))),
+        "teacher": Path(teacher_engine).name,
+        "positions": len(examples),
+        "depth": depth,
+        "format": 1,
+    }
+    Path(output_path).write_text(json.dumps(weights, indent=2) + "\n", encoding="utf-8")
+    Path(data_path).write_text(json.dumps(examples, separators=(",", ":")) + "\n",
+                                encoding="utf-8")
+    LOG.info("Offline teacher fitted %d positions; weights=%s", len(examples), weights)
+    return weights
+
+
+def _training_cli():
+    import argparse
+    parser = argparse.ArgumentParser(description="Offline teacher training for Shadowbot evaluation")
+    sub = parser.add_subparsers(dest="command", required=True)
+    train = sub.add_parser("train-teacher", help="fit positional weights from a PGN using a UCI teacher")
+    train.add_argument("--pgn", required=True)
+    train.add_argument("--teacher-engine", required=True)
+    train.add_argument("--depth", type=int, default=12)
+    train.add_argument("--max-positions", type=int, default=1000)
+    train.add_argument("--output", default="eval-weights.json")
+    train.add_argument("--data-output", default="teacher-training.json")
+    args = parser.parse_args()
+    if args.command == "train-teacher":
+        weights = train_teacher_weights(args.pgn, args.teacher_engine, args.depth,
+                                        args.max_positions, args.output, args.data_output)
+        print(json.dumps(weights, indent=2))
+
+
+if __name__ == "__main__":
+    _training_cli()

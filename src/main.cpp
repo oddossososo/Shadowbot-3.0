@@ -14,6 +14,7 @@
 #include <vector>
 #include "chess.hpp"
 #include "polyglot_random.h"
+#include "tbprobe.h"
 
 namespace shadowbot {
 constexpr int MATE = 30000;
@@ -27,6 +28,13 @@ std::chrono::steady_clock::time_point hard_deadline, soft_deadline;
 bool use_deadline = false;
 int move_overhead_ms = 250;
 bool own_book = true;
+int book_depth = 2;
+std::string syzygy_path;
+int syzygy_probe_limit = 7;
+int syzygy_probe_depth = 1;
+bool syzygy_50_move_rule = true;
+bool syzygy_initialized = false;
+std::uint64_t syzygy_wdl_probe_count = 0;
 #ifndef SHADOWBOT_DEFAULT_BOOK_PATH
 #define SHADOWBOT_DEFAULT_BOOK_PATH "book.bin"
 #endif
@@ -34,6 +42,60 @@ std::string book_file = SHADOWBOT_DEFAULT_BOOK_PATH;
 struct PolyglotEntry { std::uint64_t key; std::uint16_t move, weight; };
 std::vector<PolyglotEntry> opening_book;
 std::mt19937_64 book_rng{std::random_device{}()};
+
+struct EvalWeights { int pawn_structure = 1000; int king_safety = 1000; int mobility = 0; };
+EvalWeights eval_weights;
+
+// Fathom uses the same A1=0 square indexing as the chess library.
+struct TbPosition { std::uint64_t white, black, kings, queens, rooks, bishops, knights, pawns; unsigned rule50, castling, ep; bool turn; };
+TbPosition to_tb_position(const chess::Board& b, bool apply_rule50) {
+ int ep=b.enpassantSq().index(); if(ep<0||ep>=64) ep=0;
+ return {b.us(chess::Color::WHITE).getBits(),b.us(chess::Color::BLACK).getBits(),
+  b.pieces(chess::PieceType::KING).getBits(),b.pieces(chess::PieceType::QUEEN).getBits(),
+  b.pieces(chess::PieceType::ROOK).getBits(),b.pieces(chess::PieceType::BISHOP).getBits(),
+  b.pieces(chess::PieceType::KNIGHT).getBits(),b.pieces(chess::PieceType::PAWN).getBits(),
+  apply_rule50?std::min<unsigned>(100,b.halfMoveClock()):0U,
+  static_cast<unsigned>(b.castlingRights().hashIndex()),static_cast<unsigned>(ep),b.sideToMove()==chess::Color::WHITE};
+}
+bool syzygy_can_probe(const chess::Board& b) {
+ if(!syzygy_initialized||syzygy_probe_limit<=0||TB_LARGEST==0) return false;
+ if(b.castlingRights().hashIndex()!=0) return false;
+ const unsigned count=b.occ().count(); return count<=static_cast<unsigned>(syzygy_probe_limit)&&count<=TB_LARGEST;
+}
+bool probe_syzygy_wdl(const chess::Board& b,int depth,int ply,int& score) {
+ if(!syzygy_can_probe(b)||depth<syzygy_probe_depth) return false;
+ if(b.halfMoveClock()!=0||b.castlingRights().hashIndex()!=0) return false;
+ const auto p=to_tb_position(b,false);
+ const unsigned r=tb_probe_wdl(p.white,p.black,p.kings,p.queens,p.rooks,p.bishops,p.knights,p.pawns,0,p.castling,p.ep,p.turn);
+ if(r==TB_RESULT_FAILED) return false;
+ ++syzygy_wdl_probe_count;
+ switch(r) { case TB_WIN: score=MATE-ply-1; return true; case TB_LOSS: score=-MATE+ply+1; return true;
+ case TB_CURSED_WIN: score=syzygy_50_move_rule?0:MATE-ply-1; return true;
+ case TB_BLESSED_LOSS: score=syzygy_50_move_rule?0:-MATE+ply+1; return true; case TB_DRAW: score=0; return true; default:return false; }
+}
+bool probe_syzygy_root(const chess::Board& b,const chess::Movelist& legal,chess::Move& best) {
+ if(!syzygy_can_probe(b)) return false;
+ const auto p=to_tb_position(b,syzygy_50_move_rule);
+ const unsigned r=tb_probe_root(p.white,p.black,p.kings,p.queens,p.rooks,p.bishops,p.knights,p.pawns,p.rule50,p.castling,p.ep,p.turn,nullptr);
+ if(r==TB_RESULT_FAILED||r==TB_RESULT_CHECKMATE||r==TB_RESULT_STALEMATE) return false;
+ ++syzygy_wdl_probe_count;
+ const int from=TB_GET_FROM(r),to=TB_GET_TO(r),promotion=TB_GET_PROMOTES(r); const bool ep=TB_GET_EP(r)!=0;
+ for(const auto& m:legal) {
+  if(m.from().index()!=from||m.to().index()!=to||(m.typeOf()==chess::Move::ENPASSANT)!=ep) continue;
+  int pcode=0; if(m.typeOf()==chess::Move::PROMOTION) {
+   if(m.promotionType()==chess::PieceType::QUEEN) pcode=TB_PROMOTES_QUEEN; else if(m.promotionType()==chess::PieceType::ROOK) pcode=TB_PROMOTES_ROOK; else if(m.promotionType()==chess::PieceType::BISHOP) pcode=TB_PROMOTES_BISHOP; else if(m.promotionType()==chess::PieceType::KNIGHT) pcode=TB_PROMOTES_KNIGHT;
+  }
+  if(pcode==promotion) {best=m;return true;}
+ } return false;
+}
+void set_syzygy_path(const std::string& path) {
+ if(syzygy_initialized) tb_free();
+ syzygy_initialized=false; syzygy_path=(path=="<empty>"?"":path);
+ if(syzygy_path.empty()) {std::cout<<"info string Syzygy disabled\n";return;}
+ syzygy_initialized=tb_init(syzygy_path.c_str());
+ if(syzygy_initialized) std::cout<<"info string Syzygy initialized: pieces="<<TB_LARGEST<<" path="<<syzygy_path<<"\n";
+ else std::cout<<"info string Syzygy initialization failed: "<<syzygy_path<<"\n";
+}
 
 enum : std::uint8_t { TT_EXACT = 0, TT_ALPHA = 1, TT_BETA = 2 };
 struct TTEntry {
@@ -88,7 +150,6 @@ inline bool see_ge(const chess::Board& b, const chess::Move& move, int threshold
     const chess::Color us = b.sideToMove();
     chess::Color side = ~us;
 
-    const chess::Bitboard pawns = b.pieces(chess::PieceType::PAWN);
     const chess::Bitboard knights = b.pieces(chess::PieceType::KNIGHT);
     const chess::Bitboard bishops = b.pieces(chess::PieceType::BISHOP,
                                                chess::PieceType::QUEEN);
@@ -155,7 +216,29 @@ int free_piece_hanging_penalty(const chess::Board& b) {
         if (victim == chess::Piece::NONE || victim.color() == b.sideToMove())
             continue;
 
-        if (see_ge(b, reply, 0)) {
+        bool can_capture_safely = see_ge(b, reply, 0);
+
+        // SEE's bitboard swap-off is intentionally approximate. In
+        // particular, king captures need a legal-move check: a king can
+        // sometimes take a checking queen outright, and that must never be
+        // treated as a harmless exchange.
+        const chess::Piece attacker = b.at(reply.from());
+        if (attacker != chess::Piece::NONE &&
+            attacker.type() == chess::PieceType::KING) {
+            chess::Board after_capture = b;
+            after_capture.makeMove(reply);
+            chess::Movelist recaptures;
+            chess::movegen::legalmoves(recaptures, after_capture);
+            can_capture_safely = false;
+            for (const auto& recapture : recaptures) {
+                if (recapture.to() == reply.to() && after_capture.isCapture(recapture)) {
+                    can_capture_safely = true;
+                    break;
+                }
+            }
+        }
+
+        if (can_capture_safely) {
             const int value = VALUES[static_cast<int>(victim.type())];
             largest_hanging_piece = std::max(largest_hanging_piece, value);
         }
@@ -213,7 +296,7 @@ bool load_book(const std::string& path) {
     f.seekg(0, std::ios::end);
     const std::streamoff n = f.tellg();
     constexpr std::streamoff ENTRY_BYTES = 16;
-    constexpr std::streamoff MAX_BOOK_BYTES = 256LL * 1024 * 1024;
+    constexpr std::streamoff MAX_BOOK_BYTES = 1024LL * 1024 * 1024;
     if (n < ENTRY_BYTES || n % ENTRY_BYTES != 0 || n > MAX_BOOK_BYTES)
         return false;
 
@@ -280,10 +363,24 @@ bool choose_book_move(const chess::Board& b,const chess::Movelist& legal,chess::
 
 inline int move_order_score(const chess::Board& b, const chess::Move& move,
                             int ply, const chess::Move& tt_move, bool has_tt_move) {
-    if (has_tt_move && move == tt_move) return 30000;
+    // The TT move is always first. Promotions are next, including capture
+    // promotions, so valuable promotions cannot be buried in capture ordering.
+    if (has_tt_move && move == tt_move) return 300000;
 
     const int from = move.from().index();
     const int to = move.to().index();
+    if (is_promotion(move)) {
+        const int promoted = VALUES[static_cast<int>(move.promotionType())];
+        int capture_bonus = 0;
+        if (b.isCapture(move) && move.typeOf() != chess::Move::ENPASSANT) {
+            const chess::Piece victim = b.at(move.to());
+            const chess::Piece attacker = b.at(move.from());
+            const int victim_value = victim == chess::Piece::NONE ? 100 : VALUES[static_cast<int>(victim.type())];
+            const int attacker_value = attacker == chess::Piece::NONE ? 100 : VALUES[static_cast<int>(attacker.type())];
+            capture_bonus = victim_value * 16 - attacker_value;
+        }
+        return 200000 + promoted * 16 + capture_bonus;
+    }
     if (b.isCapture(move)) {
         int victim = 100;
         if (move.typeOf() != chess::Move::ENPASSANT) {
@@ -317,6 +414,24 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
     const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
     return history_scores[side][from][to];
 }
+// Select only the next best move instead of sorting the entire list.
+// Alpha-beta often cuts off early, so this avoids ordering moves that are never searched.
+inline void order_next_move(chess::Movelist& moves, chess::Movelist::size_type first,
+                            const chess::Board& b, int ply,
+                            const chess::Move& tt_move, bool has_tt_move) {
+    if (first >= moves.size()) return;
+    chess::Movelist::size_type best = first;
+    int best_score = move_order_score(b, moves[first], ply, tt_move, has_tt_move);
+    for (chess::Movelist::size_type i = first + 1; i < moves.size(); ++i) {
+        const int score = move_order_score(b, moves[i], ply, tt_move, has_tt_move);
+        if (score > best_score) {
+            best = i;
+            best_score = score;
+        }
+    }
+    if (best != first) std::iter_swap(moves.begin() + first, moves.begin() + best);
+}
+
 inline void update_quiet_history(const chess::Board& b, const chess::Move& move,
                                 int bonus) {
     if (b.isCapture(move) || is_promotion(move)) return;
@@ -338,11 +453,16 @@ inline void record_quiet_cutoff(const chess::Board& b, const chess::Move& move, 
         if (previous != chess::Move::NO_MOVE)
             counter_moves[previous.from().index()][previous.to().index()] = move;
     }
-    const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
-    const int from = move.from().index(), to = move.to().index();
-    const int bonus = std::min(2048, depth * depth * 16);
-    int& score = history_scores[side][from][to];
-    score += bonus - score * bonus / 16384;
+    // Exact depth-squared bonus, with a gravity update to keep scores bounded.
+    update_quiet_history(b, move, depth * depth);
+}
+inline void age_history() {
+    // Retain useful information but gradually forget stale move preferences
+    // once per root search, not once per iterative-deepening iteration.
+    for (auto& side : history_scores)
+        for (auto& from : side)
+            for (int& score : from)
+                score = score * 7 / 8;
 }
 std::size_t hash_mb = 64;
 void resize_hash(std::size_t mb) {
@@ -406,6 +526,8 @@ int evaluate(const chess::Board& b) {
     // All terms are accumulated from White's point of view, then converted
     // to side-to-move perspective for the negamax search.
     int score = 0;
+    int pawn_structure_score = 0;
+    int king_safety_score = 0;
     int pawn_files[2][8]{};
     int bishops[2]{};
     int non_pawn_material = 0;
@@ -454,7 +576,7 @@ int evaluate(const chess::Board& b) {
         const int sign = side == 0 ? 1 : -1;
         for (int file = 0; file < 8; ++file) {
             if (pawn_files[side][file] > 1)
-                score -= sign * 12 * (pawn_files[side][file] - 1);
+                pawn_structure_score -= sign * 12 * (pawn_files[side][file] - 1);
         }
         for (int i = 0; i < 64; ++i) {
             const chess::Piece p = b.at(chess::Square(i));
@@ -465,7 +587,7 @@ int evaluate(const chess::Board& b) {
             const int rr = side == 0 ? rank : 7 - rank;
             const bool left_neighbor = file > 0 && pawn_files[side][file - 1] > 0;
             const bool right_neighbor = file < 7 && pawn_files[side][file + 1] > 0;
-            if (!left_neighbor && !right_neighbor) score -= sign * 10;
+            if (!left_neighbor && !right_neighbor) pawn_structure_score -= sign * 10;
 
             bool passed = true;
             for (int enemy_file = std::max(0, file - 1);
@@ -480,7 +602,7 @@ int evaluate(const chess::Board& b) {
                     }
                 }
             }
-            if (passed) score += sign * (12 + rr * rr * 3);
+            if (passed) pawn_structure_score += sign * (12 + rr * rr * 3);
         }
     }
 
@@ -515,11 +637,11 @@ int evaluate(const chess::Board& b) {
         const int file = king_square[side] % 8;
         const int rank = king_square[side] / 8;
         const int center = 6 - std::abs(3 - file) - std::abs(3 - rank);
-        if (endgame) score += sign * center * 8;
+        if (endgame) king_safety_score += sign * center * 8;
         else {
             const int home_rank = side == 0 ? 0 : 7;
             const int distance = std::abs(rank - home_rank);
-            score -= sign * distance * 9;
+            king_safety_score -= sign * distance * 9;
             const int shield_rank = side == 0 ? rank + 1 : rank - 1;
             if (shield_rank >= 0 && shield_rank < 8) {
                 for (int df = -1; df <= 1; ++df) {
@@ -529,13 +651,68 @@ int evaluate(const chess::Board& b) {
                     if (shield != chess::Piece::NONE &&
                         static_cast<int>(shield.type()) == 0 &&
                         (shield.color() == chess::Color::WHITE ? 0 : 1) == side)
-                        score += sign * 8;
+                        king_safety_score += sign * 8;
                 }
             }
         }
     }
 
+    // Mobility counts safe pseudo-legal destinations for non-pawn pieces.
+    // It is a separate tunable term for offline teacher fitting.
+    int mobility[2]{};
+    for (int i = 0; i < 64; ++i) {
+        const chess::Square square(i);
+        const chess::Piece piece = b.at(square);
+        if (piece == chess::Piece::NONE) continue;
+        const int type = static_cast<int>(piece.type());
+        if (type < 1 || type > 4) continue;
+        std::uint64_t mask = 0;
+        if (type == 1) mask = chess::attacks::knight(square).getBits();
+        else if (type == 2) mask = chess::attacks::bishop(square, b.occ()).getBits();
+        else if (type == 3) mask = chess::attacks::rook(square, b.occ()).getBits();
+        else mask = chess::attacks::bishop(square, b.occ()).getBits() |
+                    chess::attacks::rook(square, b.occ()).getBits();
+        mask &= ~b.us(piece.color()).getBits();
+        const int side = piece.color() == chess::Color::WHITE ? 0 : 1;
+        mobility[side] += __builtin_popcountll(mask);
+    }
+    const int mobility_score = mobility[0] - mobility[1];
+    score += pawn_structure_score * eval_weights.pawn_structure / 1000;
+    score += king_safety_score * eval_weights.king_safety / 1000;
+    score += mobility_score * eval_weights.mobility;
     return b.sideToMove() == chess::Color::WHITE ? score : -score;
+}
+
+void set_eval_weights_file(const std::string& path) {
+    if (path.empty() || path == "<empty>") {
+        eval_weights = EvalWeights{};
+        std::cout << "info string evaluation weights reset to defaults\n";
+        return;
+    }
+    std::ifstream file(path);
+    if (!file) {
+        std::cout << "info string evaluation weights file could not be opened: " << path << "\n";
+        return;
+    }
+    const std::string json((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    auto read_weight = [&](const char* key, int current) {
+        const std::string token = std::string("\"") + key + "\"";
+        const auto key_pos = json.find(token);
+        if (key_pos == std::string::npos) return current;
+        const auto colon = json.find(':', key_pos + token.size());
+        if (colon == std::string::npos) return current;
+        try { return std::stoi(json.substr(colon + 1)); }
+        catch (...) { return current; }
+    };
+    EvalWeights loaded;
+    loaded.pawn_structure = std::clamp(read_weight("pawn_structure", loaded.pawn_structure), 500, 1500);
+    loaded.king_safety = std::clamp(read_weight("king_safety", loaded.king_safety), 500, 1500);
+    loaded.mobility = std::clamp(read_weight("mobility", loaded.mobility), -5, 5);
+    eval_weights = loaded;
+    std::cout << "info string evaluation weights loaded: pawn="
+              << loaded.pawn_structure << " king=" << loaded.king_safety
+              << " mobility=" << loaded.mobility << "\n";
 }
 
 inline bool time_up(bool force_check=false) {
@@ -549,6 +726,8 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     ++nodes;
     if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return 0;
     if (time_up()) return evaluate(b);
+    int tb_score=0;
+    if (probe_syzygy_wdl(b,0,ply,tb_score)) return tb_score;
     const bool in_check = b.inCheck();
     const int stand_pat = evaluate(b);
     if (ply >= MAX_PLY) return stand_pat;
@@ -578,6 +757,8 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     ++nodes;
     if (time_up()) return evaluate(b);
     if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return 0;
+    int tb_score=0;
+    if (probe_syzygy_wdl(b,depth,ply,tb_score)) return tb_score;
     if (ply >= MAX_PLY) return evaluate(b);
 
     // Mate-distance pruning: a side cannot possibly be mated sooner than
@@ -613,28 +794,34 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     // lower bound, so it is safe only at non-PV nodes with material to move.
     // Disable in check, near the horizon, and in pawn-only/minor-poor endings
     // where zugzwang is common. Verify deep cutoffs to reduce zugzwang risk.
-    int non_pawn_material = 0;
-    for (int sq = 0; sq < 64; ++sq) {
-        const chess::Piece piece = b.at(chess::Square(sq));
-        if (piece == chess::Piece::NONE || piece.type() == chess::PieceType::PAWN ||
-            piece.type() == chess::PieceType::KING) continue;
-        non_pawn_material += VALUES[static_cast<int>(piece.type())];
-    }
-    if (!pv_node && !in_check && depth >= 3 && non_pawn_material >= 500 &&
-        static_eval >= beta - 80) {
-        const int reduction = 2 + depth / 4;
-        b.makeNullMove();
-        const int null_score = -search(b, depth - 1 - reduction,
-                                       -beta, -beta + 1, ply + 1, false);
-        b.unmakeNullMove();
-        if (stopped) return null_score;
-        if (null_score >= beta) {
-            if (depth < 7) return null_score;
-            // Verification search at the same position without another null
-            // move prevents many false cutoffs in zugzwang-like positions.
-            const int verify = search(b, depth - 1 - reduction,
-                                      beta - 1, beta, ply, false);
-            if (verify >= beta) return verify;
+    // Only scan the board for non-pawn material when null-move pruning
+    // could actually fire. This avoids a full 64-square pass at most nodes.
+    if (!pv_node && !in_check && depth >= 3 && static_eval >= beta) {
+        int non_pawn_material = 0;
+        for (int sq = 0; sq < 64; ++sq) {
+            const chess::Piece piece = b.at(chess::Square(sq));
+            if (piece == chess::Piece::NONE || piece.type() == chess::PieceType::PAWN ||
+                piece.type() == chess::PieceType::KING) continue;
+            non_pawn_material += VALUES[static_cast<int>(piece.type())];
+        }
+        if (non_pawn_material > 0) {
+            // R=2 normally, R=3 in deeper nodes. Do not null-prune pawn-only
+            // endings; they are especially vulnerable to zugzwang.
+            const int reduction = depth >= 6 ? 3 : 2;
+            b.makeNullMove();
+            const int null_score = -search(b, depth - 1 - reduction,
+                                           -beta, -beta + 1, ply + 1, false);
+            b.unmakeNullMove();
+            if (stopped) return 0;
+            if (null_score >= beta) {
+                // A null fail-high is only a lower bound. Return beta rather than
+                // a speculative mate score, and verify deeper cutoffs.
+                if (depth < 6) return beta;
+                const int verify = search(b, depth - 1 - reduction,
+                                          beta - 1, beta, ply, false);
+                if (stopped) return 0;
+                if (verify >= beta) return beta;
+            }
         }
     }
 
@@ -649,17 +836,16 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     chess::movegen::legalmoves(moves, b);
     if (moves.empty()) return in_check ? -MATE + ply : 0;
 
-    std::stable_sort(moves.begin(), moves.end(), [&](const chess::Move& x, const chess::Move& y) {
-        return move_order_score(b, x, ply, tt_move, tt_hit) >
-               move_order_score(b, y, ply, tt_move, tt_hit);
-    });
-
+    // Order lazily inside the loop: if alpha-beta cuts off early, the
+    // unsearched tail is never sorted.
     int best_score = -INF;
     chess::Move best_move{chess::Move::NO_MOVE};
     int move_count = 0;
     std::array<chess::Move, 64> searched_quiets{};
     int searched_quiet_count = 0;
-    for (const auto& move : moves) {
+    for (chess::Movelist::size_type move_index = 0; move_index < moves.size(); ++move_index) {
+        order_next_move(moves, move_index, b, ply, tt_move, tt_hit);
+        const chess::Move move = moves[move_index];
         const bool quiet = !b.isCapture(move) && !is_promotion(move);
 
         // Late-move pruning: after good moves have been searched, skip a few
@@ -688,14 +874,18 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         } else {
             // Late-move reductions: reduce quiet, late moves, then re-search
             // at full depth if the reduced search raises alpha.
+            const bool is_killer = ply >= 0 && ply < MAX_PLY &&
+                (move == killer_moves[ply][0] || move == killer_moves[ply][1]);
             const bool reduce = depth >= 3 && move_count >= 3 && quiet &&
-                                !in_check && !gives_check;
-            const int reduction = reduce ? (depth >= 6 && move_count >= 8 ? 2 : 1) : 0;
+                                !in_check && !gives_check && !is_killer;
+            const int reduction = reduce
+                ? std::min(depth - 2, (depth >= 6 && move_count >= 8) ? 2 : 1)
+                : 0;
             score = -search(b, depth - 1 - reduction,
                             -alpha - 1, -alpha, ply + 1, false);
+            // Any reduced move that challenges alpha is immediately searched
+            // again at full depth with the full window, protecting tactics.
             if (!stopped && reduce && score > alpha)
-                score = -search(b, depth - 1, -alpha - 1, -alpha, ply + 1, false);
-            if (!stopped && score > alpha && score < beta)
                 score = -search(b, depth - 1, -beta, -alpha, ply + 1, pv_node);
         }
         unmake_move(b, move);
@@ -708,10 +898,10 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         if (alpha >= beta) {
             record_quiet_cutoff(b, move, ply, depth);
             // Penalize earlier quiet moves that failed to improve alpha.
-            const int bonus = std::min(2048, depth * depth * 16);
+            const int penalty = std::max(1, depth * depth / 2);
             for (int i = 0; i < searched_quiet_count; ++i)
                 if (searched_quiets[i] != move)
-                    update_quiet_history(b, searched_quiets[i], -bonus / 2);
+                    update_quiet_history(b, searched_quiets[i], -penalty);
             break;
         }
     }
@@ -719,6 +909,37 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
                                best_score >= beta ? TT_BETA : TT_EXACT;
     tt_store(key, depth, best_score, ply, bound, best_move);
     return best_score;
+}
+
+std::uint64_t perft(chess::Board& b, int depth) {
+    if (depth <= 0) return 1;
+    chess::Movelist moves;
+    chess::movegen::legalmoves(moves, b);
+    std::uint64_t total = 0;
+    for (const auto& move : moves) {
+        b.makeMove(move);
+        total += perft(b, depth - 1);
+        b.unmakeMove(move);
+    }
+    return total;
+}
+void run_perft(const std::string& command) {
+    std::istringstream input(command);
+    std::string token;
+    int depth = 0;
+    input >> token >> depth;
+    if (depth < 1 || depth > 6) {
+        std::cout << "info string perft depth must be 1..6\n";
+        return;
+    }
+    chess::Board copy = board;
+    const auto start = std::chrono::steady_clock::now();
+    const std::uint64_t count = perft(copy, depth);
+    const auto elapsed = std::max<std::int64_t>(1,
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start).count());
+    std::cout << "info string perft depth " << depth << " nodes " << count
+              << " time " << elapsed << " nps " << (count * 1000 / elapsed) << "\n";
 }
 
 void set_position(const std::string& command) {
@@ -757,6 +978,10 @@ void set_position(const std::string& command) {
 }
 
 void go(const std::string& command) {
+    // Stockfish-style time-managed iterative deepening: keep searching deeper
+    // until the soft/hard clock deadline, rather than imposing a fixed depth 10.
+    // Faster hardware naturally reaches greater depth in the same time budget.
+    // Explicit UCI depth commands still stop at the requested depth.
     int max_depth = MAX_PLY;
     bool depth_limited = false;
     bool infinite = false;
@@ -777,15 +1002,16 @@ void go(const std::string& command) {
     int soft_budget=-1, hard_budget=-1;
     if(move_time>=0) {
         const int usable=std::max(1,move_time-move_overhead_ms);
-        soft_budget=std::max(1,usable*3/5); hard_budget=usable;
+        soft_budget=usable; hard_budget=usable; // use the full requested movetime unless the hard deadline intervenes
     } else if(!depth_limited&&!infinite) {
         const int remaining=board.sideToMove()==chess::Color::WHITE?wtime:btime;
         const int increment=board.sideToMove()==chess::Color::WHITE?winc:binc;
         if(remaining>=0) {
             const int usable=std::max(1,remaining-move_overhead_ms);
-            const int allocation=std::clamp(remaining/30+increment*3/4,10,std::max(10,usable/4));
-            soft_budget=std::max(1,allocation*3/5);
-            hard_budget=std::min(usable,std::max(soft_budget,std::min(allocation*3/2,usable*2/5)));
+            const int soft=std::max(1,remaining/30+increment*7/10);
+            const int hard=std::max(soft,std::min(remaining/4,soft*5/2));
+            soft_budget=std::min(usable,soft);
+            hard_budget=std::min(usable,std::max(soft_budget,hard));
         }
     }
 
@@ -796,7 +1022,20 @@ void go(const std::string& command) {
         return;
     }
 
-    if(own_book&&!depth_limited&&!infinite) {
+    nodes=0; stopped=false; syzygy_wdl_probe_count=0;
+    if(legal.size()==1) {
+        std::cout << "info string only one legal move; skipping search\n";
+        std::cout << "bestmove " << chess::uci::moveToUci(legal[0]) << "\n";
+        return;
+    }
+    chess::Move tb_move{chess::Move::NO_MOVE};
+    if (probe_syzygy_root(board, legal, tb_move)) {
+        std::cout << "info string Syzygy root DTZ move\n";
+        std::cout << "bestmove " << chess::uci::moveToUci(tb_move) << "\n";
+        return;
+    }
+
+    if(own_book&&!depth_limited&&!infinite&&hash_history.size()<=static_cast<std::size_t>(book_depth*2+1)) {
         chess::Move book_move{chess::Move::NO_MOVE};
         if(choose_book_move(board,legal,book_move)) {
             make_move(board, book_move);
@@ -812,7 +1051,7 @@ void go(const std::string& command) {
     }
     chess::Move best_move=legal[0];
     int previous_score=0;
-    nodes=0; stopped=false;
+    age_history();
     use_deadline=hard_budget>=0&&!infinite;
     const auto search_start=std::chrono::steady_clock::now();
     if(use_deadline) {
@@ -820,7 +1059,7 @@ void go(const std::string& command) {
         soft_deadline=search_start+std::chrono::milliseconds(soft_budget);
     }
     for(int depth=1;depth<=max_depth&&!stopped;++depth) {
-        if(use_deadline&&depth>1&&std::chrono::steady_clock::now()>=soft_deadline) break;
+        if(use_deadline&&depth>1&&std::chrono::steady_clock::now()>=search_start+(soft_deadline-search_start)/2) break;
         int window = depth >= 4 ? 25 : INF;
         int alpha = depth >= 4 ? std::max(-INF, previous_score - window) : -INF;
         int beta = depth >= 4 ? std::min(INF, previous_score + window) : INF;
@@ -832,18 +1071,14 @@ void go(const std::string& command) {
             int best = -INF;
             const std::uint64_t root_key = board.hash();
             TTEntry* root_entry = tt_entry(root_key);
-            if (root_entry && root_entry->key == root_key) {
-                const chess::Move root_tt_move = root_entry->best_move;
-                std::stable_sort(legal.begin(), legal.end(), [&](const chess::Move& x, const chess::Move& y) {
-                    return move_order_score(board, x, 0, root_tt_move, true) >
-                           move_order_score(board, y, 0, root_tt_move, true);
-                });
-            }
-            for (const auto& move : legal) {
+            const bool has_root_tt = root_entry && root_entry->key == root_key;
+            const chess::Move root_tt_move = has_root_tt ? root_entry->best_move : chess::Move::NO_MOVE;
+            for (chess::Movelist::size_type move_index = 0; move_index < legal.size(); ++move_index) {
+                order_next_move(legal, move_index, board, 0, root_tt_move, has_root_tt);
+                const chess::Move move = legal[move_index];
                 if (time_up(true)) break;
                 previous_moves[0] = move;
                 make_move(board, move);
-                const int hanging_penalty = free_piece_hanging_penalty(board);
                 int score;
                 if (best == -INF) {
                     score = -search(board, depth - 1, -beta, -a, 1, true);
@@ -854,7 +1089,6 @@ void go(const std::string& command) {
                 }
                 unmake_move(board, move);
                 if (stopped) break;
-                score -= hanging_penalty;
                 if (score > best) {
                     best = score;
                     iteration_best = move;
@@ -880,12 +1114,15 @@ void go(const std::string& command) {
             tt_store(board.hash(), depth, iteration_score, 0, TT_EXACT, best_move);
             previous_score = iteration_score;
             std::cout << "info depth " << depth << " score cp " << iteration_score
-                      << " nodes " << nodes << "\n";
+                      << " nodes " << nodes << " tbhits " << syzygy_wdl_probe_count << "\n";
         }
     }
     const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now()-search_start).count();
-    std::cout << "info nodes " << nodes << " time " << elapsed << "\n";
+    std::cout << "info nodes " << nodes << " time " << elapsed
+              << " nps " << (elapsed > 0 ? nodes * 1000 / static_cast<std::uint64_t>(elapsed) : nodes * 1000)
+              << " tbhits " << syzygy_wdl_probe_count << "\n";
+    std::cout << "info string Syzygy WDL probes " << syzygy_wdl_probe_count << "\n";
     std::cout << "bestmove " << chess::uci::moveToUci(best_move) << "\n";
     use_deadline = false;
 }
@@ -893,6 +1130,7 @@ void go(const std::string& command) {
 
 int main() {
     shadowbot::resize_hash(64);
+    shadowbot::hash_history.reserve(512);
     shadowbot::load_book(shadowbot::book_file);
     shadowbot::hash_history.push_back(shadowbot::board.hash());
     std::string line;
@@ -902,17 +1140,39 @@ int main() {
                       << "option name Hash type spin default 64 min 1 max 1024\n"
                       << "option name OwnBook type check default true\n"
                       << "option name BookFile type string default " << shadowbot::book_file << "\n"
+                      << "option name BookDepth type spin default 2 min 0 max 40\n"
                       << "option name Move Overhead type spin default 250 min 0 max 1000\n"
+                      << "option name SyzygyPath type string default <empty>\n"
+                      << "option name SyzygyProbeLimit type spin default 7 min 0 max 7\n"
+                      << "option name SyzygyProbeDepth type spin default 1 min 1 max 100\n"
+                      << "option name Syzygy50MoveRule type check default true\n"
+                      << "option name EvalWeightsFile type string default <empty>\n"
                       << "uciok\n";
         } else if (line == "isready") {
             std::cout << "readyok\n";
         } else if(line.rfind("setoption name OwnBook value ",0)==0) {
             const std::string v=line.substr(std::string("setoption name OwnBook value ").size());
             shadowbot::own_book=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name BookDepth value ",0)==0) {
+            try { shadowbot::book_depth=std::clamp(std::stoi(line.substr(std::string("setoption name BookDepth value ").size())),0,40); }
+            catch(...) { std::cout << "info string invalid BookDepth value\\n"; }
         } else if(line.rfind("setoption name BookFile value ",0)==0) {
             shadowbot::book_file=line.substr(std::string("setoption name BookFile value ").size());
             const bool ok=shadowbot::load_book(shadowbot::book_file);
             std::cout<<"info string Polyglot book "<<(ok?"loaded":"not loaded")<<"\n";
+        } else if(line.rfind("setoption name EvalWeightsFile value ",0)==0) {
+            shadowbot::set_eval_weights_file(line.substr(std::string("setoption name EvalWeightsFile value ").size()));
+        } else if(line.rfind("setoption name SyzygyPath value ",0)==0) {
+            shadowbot::set_syzygy_path(line.substr(std::string("setoption name SyzygyPath value ").size()));
+        } else if(line.rfind("setoption name SyzygyProbeLimit value ",0)==0) {
+            try { shadowbot::syzygy_probe_limit=std::clamp(std::stoi(line.substr(std::string("setoption name SyzygyProbeLimit value ").size())),0,7); }
+            catch(...) { std::cout << "info string invalid SyzygyProbeLimit value\n"; }
+        } else if(line.rfind("setoption name SyzygyProbeDepth value ",0)==0) {
+            try { shadowbot::syzygy_probe_depth=std::clamp(std::stoi(line.substr(std::string("setoption name SyzygyProbeDepth value ").size())),1,100); }
+            catch(...) { std::cout << "info string invalid SyzygyProbeDepth value\n"; }
+        } else if(line.rfind("setoption name Syzygy50MoveRule value ",0)==0) {
+            const std::string value=line.substr(std::string("setoption name Syzygy50MoveRule value ").size());
+            shadowbot::syzygy_50_move_rule=(value=="true"||value=="1");
         } else if(line.rfind("setoption name Move Overhead value ",0)==0) {
             try { shadowbot::move_overhead_ms=std::clamp(std::stoi(line.substr(std::string("setoption name Move Overhead value ").size())),0,1000); }
             catch(...) { std::cout<<"info string invalid Move Overhead value\n"; }
@@ -927,6 +1187,8 @@ int main() {
             }
         } else if (line.rfind("position ", 0) == 0) {
             shadowbot::set_position(line);
+        } else if (line.rfind("perft ", 0) == 0) {
+            shadowbot::run_perft(line);
         } else if (line.rfind("go", 0) == 0) {
             shadowbot::go(line);
         } else if (line == "ucinewgame") {
@@ -942,5 +1204,6 @@ int main() {
             break;
         }
     }
+    if (shadowbot::syzygy_initialized) tb_free();
     return 0;
 }
