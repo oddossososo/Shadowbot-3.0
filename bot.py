@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Lichess controller with a layered, legality-first move-selection pipeline."""
-import json,logging,math,os,shutil,subprocess,threading,time
+import json,logging,math,os,shutil,subprocess,threading,time,zipfile
 from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
 from learning import record_game, suggest_move as learning_suggest_move
@@ -12,6 +12,8 @@ if not TOKEN:raise SystemExit("LICHESS_TOKEN is missing or blank. Set the raw Li
 if any(ord(ch)<33 or ord(ch)>126 for ch in TOKEN):raise SystemExit("LICHESS_TOKEN contains invalid whitespace, non-ASCII, or control characters. Set the raw token in Railway without quotes or a Bearer prefix.")
 ENGINE=os.environ.get("SHADOWBOT_ENGINE_PATH",os.environ.get("MARLIN_ENGINE_PATH","build/shadowbot"))
 BOOK=os.environ.get("SHADOWBOT_BOOK_PATH",os.environ.get("MARLIN_BOOK_PATH","book.bin"))
+BOOK_ZIP=os.environ.get("SHADOWBOT_BOOK_ZIP","book.zip")
+BOOK_DEPTH=max(0,min(40,int(os.environ.get("SHADOWBOT_BOOK_DEPTH","2"))))
 SYZYGY_PATH=os.environ.get("SHADOWBOT_SYZYGY_PATH","syzygy")
 SYZYGY_MAX_PIECES=8
 SYZYGY_VALID_CATEGORIES={"win","cursed-win","draw","blessed-loss","loss"}
@@ -23,6 +25,28 @@ S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-A
 LOG=logging.getLogger("shadowbot");ACTIVE=set();LOCK=threading.Lock()
 def post(path, data=None):
  r=S.post(f"{API}{path}",data=data,timeout=20);r.raise_for_status();return r
+
+def prepare_book():
+ # Extract only a .bin member from the configured archive; never extract paths
+ # supplied by the ZIP, so archives cannot write outside the chosen book file.
+ book_path=Path(BOOK)
+ archive_path=Path(BOOK_ZIP)
+ if book_path.is_file() or not archive_path.is_file():
+  return book_path.is_file()
+ try:
+  book_path.parent.mkdir(parents=True,exist_ok=True)
+  with zipfile.ZipFile(archive_path) as archive:
+   members=[name for name in archive.namelist() if name.lower().endswith(".bin")]
+   if not members:
+    LOG.warning("Opening-book archive contains no .bin file: %s",archive_path)
+    return False
+   with archive.open(members[0]) as source, book_path.open("wb") as target:
+    shutil.copyfileobj(source,target)
+  LOG.info("Extracted Polyglot book %s from %s",book_path,members[0])
+  return True
+ except (OSError,zipfile.BadZipFile,RuntimeError):
+  LOG.warning("Could not extract optional opening-book archive %s",archive_path,exc_info=True)
+  return False
 
 def iter_json_events(response,stream_name):
  # Lichess streams are newline-delimited JSON. Ignore blank/keepalive and
@@ -184,7 +208,7 @@ def run_shadowbot(board,state):
      SHADOWBOT_PROCESS=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
      hash_mb=max(16,min(1024,int(HASH_OVERRIDE))) if HASH_OVERRIDE else max(16,min(1024,stockfish_hash_mb()))
      options={"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
-              "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":5,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True}
+              "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":7,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True,\n              "BookDepth":BOOK_DEPTH}
      eval_weights_path=os.environ.get("SHADOWBOT_EVAL_WEIGHTS_PATH","eval-weights.json")
      if Path(eval_weights_path).is_file():
       options["EvalWeightsFile"]=str(Path(eval_weights_path).resolve())
@@ -234,7 +258,7 @@ def choose(b,state):
 
  # 3. Rebel Polyglot book is used for the first two full moves only.
  # Missing/corrupt book entries fall through cleanly to the search engine.
- if len(b.move_stack)<4 and b.occupied.bit_count()>7:
+ if len(b.move_stack)<BOOK_DEPTH*2 and b.occupied.bit_count()>7:
   try:
    with chess.polyglot.open_reader(BOOK) as reader:
     book_moves=[entry.move for entry in reader.find_all(b) if entry.move in legal]
@@ -451,6 +475,7 @@ def challenge_scheduler(botid):
    LOG.exception("Could not send scheduled challenge to %s",CHALLENGE_USER)
 
 def main():
+ prepare_book()
  LOG.info("LICHESS_TOKEN startup check: present=%s", bool(TOKEN))
  LOG.info("Performance profile: quota=%.2f vCPUs, engine=Shadowbot C++, hash=%s MB, evaluator=handcrafted",
           allocated_vcpus(),HASH_OVERRIDE or min(1024,stockfish_hash_mb()))
