@@ -149,7 +149,6 @@ inline bool see_ge(const chess::Board& b, const chess::Move& move, int threshold
     const chess::Color us = b.sideToMove();
     chess::Color side = ~us;
 
-    const chess::Bitboard pawns = b.pieces(chess::PieceType::PAWN);
     const chess::Bitboard knights = b.pieces(chess::PieceType::KNIGHT);
     const chess::Bitboard bishops = b.pieces(chess::PieceType::BISHOP,
                                                chess::PieceType::QUEEN);
@@ -416,13 +415,13 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
 }
 // Select only the next best move instead of sorting the entire list.
 // Alpha-beta often cuts off early, so this avoids ordering moves that are never searched.
-inline void order_next_move(chess::Movelist& moves, std::size_t first,
+inline void order_next_move(chess::Movelist& moves, chess::Movelist::size_type first,
                             const chess::Board& b, int ply,
                             const chess::Move& tt_move, bool has_tt_move) {
     if (first >= moves.size()) return;
-    std::size_t best = first;
+    chess::Movelist::size_type best = first;
     int best_score = move_order_score(b, moves[first], ply, tt_move, has_tt_move);
-    for (std::size_t i = first + 1; i < moves.size(); ++i) {
+    for (chess::Movelist::size_type i = first + 1; i < moves.size(); ++i) {
         const int score = move_order_score(b, moves[i], ply, tt_move, has_tt_move);
         if (score > best_score) {
             best = i;
@@ -843,7 +842,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     int move_count = 0;
     std::array<chess::Move, 64> searched_quiets{};
     int searched_quiet_count = 0;
-    for (std::size_t move_index = 0; move_index < moves.size(); ++move_index) {
+    for (chess::Movelist::size_type move_index = 0; move_index < moves.size(); ++move_index) {
         order_next_move(moves, move_index, b, ply, tt_move, tt_hit);
         const chess::Move move = moves[move_index];
         const bool quiet = !b.isCapture(move) && !is_promotion(move);
@@ -1067,7 +1066,7 @@ void go(const std::string& command) {
             TTEntry* root_entry = tt_entry(root_key);
             const bool has_root_tt = root_entry && root_entry->key == root_key;
             const chess::Move root_tt_move = has_root_tt ? root_entry->best_move : chess::Move::NO_MOVE;
-            for (std::size_t move_index = 0; move_index < legal.size(); ++move_index) {
+            for (chess::Movelist::size_type move_index = 0; move_index < legal.size(); ++move_index) {
                 order_next_move(legal, move_index, board, 0, root_tt_move, has_root_tt);
                 const chess::Move move = legal[move_index];
                 if (time_up(true)) break;
