@@ -4,6 +4,7 @@ import argparse
 import re
 import subprocess
 import tempfile
+import struct
 from pathlib import Path
 import chess
 
@@ -106,6 +107,29 @@ def eval_weight_tests(engine):
         print("PASS offline-trained evaluation weights load")
 
 
+def nnue_tests(engine):
+    with tempfile.TemporaryDirectory() as directory:
+        network = Path(directory) / "smoke.nnue"
+        # Deterministic valid network: zero input weights, hidden biases at 1,
+        # zero output weights, and a 75 cp output bias.
+        with network.open("wb") as f:
+            f.write(struct.pack("<8sII", b"SBNNUE1\0", 768, 32))
+            f.write(struct.pack("<" + "f" * (768 * 32), *([0.0] * (768 * 32))))
+            f.write(struct.pack("<" + "f" * 32, *([1.0] * 32)))
+            f.write(struct.pack("<" + "f" * 32, *([0.0] * 32)))
+            f.write(struct.pack("<f", 75.0))
+        output = run_engine(engine, [
+            "uci", f"setoption name NNUEFile value {network}",
+            "setoption name NNUEWeight value 100",
+            "position startpos", "go depth 1", "quit",
+        ])
+        if "original Shadowbot NNUE loaded:" not in output:
+            raise AssertionError(f"NNUE file did not load:\n{output}")
+        if not re.search(r"^bestmove [a-h][1-8][a-h][1-8][qrbn]?$", output, re.MULTILINE):
+            raise AssertionError(f"NNUE-enabled engine did not return a legal-format move:\n{output}")
+        print("PASS original Shadowbot NNUE binary load and search")
+
+
 def benchmark(engine):
     output = run_engine(engine, ["uci", "setoption name OwnBook value false",
                                  "setoption name SyzygyPath value <empty>",
@@ -125,6 +149,7 @@ def main():
     perft_tests(args.engine)
     tactical_tests(args.engine)
     eval_weight_tests(args.engine)
+    nnue_tests(args.engine)
     benchmark(args.engine)
 
 if __name__ == "__main__":
