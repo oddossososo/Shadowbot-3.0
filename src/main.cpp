@@ -1204,7 +1204,7 @@ int main() {
                       << "option name SyzygyProbeDepth type spin default 1 min 1 max 100\n"
                       << "option name Syzygy50MoveRule type check default true\n"
                       << "option name EvalWeightsFile type string default <empty>\n"
-                      << "option name NNUEFile type string default <empty>\\n"
+                      << "option name NNUEFile type string default <empty>\n"
                       << "uciok\n";
         } else if (line == "isready") {
             std::cout << "readyok\n";
