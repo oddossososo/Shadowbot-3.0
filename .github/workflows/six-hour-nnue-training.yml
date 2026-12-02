@@ -1,0 +1,123 @@
+name: Shadowbot 6-Hour NNUE Training
+
+on:
+  workflow_dispatch:
+    inputs:
+      activation_code:
+        description: "Enter the exact codeword: activate idle mode"
+        required: true
+        type: string
+      bot_users:
+        description: "Comma-separated Lichess BOT accounts to learn from (include OfficalShadowbot)"
+        required: true
+        default: "OfficalShadowbot,maia9"
+        type: string
+      max_games_per_bot:
+        description: "Maximum completed games to download from each BOT account"
+        required: true
+        default: "200"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shadowbot-six-hour-nnue
+  cancel-in-progress: false
+
+jobs:
+  train:
+    if: ${{ inputs.activation_code == 'activate idle mode' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out training branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build Stockfish 19 as an offline teacher
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch sf_19 https://github.com/official-stockfish/Stockfish.git /tmp/stockfish
+          make -C /tmp/stockfish/src -j"$(nproc)" build ARCH=x86-64
+          /tmp/stockfish/src/stockfish <<< "uci" | head -n 2
+          echo "/tmp/stockfish/src/stockfish" > stockfish-path.txt
+
+      - name: Collect games from Shadowbot and other Lichess BOTs
+        env:
+          BOT_USERS: ${{ inputs.bot_users }}
+          MAX_GAMES: ${{ inputs.max_games_per_bot }}
+        run: |
+          set -euo pipefail
+          python tools/fetch_training_games.py \
+            --users "$BOT_USERS" \
+            --max-games "$MAX_GAMES" \
+            --output teacher-games.pgn
+          grep -c '^\[Result ' teacher-games.pgn || true
+
+      - name: Train and checkpoint for six hours
+        run: |
+          set -euo pipefail
+          STOCKFISH_BIN="$(cat stockfish-path.txt)"
+          START=$SECONDS
+          DEADLINE=20400
+          CYCLE=0
+          mkdir -p nnue-checkpoints
+          echo "Six-hour session: 340 minutes training budget plus 20 minutes for final checks."
+          while (( SECONDS - START < DEADLINE )); do
+            CYCLE=$((CYCLE + 1))
+            echo "Training cycle $CYCLE; elapsed $((SECONDS-START)) seconds."
+            python -u tools/train_nnue.py \
+              --pgn teacher-games.pgn \
+              --teacher-engine "$STOCKFISH_BIN" \
+              --depth 8 \
+              --max-positions 1500 \
+              --epochs 80 \
+              --seed "$((2026 + CYCLE))" \
+              --output "nnue-checkpoints/shadowbot-cycle-$CYCLE.nnue"
+            cp "nnue-checkpoints/shadowbot-cycle-$CYCLE.nnue" shadowbot.nnue
+            echo "Checkpoint saved at $(date -u +%FT%TZ)."
+            ELAPSED=$((SECONDS - START))
+            if (( ELAPSED < DEADLINE )); then
+              echo "Waiting 30 minutes before refreshing games and training again."
+              sleep 1800
+              python tools/fetch_training_games.py \
+                --users "$BOT_USERS" \
+                --max-games "$MAX_GAMES" \
+                --output teacher-games.pgn
+            fi
+          done
+
+      - name: Build Shadowbot and run UCI smoke test
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+          { printf 'uci\nisready\nposition startpos\ngo depth 4\n'; sleep 2; printf 'quit\n'; } | timeout 120 ./build/shadowbot > uci-smoke.txt
+          grep -q 'uciok' uci-smoke.txt
+          grep -q 'readyok' uci-smoke.txt
+          grep -q 'bestmove' uci-smoke.txt
+
+      - name: Upload NNUE checkpoints and training corpus
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowbot-six-hour-nnue-training
+          path: |
+            shadowbot.nnue
+            nnue-checkpoints/
+            teacher-games.pgn
+            uci-smoke.txt
+          if-no-files-found: error
+          retention-days: 30
