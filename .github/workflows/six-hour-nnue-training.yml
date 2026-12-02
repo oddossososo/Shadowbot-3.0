@@ -82,8 +82,8 @@ jobs:
             python -u tools/train_nnue.py \
               --pgn teacher-games.pgn \
               --teacher-engine "$STOCKFISH_BIN" \
-              --depth 10 \
-              --max-positions 5000 \
+              --depth 8 \
+              --max-positions 1500 \
               --epochs 80 \
               --seed "$((2026 + CYCLE))" \
               --output "nnue-checkpoints/shadowbot-cycle-$CYCLE.nnue"
@@ -105,7 +105,7 @@ jobs:
           set -euo pipefail
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
-          printf 'uci\nisready\nposition startpos\ngo depth 4\nquit\n' | timeout 120 ./build/shadowbot > uci-smoke.txt
+          { printf 'uci\nisready\nposition startpos\ngo depth 4\n'; sleep 2; printf 'quit\n'; } | timeout 120 ./build/shadowbot > uci-smoke.txt
           grep -q 'uciok' uci-smoke.txt
           grep -q 'readyok' uci-smoke.txt
           grep -q 'bestmove' uci-smoke.txt
