@@ -42,36 +42,50 @@ jobs:
           BOOK_FILE="$(find rebel-book -type f -name '*.bin' -print -quit)"
           test -n "$BOOK_FILE"
           cp "$BOOK_FILE" book.bin
-      - name: Download and merge Cerebellum, Perfect and Rebel books
+      - name: Add optional Cerebellum and Perfect books when mirrors are available
         if: steps.rebel-book-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p books/cerebellum books/perfect
-          # Public mirror of the Cerebellum 3Merge archive. Validate the
-          # archive before extraction so an HTML error page cannot enter the book.
-          curl --fail --location --retry 3 --retry-delay 2 \
+          # Rebel is the required, checksum-verified baseline book. These
+          # additional public mirrors are optional: never fail the whole
+          # engine build because a third-party host blocks CI with HTTP 403.
+          if curl --fail --location --retry 2 --retry-delay 2 \
             "https://onedrive.live.com/download?cid=2D02CAF4846BF413&resid=2D02CAF4846BF413%21326&authkey=AGWhBN9O0T934Qk" \
-            --output books/cerebellum.7z
-          test "$(stat -c%s books/cerebellum.7z)" -gt 1000000
-          7z t books/cerebellum.7z >/dev/null
-          curl --fail --location --retry 3 --retry-delay 2 \
+            --output books/cerebellum.7z; then
+            if test "$(stat -c%s books/cerebellum.7z)" -gt 1000000 && 7z t books/cerebellum.7z >/dev/null; then
+              7z x -y books/cerebellum.7z -obooks/cerebellum >/dev/null
+            else
+              echo "Cerebellum archive was invalid; keeping verified Rebel book."
+            fi
+          else
+            echo "Cerebellum mirror unavailable; keeping verified Rebel book."
+          fi
+          if curl --fail --location --retry 2 --retry-delay 2 \
             "https://raw.githubusercontent.com/gmcheems-org/free-opening-books/main/books/multi/Perfect%202021.7z" \
-            --output books/perfect-2021.7z
-          7z x -y books/cerebellum.7z -obooks/cerebellum >/dev/null
-          7z x -y books/perfect-2021.7z -obooks/perfect >/dev/null
-          CEREBELLUM_BOOK="$(find books/cerebellum -type f -iname '*cerebellum*merge*.bin' -print -quit)"
+            --output books/perfect-2021.7z; then
+            if 7z t books/perfect-2021.7z >/dev/null; then
+              7z x -y books/perfect-2021.7z -obooks/perfect >/dev/null
+            else
+              echo "Perfect archive was invalid; skipping it."
+            fi
+          else
+            echo "Perfect mirror unavailable; skipping it."
+          fi
           PERFECT_BOOK="$(find books/perfect -type f -iname '*perfect*.bin' -print -quit)"
-          test -n "$CEREBELLUM_BOOK"
-          test -n "$PERFECT_BOOK"
-          test -s "$CEREBELLUM_BOOK"
-          test -s "$PERFECT_BOOK"
-          # Polyglot adds weights for duplicate moves and combines distinct
-          # moves for the same position. Keep the original source files intact.
-          polyglot merge-book -in1 book.bin -in2 "$PERFECT_BOOK" -out books/rebel-perfect.bin
-          polyglot merge-book -in1 books/rebel-perfect.bin -in2 "$CEREBELLUM_BOOK" -out book-merged.bin
-          mv book-merged.bin book.bin
-          echo "Merged Rebel + Perfect 2021 + Cerebellum Light 3Merge"
-          ls -lh book.bin "$CEREBELLUM_BOOK" "$PERFECT_BOOK"
+          CEREBELLUM_BOOK="$(find books/cerebellum -type f -iname '*cerebellum*merge*.bin' -print -quit)"
+          if test -n "$PERFECT_BOOK" && test -s "$PERFECT_BOOK"; then
+            polyglot merge-book -in1 book.bin -in2 "$PERFECT_BOOK" -out books/rebel-perfect.bin
+            mv books/rebel-perfect.bin book.bin
+            echo "Added verified Perfect book."
+          fi
+          if test -n "$CEREBELLUM_BOOK" && test -s "$CEREBELLUM_BOOK"; then
+            polyglot merge-book -in1 book.bin -in2 "$CEREBELLUM_BOOK" -out books/rebel-perfect-cerebellum.bin
+            mv books/rebel-perfect-cerebellum.bin book.bin
+            echo "Added verified Cerebellum book."
+          fi
+          echo "Opening book assembly complete."
+          ls -lh book.bin
       - name: Validate merged Polyglot opening book
         run: |
           set -euo pipefail
