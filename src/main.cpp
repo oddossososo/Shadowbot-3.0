@@ -959,7 +959,11 @@ void set_position(const std::string& command) {
 }
 
 void go(const std::string& command) {
-    // Clock-managed games search iteratively up to depth 10. Existing soft/hard\n    // deadlines stop earlier on slower hardware or low clocks; faster hardware\n    // can complete more iterations within the same time budget. Explicit UCI\n    // depth commands continue to honour their requested depth.\n    int max_depth = 10;
+    // Stockfish-style time-managed iterative deepening: keep searching deeper
+    // until the soft/hard clock deadline, rather than imposing a fixed depth 10.
+    // Faster hardware naturally reaches greater depth in the same time budget.
+    // Explicit UCI depth commands still stop at the requested depth.
+    int max_depth = MAX_PLY;
     bool depth_limited = false;
     bool infinite = false;
     int move_time = -1;
