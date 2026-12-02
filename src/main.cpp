@@ -47,7 +47,7 @@ std::mt19937_64 book_rng{std::random_device{}()};
 struct EvalWeights { int pawn_structure = 1000; int king_safety = 1000; int mobility = 0; };
 EvalWeights eval_weights;
 Nnue nnue;
-int nnue_weight = 50;
+int nnue_weight = 0;
 
 // Fathom uses the same A1=0 square indexing as the chess library.
 struct TbPosition { std::uint64_t white, black, kings, queens, rooks, bishops, knights, pawns; unsigned rule50, castling, ep; bool turn; };
@@ -1169,7 +1169,7 @@ int main() {
                       << "option name Syzygy50MoveRule type check default true\n"
                       << "option name EvalWeightsFile type string default <empty>\n"
                       << "option name NNUEFile type string default <empty>\n"
-                      << "option name NNUEWeight type spin default 50 min 0 max 100\n"
+                      << "option name NNUEWeight type spin default 0 min 0 max 100\n"
                       << "uciok\n";
         } else if (line == "isready") {
             std::cout << "readyok\n";
