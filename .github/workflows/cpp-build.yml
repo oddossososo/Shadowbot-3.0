@@ -20,7 +20,50 @@ jobs:
         run: |
           printf 'uci\nisready\nucinewgame\nposition startpos\ngo movetime 500\nsetoption name Hash value 32\nquit\n' | build/shadowbot | tee engine-output.txt
           grep -q '^uciok$' engine-output.txt
-          grep -q '^readyok$' engine-output.txt
+          grep -q '^readyok          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' engine-output.txt
+      - name: NNUE loader and inference smoke test
+        run: |
+          python3 - <<'PY'
+          import struct
+          with open("test.nnue", "wb") as f:
+              f.write(b"SBNNUE1\0")
+              f.write(struct.pack("<II", 768, 32))
+              f.write(bytes(4 * (768 * 32 + 32 + 32 + 1)))
+          PY
+          printf 'uci\nsetoption name NNUEFile value test.nnue\nisready\nposition startpos\ngo depth 2\nquit\n' | build/shadowbot | tee nnue-output.txt
+          grep -q 'Shadowbot NNUE loaded' nnue-output.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?        run: |
+          printf 'uci\nisready\nposition startpos moves g1f3 g8f6 f3g1 f6g8\ngo depth 3\nquit\n' | build/shadowbot | tee repetition-output.txt
+          grep -q '^uciok$' repetition-output.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' repetition-output.txt
+ engine-output.txt
+          grep -q '^option name NNUEFile type string default <empty>          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' engine-output.txt
+      - name: Repetition-history search test
+        run: |
+          printf 'uci\nisready\nposition startpos moves g1f3 g8f6 f3g1 f6g8\ngo depth 3\nquit\n' | build/shadowbot | tee repetition-output.txt
+          grep -q '^uciok$' repetition-output.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' repetition-output.txt
+ engine-output.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' engine-output.txt
+      - name: Repetition-history search test
+        run: |
+          printf 'uci\nisready\nposition startpos moves g1f3 g8f6 f3g1 f6g8\ngo depth 3\nquit\n' | build/shadowbot | tee repetition-output.txt
+          grep -q '^uciok$' repetition-output.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' repetition-output.txt
+ nnue-output.txt
+      - name: Repetition-history search test
+        run: |
+          printf 'uci\nisready\nposition startpos moves g1f3 g8f6 f3g1 f6g8\ngo depth 3\nquit\n' | build/shadowbot | tee repetition-output.txt
+          grep -q '^uciok$' repetition-output.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' repetition-output.txt
+ engine-output.txt
+          grep -q '^option name NNUEFile type string default <empty>          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' engine-output.txt
+      - name: Repetition-history search test
+        run: |
+          printf 'uci\nisready\nposition startpos moves g1f3 g8f6 f3g1 f6g8\ngo depth 3\nquit\n' | build/shadowbot | tee repetition-output.txt
+          grep -q '^uciok$' repetition-output.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' repetition-output.txt
+ engine-output.txt
           grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' engine-output.txt
       - name: Repetition-history search test
         run: |
