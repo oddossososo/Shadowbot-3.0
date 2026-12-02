@@ -181,15 +181,13 @@ def run_shadowbot(board,state):
  global SHADOWBOT_PROCESS
  wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
  winc=int(state.get("winc",0));binc=int(state.get("binc",0))
- # Give the original C++ engine up to 30 seconds for deeper search in
- # long games, while preserving at least one second for move submission.
- # The cap is configurable for lower time controls and constrained hosts.
- remaining_ms = wtime if board.turn == chess.WHITE else btime
- max_think_seconds = max(5, min(45, int(os.environ.get("SHADOWBOT_MAX_THINK_SECONDS", "30"))))
- think_seconds = min(float(max_think_seconds), max(0.05, remaining_ms / 1000.0 - 1.0))
- limit=chess.engine.Limit(time=think_seconds,
-                          white_clock=max(0,wtime/1000),black_clock=max(0,btime/1000),
-                          white_inc=max(0,winc/1000),black_inc=max(0,binc/1000))
+ # Let the C++ engine manage its own soft and hard deadlines from the
+ # actual clocks and increments. This avoids a fixed movetime that could
+ # waste the clock or flag in a long 15+10 game.
+ limit=chess.engine.Limit(white_clock=max(0,wtime/1000),
+                          black_clock=max(0,btime/1000),
+                          white_inc=max(0,winc/1000),
+                          black_inc=max(0,binc/1000))
  with SHADOWBOT_LOCK:
   for attempt in range(2):
    try:
