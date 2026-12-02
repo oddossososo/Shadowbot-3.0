@@ -88,7 +88,7 @@ def get_online_tablebase_move(board):
   # Never wait/retry on a rate limit during a live move; preserve the clock.
   with SYZYGY_HTTP_LOCK:
    response=TABLEBASE_SESSION.get(
-    TABLEBASE_URL,params={"fen":key},timeout=0.35)
+    TABLEBASE_URL,params={"fen":key},timeout=0.25)
    response.raise_for_status()
    data=response.json()
   if data.get("category") not in SYZYGY_VALID_CATEGORIES:
@@ -112,7 +112,7 @@ def get_online_tablebase_move(board):
     SYZYGY_CACHE.pop(min(SYZYGY_CACHE,key=lambda k:SYZYGY_CACHE[k][0]),None)
   return move
  except (requests.RequestException,ValueError,KeyError,TypeError,chess.InvalidMoveError):
-  LOG.info("Online tablebase unavailable within 0.35s; falling back to Shadowbot C++ search")
+  LOG.info("Online tablebase unavailable within 0.25s; falling back to Shadowbot C++ search")
  return None
 
 def _read_cgroup_int(path):
