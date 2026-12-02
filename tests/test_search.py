@@ -27,7 +27,7 @@ def perft_tests(engine):
         raise AssertionError(f"startpos perft mismatch: expected {expected}, got {got}")
     print(f"PASS startpos perft: {got}")
 
-    kiwipete_fen = "r3k2r/p1ppqpb1/bn2pnp1/2pP4/1p2P3/2N2N2/PPQBBPPP/R3K2R w KQkq - 0 1"
+    kiwipete_fen = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
     kiwipete = run_engine(engine, ["uci", f"position fen {kiwipete_fen}",
                                   "perft 1", "perft 2", "perft 3", "quit"])
     got = parse_perft(kiwipete)
