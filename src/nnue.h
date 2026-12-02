@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <fstream>
 #include <string>
+#include "chess.hpp"
 
 namespace shadowbot {
 
@@ -49,16 +50,15 @@ public:
         return true;
     }
 
-    template <typename Board>
-    int evaluate_white(const Board& board) const {
+    int evaluate_white(const chess::Board& board) const {
         if (!loaded_) return 0;
         std::array<float, HIDDEN> hidden = bias1_;
         for (int square = 0; square < 64; ++square) {
-            const auto piece = board.at(typename Board::Square(square));
-            if (piece == Board::Piece::NONE) continue;
+            const auto piece = board.at(chess::Square(square));
+            if (piece == chess::Piece::NONE) continue;
             const int type = static_cast<int>(piece.type());
             if (type < 0 || type > 5) continue;
-            const int color = piece.color() == Board::Color::WHITE ? 0 : 1;
+            const int color = piece.color() == chess::Color::WHITE ? 0 : 1;
             const int oriented_square = color == 0 ? square : (square ^ 56);
             const std::size_t feature =
                 static_cast<std::size_t>((color * 6 + type) * 64 + oriented_square);
