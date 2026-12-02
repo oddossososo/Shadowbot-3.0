@@ -63,7 +63,7 @@ bool load_nnue(const std::string& path) {
     char magic[8]{}; std::uint32_t inputs=0, hidden=0;
     f.read(magic, 8); f.read(reinterpret_cast<char*>(&inputs), 4);
     f.read(reinterpret_cast<char*>(&hidden), 4);
-    if (!f || std::string(magic, 8) != std::string("SBNNUE1\\0", 8) ||
+    if (!f || std::string(magic, 8) != std::string("SBNNUE1\0", 8) ||
         inputs != ShadowNNUE::INPUTS || hidden != ShadowNNUE::HIDDEN) {
         nnue.loaded = false; return false;
     }
@@ -1222,7 +1222,7 @@ int main() {
         } else if(line.rfind("setoption name NNUEFile value ",0)==0) {
             const std::string path=line.substr(std::string("setoption name NNUEFile value ").size());
             const bool ok=shadowbot::load_nnue(path);
-            std::cout << "info string Shadowbot NNUE " << (ok ? "loaded" : "not loaded") << "\\n";
+            std::cout << "info string Shadowbot NNUE " << (ok ? "loaded" : "not loaded") << "\n";
         } else if(line.rfind("setoption name SyzygyPath value ",0)==0) {
             shadowbot::set_syzygy_path(line.substr(std::string("setoption name SyzygyPath value ").size()));
         } else if(line.rfind("setoption name SyzygyProbeLimit value ",0)==0) {
