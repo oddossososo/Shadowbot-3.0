@@ -13,7 +13,8 @@ if any(ord(ch)<33 or ord(ch)>126 for ch in TOKEN):raise SystemExit("LICHESS_TOKE
 ENGINE=os.environ.get("SHADOWBOT_ENGINE_PATH",os.environ.get("MARLIN_ENGINE_PATH","build/shadowbot"))
 BOOK=os.environ.get("SHADOWBOT_BOOK_PATH",os.environ.get("MARLIN_BOOK_PATH","book.bin"))
 SYZYGY_PATH=os.environ.get("SHADOWBOT_SYZYGY_PATH","syzygy")
-SYZYGY_MAX_PIECES=7
+SYZYGY_MAX_PIECES=8
+SYZYGY_VALID_CATEGORIES={"win","cursed-win","draw","blessed-loss","loss"}
 SYZYGY_CACHE_TTL=max(30,int(os.environ.get("SHADOWBOT_SYZYGY_CACHE_TTL","3600")))
 SYZYGY_CACHE={};SYZYGY_CACHE_LOCK=threading.Lock();SYZYGY_HTTP_LOCK=threading.Lock()
 TABLEBASE_URL="https://tablebase.lichess.ovh/standard"
@@ -45,7 +46,8 @@ def iter_json_events(response,stream_name):
   if isinstance(e,dict):yield e
 
 def get_online_tablebase_move(board):
- # Exact Lichess Syzygy results, cached by FEN to avoid repeat API calls.
+ # Fast optional online lookup. The endpoint may return unknown for 8-piece
+ # positions; every timeout, unsupported position, or invalid move falls back.
  if board.occupied.bit_count() > SYZYGY_MAX_PIECES:
   return None
  key=board.fen()
@@ -59,52 +61,36 @@ def get_online_tablebase_move(board):
    except ValueError:
     return None
  try:
-  # Lichess asks API clients to serialize requests and wait a full minute
-  # after HTTP 429. Never fan out tablebase lookups from concurrent games.
+  # Never wait/retry on a rate limit during a live move; preserve the clock.
   with SYZYGY_HTTP_LOCK:
-   response=TABLEBASE_SESSION.get(TABLEBASE_URL,params={"fen":key},timeout=(5,15))
-   if response.status_code==429:
-    LOG.warning("Lichess tablebase API rate-limited Shadowbot; waiting 60 seconds")
-    time.sleep(60)
-    response=TABLEBASE_SESSION.get(TABLEBASE_URL,params={"fen":key},timeout=(5,15))
+   response=TABLEBASE_SESSION.get(
+    TABLEBASE_URL,params={"fen":key},timeout=0.35)
    response.raise_for_status()
    data=response.json()
-  if data.get("category")=="unknown":
+  if data.get("category") not in SYZYGY_VALID_CATEGORIES:
    with SYZYGY_CACHE_LOCK:SYZYGY_CACHE[key]=(now,None)
    return None
-  # The root category is from our side-to-move perspective; each move's
-  # category is from the opponent's perspective after that move.
-  inverse={"win":"loss","syzygy-win":"syzygy-loss","maybe-win":"maybe-loss",
-           "cursed-win":"blessed-loss","draw":"draw",
-           "blessed-loss":"cursed-win","maybe-loss":"maybe-win",
-           "syzygy-loss":"syzygy-win","loss":"win"}
-  root_category=data.get("category","unknown")
-  wanted_category=inverse.get(root_category)
-  candidates=[]
-  for item in data.get("moves",[]):
-   uci=item.get("uci")
-   if not uci or item.get("category")!=wanted_category:continue
-   try:move=chess.Move.from_uci(uci)
-   except ValueError:continue
-   if move in board.legal_moves:candidates.append((item.get("dtz"),move))
-  if not candidates:
+  moves=data.get("moves")
+  if not isinstance(moves,list) or not moves or not isinstance(moves[0],dict):
    with SYZYGY_CACHE_LOCK:SYZYGY_CACHE[key]=(now,None)
    return None
-  if root_category in ("win","syzygy-win","maybe-win","cursed-win"):
-   chosen=min(candidates,key=lambda x:abs(x[0]) if isinstance(x[0],int) else 10**9)
-  elif root_category in ("loss","syzygy-loss","maybe-loss","blessed-loss"):
-   chosen=max(candidates,key=lambda x:abs(x[0]) if isinstance(x[0],int) else -1)
-  else:
-   chosen=candidates[0]
-  move=chosen[1]
+  # Lichess returns its preferred move first. Validate it against the live board.
+  uci=moves[0].get("uci")
+  if not isinstance(uci,str):
+   return None
+  move=chess.Move.from_uci(uci)
+  if move not in board.legal_moves:
+   LOG.warning("Online tablebase returned an illegal move; using C++ search")
+   return None
   with SYZYGY_CACHE_LOCK:
    SYZYGY_CACHE[key]=(now,move.uci())
    if len(SYZYGY_CACHE)>5000:
     SYZYGY_CACHE.pop(min(SYZYGY_CACHE,key=lambda k:SYZYGY_CACHE[k][0]),None)
   return move
  except (requests.RequestException,ValueError,KeyError,TypeError,chess.InvalidMoveError):
-  LOG.warning("Online tablebase lookup failed; falling back to local engine search",exc_info=True)
+  LOG.info("Online tablebase unavailable within 0.35s; falling back to Shadowbot C++ search")
  return None
+
 def _read_cgroup_int(path):
  try:return int(Path(path).read_text().strip())
  except (OSError,ValueError):return None
@@ -224,7 +210,16 @@ def choose(b,state):
  if b.is_checkmate() or b.is_stalemate() or b.is_insufficient_material():
   return None
 
- # 1. Honour the requested e4/e5 start only in the exact initial position.
+ # 1. Try the online tablebase first only when the moving side has safe clock
+ # headroom. The endpoint may not support eight pieces; failures are harmless.
+ remaining_ms=int(state.get("wtime" if b.turn==chess.WHITE else "btime",0) or 0)
+ if b.occupied.bit_count()<=SYZYGY_MAX_PIECES and remaining_ms>2500:
+  tb_move=get_online_tablebase_move(b)
+  if tb_move in legal:
+   LOG.info("Online tablebase move: %s",tb_move.uci())
+   return tb_move
+
+ # 2. Honour the requested e4/e5 start only in the exact initial position.
  if b.turn==chess.WHITE and len(b.move_stack)==0 and b.board_fen()==chess.STARTING_BOARD_FEN:
   move=chess.Move.from_uci("e2e4")
   if move in legal:
@@ -236,14 +231,6 @@ def choose(b,state):
   if move in legal:
    LOG.info("Opening policy selected e5")
    return move
-
- # 2. Remote Lichess tablebases handle six- and seven-piece positions.
- # Five-piece and smaller positions go through the local Fathom-enabled engine.
- if 5 < b.occupied.bit_count() <= SYZYGY_MAX_PIECES:
-  tb_move=get_online_tablebase_move(b)
-  if tb_move in legal:
-   LOG.info("Syzygy exact endgame move: %s",tb_move.uci())
-   return tb_move
 
  # 3. Rebel Polyglot book is used for the first two full moves only.
  # Missing/corrupt book entries fall through cleanly to the search engine.
