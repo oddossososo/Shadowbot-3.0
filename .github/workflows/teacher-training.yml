@@ -1,13 +1,12 @@
 name: Shadowbot 3.0 Stockfish Teacher Training
 
 on:
-  push:
-    paths:
-      - "learning.py"
-      - ".github/workflows/teacher-training.yml"
   workflow_dispatch:
-  schedule:
-    - cron: "30 2 * * *"
+    inputs:
+      activation_code:
+        description: "Enter the exact codeword to activate Idle Mode"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -18,8 +17,9 @@ concurrency:
 
 jobs:
   train:
+    if: ${{ github.event.inputs.activation_code == 'activate idle mode' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 185
+    timeout-minutes: 355
     steps:
       - name: Check out Shadowbot
         uses: actions/checkout@v4
@@ -34,18 +34,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Train for a three-hour window while live bot runs separately
+      - name: Train for five hours and fifty minutes while live bot runs separately
         env:
           LICHESS_USER: OfficalShadowbot
         run: |
           set -euo pipefail
           START=$SECONDS
-          WINDOW=10800
+          WINDOW=21000
           LAST_HASH=""
           TRAINED=0
           STOCKFISH_BIN="$(command -v stockfish)"
           echo "Stockfish teacher: $STOCKFISH_BIN"
-          echo "Training window: 3 hours. The Lichess bot runs in its separate workflow."
+          echo "Training window: 5 hours 50 minutes. The Lichess bot runs in its separate workflow."
 
           while (( SECONDS - START < WINDOW )); do
             echo "Refreshing completed games from Lichess..."
@@ -101,7 +101,7 @@ jobs:
           done
 
           test "$TRAINED" -gt 0
-          echo "Three-hour training window complete. Dataset refresh/training cycles: $TRAINED"
+          echo "Five-hour-fifty-minute training window complete. Dataset refresh/training cycles: $TRAINED"
 
       - name: Publish trained weights to this branch
         run: |
