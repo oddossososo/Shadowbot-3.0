@@ -73,7 +73,7 @@ setoption name NNUEFile value shadowbot.nnue
 setoption name NNUEWeight value 50
 \`\`\`
 
-\`NNUEWeight\` controls the blend from 0 (handcrafted only) to 100 (neural only). The default is 50. Training has to be run separately to produce the binary; the repository does not include untrained placeholder weights. The first version recomputes the sparse feature accumulator for each evaluation; incremental make/unmake accumulator caching and match-based strength validation remain future work. Do not enable it as the default live evaluator until paired-game testing shows a measurable improvement.
+\`NNUEWeight\` controls the blend from 0 (handcrafted only) to 100 (neural only). The default is 0 so the network stays inactive until explicitly enabled and validated. Training has to be run separately to produce the binary; the repository does not include untrained placeholder weights. The first version recomputes the sparse feature accumulator for each evaluation; incremental make/unmake accumulator caching and match-based strength validation remain future work. Do not enable it as the default live evaluator until paired-game testing shows a measurable improvement.
 
 ## Build
 Requires CMake 3.20+ and a C++20 compiler.
