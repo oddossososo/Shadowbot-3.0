@@ -28,6 +28,7 @@ std::chrono::steady_clock::time_point hard_deadline, soft_deadline;
 bool use_deadline = false;
 int move_overhead_ms = 250;
 bool own_book = true;
+int book_depth = 2;
 std::string syzygy_path;
 int syzygy_probe_limit = 7;
 int syzygy_probe_depth = 1;
@@ -1028,7 +1029,7 @@ void go(const std::string& command) {
         return;
     }
 
-    if(own_book&&!depth_limited&&!infinite) {
+    if(own_book&&!depth_limited&&!infinite&&hash_history.size()<=static_cast<std::size_t>(book_depth*2+1)) {
         chess::Move book_move{chess::Move::NO_MOVE};
         if(choose_book_move(board,legal,book_move)) {
             make_move(board, book_move);
@@ -1131,6 +1132,7 @@ int main() {
                       << "option name Hash type spin default 64 min 1 max 1024\n"
                       << "option name OwnBook type check default true\n"
                       << "option name BookFile type string default " << shadowbot::book_file << "\n"
+                      << "option name BookDepth type spin default 2 min 0 max 40\n"
                       << "option name Move Overhead type spin default 250 min 0 max 1000\n"
                       << "option name SyzygyPath type string default <empty>\n"
                       << "option name SyzygyProbeLimit type spin default 7 min 0 max 7\n"
@@ -1143,6 +1145,9 @@ int main() {
         } else if(line.rfind("setoption name OwnBook value ",0)==0) {
             const std::string v=line.substr(std::string("setoption name OwnBook value ").size());
             shadowbot::own_book=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name BookDepth value ",0)==0) {
+            try { shadowbot::book_depth=std::clamp(std::stoi(line.substr(std::string("setoption name BookDepth value ").size())),0,40); }
+            catch(...) { std::cout << "info string invalid BookDepth value\\n"; }
         } else if(line.rfind("setoption name BookFile value ",0)==0) {
             shadowbot::book_file=line.substr(std::string("setoption name BookFile value ").size());
             const bool ok=shadowbot::load_book(shadowbot::book_file);
