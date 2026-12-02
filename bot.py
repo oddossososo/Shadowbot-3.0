@@ -208,7 +208,8 @@ def run_shadowbot(board,state):
      SHADOWBOT_PROCESS=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
      hash_mb=max(16,min(1024,int(HASH_OVERRIDE))) if HASH_OVERRIDE else max(16,min(1024,stockfish_hash_mb()))
      options={"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
-              "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":7,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True,\n              "BookDepth":BOOK_DEPTH}
+              "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":7,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True,
+              "BookDepth":BOOK_DEPTH}
      eval_weights_path=os.environ.get("SHADOWBOT_EVAL_WEIGHTS_PATH","eval-weights.json")
      if Path(eval_weights_path).is_file():
       options["EvalWeightsFile"]=str(Path(eval_weights_path).resolve())
