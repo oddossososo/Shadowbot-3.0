@@ -28,7 +28,7 @@ jobs:
           python3 - <<'PY'
           import struct
           with open("test.nnue", "wb") as f:
-              f.write(b"SBNNUE1\\0")
+              f.write(b"SBNNUE1\0")
               f.write(struct.pack("<II", 768, 32))
               f.write(bytes(4 * (768 * 32 + 32 + 32 + 1)))
           PY
