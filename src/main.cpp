@@ -1024,8 +1024,8 @@ void go(const std::string& command) {
 
     nodes=0; stopped=false; syzygy_wdl_probe_count=0;
     if(legal.size()==1) {
-        std::cout << "info string only one legal move; skipping search\\n";
-        std::cout << "bestmove " << chess::uci::moveToUci(legal[0]) << "\\n";
+        std::cout << "info string only one legal move; skipping search\n";
+        std::cout << "bestmove " << chess::uci::moveToUci(legal[0]) << "\n";
         return;
     }
     chess::Move tb_move{chess::Move::NO_MOVE};
@@ -1120,6 +1120,7 @@ void go(const std::string& command) {
     const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now()-search_start).count();
     std::cout << "info nodes " << nodes << " time " << elapsed
+              << " nps " << (elapsed > 0 ? nodes * 1000 / static_cast<std::uint64_t>(elapsed) : nodes * 1000)
               << " tbhits " << syzygy_wdl_probe_count << "\n";
     std::cout << "info string Syzygy WDL probes " << syzygy_wdl_probe_count << "\n";
     std::cout << "bestmove " << chess::uci::moveToUci(best_move) << "\n";
