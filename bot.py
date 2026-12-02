@@ -210,14 +210,17 @@ def run_shadowbot(board,state):
      options={"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
               "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":7,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True,
               "BookDepth":BOOK_DEPTH}
+     nnue_path=os.environ.get("SHADOWBOT_NNUE_PATH","nnue.bin")
+     if Path(nnue_path).is_file():
+      options["NNUEFile"]=str(Path(nnue_path).resolve())
      eval_weights_path=os.environ.get("SHADOWBOT_EVAL_WEIGHTS_PATH","eval-weights.json")
      if Path(eval_weights_path).is_file():
       options["EvalWeightsFile"]=str(Path(eval_weights_path).resolve())
      supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
      configured={supported[k.lower()]:v for k,v in options.items() if k.lower() in supported}
      if configured:SHADOWBOT_PROCESS.configure(configured)
-     LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Move Overhead=%d ms, book=%s, Syzygy=%s",
-              hash_mb,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH)
+     LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Move Overhead=%d ms, book=%s, Syzygy=%s, NNUE=%s",
+              hash_mb,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH,nnue_path if Path(nnue_path).is_file() else "off")
     result=SHADOWBOT_PROCESS.play(board,limit)
     if result.move is None:raise RuntimeError("Shadowbot returned no move")
     if result.move not in board.legal_moves:raise RuntimeError("Shadowbot returned illegal move "+result.move.uci())
