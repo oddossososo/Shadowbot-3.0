@@ -959,7 +959,7 @@ void set_position(const std::string& command) {
 }
 
 void go(const std::string& command) {
-    int max_depth = MAX_PLY;
+    // Clock-managed games search iteratively up to depth 10. Existing soft/hard\n    // deadlines stop earlier on slower hardware or low clocks; faster hardware\n    // can complete more iterations within the same time budget. Explicit UCI\n    // depth commands continue to honour their requested depth.\n    int max_depth = 10;
     bool depth_limited = false;
     bool infinite = false;
     int move_time = -1;
