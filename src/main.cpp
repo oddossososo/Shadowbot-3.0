@@ -46,6 +46,57 @@ std::mt19937_64 book_rng{std::random_device{}()};
 struct EvalWeights { int pawn_structure = 1000; int king_safety = 1000; int mobility = 0; };
 EvalWeights eval_weights;
 
+// Original Shadowbot NNUE: 768 side-to-move-relative piece-square inputs,
+// 32 ReLU hidden units, one tanh output. Loaded only from a validated file.
+struct ShadowNNUE {
+    static constexpr std::uint32_t INPUTS = 768, HIDDEN = 32;
+    bool loaded = false;
+    std::array<float, INPUTS * HIDDEN> w1{};
+    std::array<float, HIDDEN> b1{};
+    std::array<float, HIDDEN> w2{};
+    float b2 = 0.0F;
+} nnue;
+
+bool load_nnue(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) { nnue.loaded = false; return false; }
+    char magic[8]{}; std::uint32_t inputs=0, hidden=0;
+    f.read(magic, 8); f.read(reinterpret_cast<char*>(&inputs), 4);
+    f.read(reinterpret_cast<char*>(&hidden), 4);
+    if (!f || std::string(magic, 8) != std::string("SBNNUE1\\0", 8) ||
+        inputs != ShadowNNUE::INPUTS || hidden != ShadowNNUE::HIDDEN) {
+        nnue.loaded = false; return false;
+    }
+    f.read(reinterpret_cast<char*>(nnue.w1.data()), sizeof(nnue.w1));
+    f.read(reinterpret_cast<char*>(nnue.b1.data()), sizeof(nnue.b1));
+    f.read(reinterpret_cast<char*>(nnue.w2.data()), sizeof(nnue.w2));
+    f.read(reinterpret_cast<char*>(&nnue.b2), sizeof(nnue.b2));
+    if (!f || f.peek() != std::char_traits<char>::eof()) { nnue.loaded=false; return false; }
+    nnue.loaded = true;
+    return true;
+}
+
+int evaluate_nnue(const chess::Board& b) {
+    std::array<float, ShadowNNUE::HIDDEN> hidden = nnue.b1;
+    const bool flip = b.sideToMove() == chess::Color::BLACK;
+    for (int sq=0; sq<64; ++sq) {
+        const chess::Piece piece=b.at(chess::Square(sq));
+        if (piece==chess::Piece::NONE) continue;
+        const int relative_color = piece.color()==b.sideToMove()?0:6;
+        const int feature=(relative_color+static_cast<int>(piece.type()))*64 +
+                          (sq ^ (flip ? 56 : 0));
+        const std::size_t offset=static_cast<std::size_t>(feature)*ShadowNNUE::HIDDEN;
+        for (std::size_t h=0; h<ShadowNNUE::HIDDEN; ++h)
+            hidden[h]+=nnue.w1[offset+h];
+    }
+    float output=nnue.b2;
+    for (std::size_t h=0; h<ShadowNNUE::HIDDEN; ++h)
+        output += std::max(0.0F,hidden[h])*nnue.w2[h];
+    const float bounded=std::tanh(output);
+    return static_cast<int>(std::lround(bounded*1200.0F));
+}
+
+
 // Fathom uses the same A1=0 square indexing as the chess library.
 struct TbPosition { std::uint64_t white, black, kings, queens, rooks, bishops, knights, pawns; unsigned rule50, castling, ep; bool turn; };
 TbPosition to_tb_position(const chess::Board& b, bool apply_rule50) {
@@ -680,7 +731,13 @@ int evaluate(const chess::Board& b) {
     score += pawn_structure_score * eval_weights.pawn_structure / 1000;
     score += king_safety_score * eval_weights.king_safety / 1000;
     score += mobility_score * eval_weights.mobility;
-    return b.sideToMove() == chess::Color::WHITE ? score : -score;
+    const int handcrafted = b.sideToMove() == chess::Color::WHITE ? score : -score;
+    if (nnue.loaded) {
+        // Conservative blend while the network is trained from teacher data.
+        const int learned = evaluate_nnue(b);
+        return (handcrafted + learned) / 2;
+    }
+    return handcrafted;
 }
 
 void set_eval_weights_file(const std::string& path) {
@@ -1162,6 +1219,10 @@ int main() {
             std::cout<<"info string Polyglot book "<<(ok?"loaded":"not loaded")<<"\n";
         } else if(line.rfind("setoption name EvalWeightsFile value ",0)==0) {
             shadowbot::set_eval_weights_file(line.substr(std::string("setoption name EvalWeightsFile value ").size()));
+        } else if(line.rfind("setoption name NNUEFile value ",0)==0) {
+            const std::string path=line.substr(std::string("setoption name NNUEFile value ").size());
+            const bool ok=shadowbot::load_nnue(path);
+            std::cout << "info string Shadowbot NNUE " << (ok ? "loaded" : "not loaded") << "\\n";
         } else if(line.rfind("setoption name SyzygyPath value ",0)==0) {
             shadowbot::set_syzygy_path(line.substr(std::string("setoption name SyzygyPath value ").size()));
         } else if(line.rfind("setoption name SyzygyProbeLimit value ",0)==0) {
