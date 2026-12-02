@@ -275,6 +275,69 @@ def parse(fen,moves):
  b=chess.Board() if fen in ("","startpos") else chess.Board(fen)
  for u in moves.split():b.push_uci(u)
  return b
+# Fun Lichess chat commands. These only send chat messages; they never affect move selection.
+import random
+
+FUN_QUOTES = [
+ "Every grandmaster was once a beginner who kept playing.",
+ "The best move is the one you can explain.",
+ "A quiet move can make the loudest statement.",
+ "Chess is 99% tactics... and 1% finding them."
+]
+FUN_FORTUNES = [
+ "Your future contains a fork. Hopefully not a dinner fork.",
+ "A brilliant combination is approaching. Keep your king safe.",
+ "Beware the free pawn. It may have expensive consequences.",
+ "Today is a good day to castle."
+]
+FUN_EVENTS = [
+ "MINI-GAME: Name a piece. Shadowbot will defend it!",
+ "CHESS FACT: Knights are the only pieces that can jump over others.",
+ "PARTY MODE: *Shadowbot does a victory dance* \\o/",
+ "TACTIC TIME: Can you spot a fork in your next game?"
+]
+FUN_ROASTS = [
+ "That move was so mysterious even the analysis board asked for a hint. 😄",
+ "Your pieces are playing hide-and-seek. I found the king!",
+ "Nice try! Even my pawns are feeling confident."
+]
+FUN_COMPLIMENTS = [
+ "Your patience over the board is impressive!",
+ "You are building good chess instincts. Keep it up!",
+ "That was a thoughtful move. Respect!"
+]
+
+def chat_command(gid, username, message):
+    """Respond to supported slash commands in the Lichess game chat."""
+    command = message.strip().split()[0].lower() if message.strip() else ""
+    if not command.startswith("/"):
+        return
+    replies = {
+        "/shadow": f"I'm Shadowbot 3.0 — an independent C++ chess engine. Ready to play, {username}!",
+        "/power": "POWER STATUS: C++ search engine online | opening book enabled | Syzygy endgames enabled when available.",
+        "/roast": random.choice(FUN_ROASTS),
+        "/compliment": random.choice(FUN_COMPLIMENTS),
+        "/fortune": random.choice(FUN_FORTUNES),
+        "/challenge": f"Friendly challenge, {username}! Try to beat me with your best chess. ♟️",
+        "/dance": "  \\o/   \n   |    \n  / \\   SHADOWBOT DANCE MODE!",
+        "/quote": random.choice(FUN_QUOTES),
+        "/evolve": "✨ EVOLUTION ANIMATION ✨  Shadowbot 3.0 -> Shadowbot 3.1 -> ???  (just for fun; no engine settings changed)",
+        "/havefun": random.choice(FUN_EVENTS + FUN_ROASTS + FUN_QUOTES),
+    }
+    if command == "/help":
+        reply = (f"Welcome to the Shadow Dojos {username}!\n"
+                 "Fun commands: /shadow /power /roast /compliment /fortune /challenge "
+                 "/dance /quote /evolve /havefun\n"
+                 "Use /help any time to see this list.")
+    else:
+        reply = replies.get(command)
+    if reply:
+        try:
+            post(f"/api/bot/game/{gid}/chat", data={"room": "player", "text": reply})
+            LOG.info("Chat command %s answered for %s in game %s", command, username, gid)
+        except Exception:
+            LOG.exception("Could not send chat command reply: game=%s command=%s", gid, command)
+
 def game(gid,botid):
  with LOCK:
   if gid in ACTIVE:
@@ -290,6 +353,13 @@ def game(gid,botid):
    fen="startpos";color=None;last=-1;training_positions=[]
    for e in iter_json_events(r,f"game {gid}"):
     event_type=e.get("type")
+    if event_type=="chatLine":
+     chat=(e.get("room") or "")
+     username=(e.get("username") or "").strip()
+     message=(e.get("text") or "")
+     if username and username.casefold()!=botid.casefold() and chat in ("player","spectator"):
+      chat_command(gid,username,message)
+     continue
     if event_type=="gameFull":
      fen=e.get("initialFen","startpos")
      w=(e.get("white") or {}).get("id","").lower()
