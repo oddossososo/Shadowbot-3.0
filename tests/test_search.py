@@ -29,7 +29,7 @@ def perft_tests(engine):
 
     kiwipete_fen = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
     kiwipete = run_engine(engine, ["uci", f"position fen {kiwipete_fen}",
-                                  "perft 1", "perft 2", "perft 3", "quit"])
+                                  "perft 1", "perft 2", "perft 3", "perft 4", "quit"])
     got = parse_perft(kiwipete)
     expected = {1: 48, 2: 2039, 3: 97862, 4: 4085603}
     if got != expected:
