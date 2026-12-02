@@ -22,7 +22,7 @@ add_executable(shadowbot src/main.cpp)
 target_include_directories(shadowbot PRIVATE ${chess_library_SOURCE_DIR}/include)
 target_link_libraries(shadowbot PRIVATE fathom)
 target_compile_options(shadowbot PRIVATE
-    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -O3 -march=native -flto>
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -O3 -mtune=native -flto>
 )
 target_link_options(shadowbot PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-flto>)
 enable_testing()
