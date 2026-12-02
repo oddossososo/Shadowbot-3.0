@@ -1008,9 +1008,10 @@ void go(const std::string& command) {
         const int increment=board.sideToMove()==chess::Color::WHITE?winc:binc;
         if(remaining>=0) {
             const int usable=std::max(1,remaining-move_overhead_ms);
-            const int allocation=std::clamp(remaining/30+increment*3/4,10,std::max(10,usable/4));
-            soft_budget=std::max(1,allocation*3/5);
-            hard_budget=std::min(usable,std::max(soft_budget,std::min(allocation*3/2,usable*2/5)));
+            const int soft=std::max(1,remaining/30+increment*7/10);
+            const int hard=std::max(soft,std::min(remaining/4,soft*5/2));
+            soft_budget=std::min(usable,soft);
+            hard_budget=std::min(usable,std::max(soft_budget,hard));
         }
     }
 
@@ -1022,6 +1023,11 @@ void go(const std::string& command) {
     }
 
     nodes=0; stopped=false; syzygy_wdl_probe_count=0;
+    if(legal.size()==1) {
+        std::cout << "info string only one legal move; skipping search\\n";
+        std::cout << "bestmove " << chess::uci::moveToUci(legal[0]) << "\\n";
+        return;
+    }
     chess::Move tb_move{chess::Move::NO_MOVE};
     if (probe_syzygy_root(board, legal, tb_move)) {
         std::cout << "info string Syzygy root DTZ move\n";
@@ -1053,7 +1059,7 @@ void go(const std::string& command) {
         soft_deadline=search_start+std::chrono::milliseconds(soft_budget);
     }
     for(int depth=1;depth<=max_depth&&!stopped;++depth) {
-        if(use_deadline&&depth>1&&std::chrono::steady_clock::now()>=soft_deadline) break;
+        if(use_deadline&&depth>1&&std::chrono::steady_clock::now()>=search_start+(soft_deadline-search_start)/2) break;
         int window = depth >= 4 ? 25 : INF;
         int alpha = depth >= 4 ? std::max(-INF, previous_score - window) : -INF;
         int beta = depth >= 4 ? std::min(INF, previous_score + window) : INF;
@@ -1123,6 +1129,7 @@ void go(const std::string& command) {
 
 int main() {
     shadowbot::resize_hash(64);
+    shadowbot::hash_history.reserve(512);
     shadowbot::load_book(shadowbot::book_file);
     shadowbot::hash_history.push_back(shadowbot::board.hash());
     std::string line;
