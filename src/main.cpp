@@ -29,7 +29,7 @@ bool use_deadline = false;
 int move_overhead_ms = 250;
 bool own_book = true;
 std::string syzygy_path;
-int syzygy_probe_limit = 5;
+int syzygy_probe_limit = 7;
 int syzygy_probe_depth = 1;
 bool syzygy_50_move_rule = true;
 bool syzygy_initialized = false;
@@ -58,11 +58,12 @@ TbPosition to_tb_position(const chess::Board& b, bool apply_rule50) {
 }
 bool syzygy_can_probe(const chess::Board& b) {
  if(!syzygy_initialized||syzygy_probe_limit<=0||TB_LARGEST==0) return false;
+ if(b.castlingRights().hashIndex()!=0) return false;
  const unsigned count=b.occ().count(); return count<=static_cast<unsigned>(syzygy_probe_limit)&&count<=TB_LARGEST;
 }
 bool probe_syzygy_wdl(const chess::Board& b,int depth,int ply,int& score) {
  if(!syzygy_can_probe(b)||depth<syzygy_probe_depth) return false;
- if(syzygy_50_move_rule&&b.halfMoveClock()!=0) return false;
+ if(b.halfMoveClock()!=0||b.castlingRights().hashIndex()!=0) return false;
  const auto p=to_tb_position(b,false);
  const unsigned r=tb_probe_wdl(p.white,p.black,p.kings,p.queens,p.rooks,p.bishops,p.knights,p.pawns,0,p.castling,p.ep,p.turn);
  if(r==TB_RESULT_FAILED) return false;
@@ -76,6 +77,7 @@ bool probe_syzygy_root(const chess::Board& b,const chess::Movelist& legal,chess:
  const auto p=to_tb_position(b,syzygy_50_move_rule);
  const unsigned r=tb_probe_root(p.white,p.black,p.kings,p.queens,p.rooks,p.bishops,p.knights,p.pawns,p.rule50,p.castling,p.ep,p.turn,nullptr);
  if(r==TB_RESULT_FAILED||r==TB_RESULT_CHECKMATE||r==TB_RESULT_STALEMATE) return false;
+ ++syzygy_wdl_probe_count;
  const int from=TB_GET_FROM(r),to=TB_GET_TO(r),promotion=TB_GET_PROMOTES(r); const bool ep=TB_GET_EP(r)!=0;
  for(const auto& m:legal) {
   if(m.from().index()!=from||m.to().index()!=to||(m.typeOf()==chess::Move::ENPASSANT)!=ep) continue;
@@ -1019,6 +1021,7 @@ void go(const std::string& command) {
         return;
     }
 
+    nodes=0; stopped=false; syzygy_wdl_probe_count=0;
     chess::Move tb_move{chess::Move::NO_MOVE};
     if (probe_syzygy_root(board, legal, tb_move)) {
         std::cout << "info string Syzygy root DTZ move\n";
@@ -1042,7 +1045,6 @@ void go(const std::string& command) {
     }
     chess::Move best_move=legal[0];
     int previous_score=0;
-    nodes=0; stopped=false; syzygy_wdl_probe_count=0;
     age_history();
     use_deadline=hard_budget>=0&&!infinite;
     const auto search_start=std::chrono::steady_clock::now();
@@ -1106,12 +1108,13 @@ void go(const std::string& command) {
             tt_store(board.hash(), depth, iteration_score, 0, TT_EXACT, best_move);
             previous_score = iteration_score;
             std::cout << "info depth " << depth << " score cp " << iteration_score
-                      << " nodes " << nodes << "\n";
+                      << " nodes " << nodes << " tbhits " << syzygy_wdl_probe_count << "\n";
         }
     }
     const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now()-search_start).count();
-    std::cout << "info nodes " << nodes << " time " << elapsed << "\n";
+    std::cout << "info nodes " << nodes << " time " << elapsed
+              << " tbhits " << syzygy_wdl_probe_count << "\n";
     std::cout << "info string Syzygy WDL probes " << syzygy_wdl_probe_count << "\n";
     std::cout << "bestmove " << chess::uci::moveToUci(best_move) << "\n";
     use_deadline = false;
@@ -1131,7 +1134,7 @@ int main() {
                       << "option name BookFile type string default " << shadowbot::book_file << "\n"
                       << "option name Move Overhead type spin default 250 min 0 max 1000\n"
                       << "option name SyzygyPath type string default <empty>\n"
-                      << "option name SyzygyProbeLimit type spin default 5 min 0 max 7\n"
+                      << "option name SyzygyProbeLimit type spin default 7 min 0 max 7\n"
                       << "option name SyzygyProbeDepth type spin default 1 min 1 max 100\n"
                       << "option name Syzygy50MoveRule type check default true\n"
                       << "option name EvalWeightsFile type string default <empty>\n"
