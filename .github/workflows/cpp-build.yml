@@ -24,6 +24,8 @@ jobs:
           grep -q '^uciok$' engine-output.txt
           grep -q '^readyok$' engine-output.txt
           grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' engine-output.txt
+      - name: Perft, tactical, NNUE, and benchmark regressions
+        run: python tests/test_search.py --engine build/shadowbot
       - name: Repetition-history search test
         run: |
           printf 'uci\nisready\nposition startpos moves g1f3 g8f6 f3g1 f6g8\ngo depth 3\nquit\n' | build/shadowbot | tee repetition-output.txt
