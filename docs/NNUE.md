@@ -25,7 +25,7 @@ setoption name NNUEFile value /path/to/shadowbot.nnue
 setoption name NNUEWeight value 50
 \`\`\`
 
-The weight is a blend percentage: 0 uses only the handcrafted evaluator, 100 uses only the neural output. The default 50 keeps both active. If no valid network is loaded, Shadowbot automatically keeps using its existing evaluator.
+The weight is a blend percentage: 0 uses only the handcrafted evaluator, 100 uses only the neural output. The default 0 keeps the existing evaluator fully active until match tests validate the trained net. If no valid network is loaded, Shadowbot automatically keeps using its existing evaluator.
 
 ## Format and limitations
 
