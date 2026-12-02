@@ -774,31 +774,34 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     // lower bound, so it is safe only at non-PV nodes with material to move.
     // Disable in check, near the horizon, and in pawn-only/minor-poor endings
     // where zugzwang is common. Verify deep cutoffs to reduce zugzwang risk.
-    int non_pawn_material = 0;
-    for (int sq = 0; sq < 64; ++sq) {
-        const chess::Piece piece = b.at(chess::Square(sq));
-        if (piece == chess::Piece::NONE || piece.type() == chess::PieceType::PAWN ||
-            piece.type() == chess::PieceType::KING) continue;
-        non_pawn_material += VALUES[static_cast<int>(piece.type())];
-    }
-    if (!pv_node && !in_check && depth >= 3 && non_pawn_material > 0 &&
-        static_eval >= beta) {
-        // R=2 normally, R=3 in deeper nodes. Do not null-prune pawn-only
-        // endings; they are especially vulnerable to zugzwang.
-        const int reduction = depth >= 6 ? 3 : 2;
-        b.makeNullMove();
-        const int null_score = -search(b, depth - 1 - reduction,
-                                       -beta, -beta + 1, ply + 1, false);
-        b.unmakeNullMove();
-        if (stopped) return 0;
-        if (null_score >= beta) {
-            // A null fail-high is only a lower bound. Return beta rather than
-            // a speculative mate score, and verify deeper cutoffs.
-            if (depth < 6) return beta;
-            const int verify = search(b, depth - 1 - reduction,
-                                      beta - 1, beta, ply, false);
+    // Only scan the board for non-pawn material when null-move pruning
+    // could actually fire. This avoids a full 64-square pass at most nodes.
+    if (!pv_node && !in_check && depth >= 3 && static_eval >= beta) {
+        int non_pawn_material = 0;
+        for (int sq = 0; sq < 64; ++sq) {
+            const chess::Piece piece = b.at(chess::Square(sq));
+            if (piece == chess::Piece::NONE || piece.type() == chess::PieceType::PAWN ||
+                piece.type() == chess::PieceType::KING) continue;
+            non_pawn_material += VALUES[static_cast<int>(piece.type())];
+        }
+        if (non_pawn_material > 0) {
+            // R=2 normally, R=3 in deeper nodes. Do not null-prune pawn-only
+            // endings; they are especially vulnerable to zugzwang.
+            const int reduction = depth >= 6 ? 3 : 2;
+            b.makeNullMove();
+            const int null_score = -search(b, depth - 1 - reduction,
+                                           -beta, -beta + 1, ply + 1, false);
+            b.unmakeNullMove();
             if (stopped) return 0;
-            if (verify >= beta) return beta;
+            if (null_score >= beta) {
+                // A null fail-high is only a lower bound. Return beta rather than
+                // a speculative mate score, and verify deeper cutoffs.
+                if (depth < 6) return beta;
+                const int verify = search(b, depth - 1 - reduction,
+                                          beta - 1, beta, ply, false);
+                if (stopped) return 0;
+                if (verify >= beta) return beta;
+            }
         }
     }
 
@@ -1050,7 +1053,6 @@ void go(const std::string& command) {
                 if (time_up(true)) break;
                 previous_moves[0] = move;
                 make_move(board, move);
-                const int hanging_penalty = free_piece_hanging_penalty(board);
                 int score;
                 if (best == -INF) {
                     score = -search(board, depth - 1, -beta, -a, 1, true);
@@ -1061,7 +1063,6 @@ void go(const std::string& command) {
                 }
                 unmake_move(board, move);
                 if (stopped) break;
-                score -= hanging_penalty;
                 if (score > best) {
                     best = score;
                     iteration_best = move;
