@@ -1,12 +1,12 @@
 name: Shadowbot 3.0 Stockfish Teacher Training
 
 on:
+  schedule:
+    # 8:40 am Adelaide during daylight saving (UTC+10:30).
+    - cron: "10 22 * * 0-4"
+    # 8:40 am Adelaide during standard time (UTC+9:30).
+    - cron: "10 23 * * 0-4"
   workflow_dispatch:
-    inputs:
-      activation_code:
-        description: "Enter the exact codeword to activate Idle Mode"
-        required: true
-        type: string
 
 permissions:
   contents: write
@@ -16,8 +16,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  schedule-check:
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+    steps:
+      - name: Confirm this is the 8:40 am Adelaide weekday run
+        id: check
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          now = datetime.now(ZoneInfo("Australia/Adelaide"))
+          # GitHub scheduled jobs can be queued briefly; allow the first
+          # 20 minutes after 8:40, while rejecting the alternate DST cron.
+          valid = now.weekday() < 5 and now.hour == 8 and 40 <= now.minute < 60
+          print(f"should_run={'true' if valid else 'false'}")
+          print(f"Adelaide local time: {now.isoformat()}")
+          PY
+
   train:
-    if: ${{ github.event.inputs.activation_code == 'activate idle mode' }}
+    needs: schedule-check
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.schedule-check.outputs.should_run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
