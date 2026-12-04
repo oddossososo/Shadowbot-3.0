@@ -19,6 +19,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
+      - name: Check out matching bot source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
       - name: Download verified Shadowbot runtime
         uses: actions/download-artifact@v4
         with:
@@ -44,13 +49,6 @@ jobs:
           test -s book.bin
           test -x build/shadowbot
           test -d syzygy
-
-      # The artifact contains only the built runtime, not requirements.txt.
-      # Check out the matching source so setup-python's pip cache can find it.
-      - name: Check out matching bot source
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
 
       - uses: actions/setup-python@v5
         with:
