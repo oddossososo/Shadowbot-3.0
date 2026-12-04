@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 #include "chess.hpp"
+#include "nnue.h"
 #include "polyglot_random.h"
 #include "tbprobe.h"
 
@@ -45,6 +46,8 @@ std::mt19937_64 book_rng{std::random_device{}()};
 
 struct EvalWeights { int pawn_structure = 1000; int king_safety = 1000; int mobility = 0; };
 EvalWeights eval_weights;
+Nnue nnue;
+int nnue_weight = 0;
 
 // Fathom uses the same A1=0 square indexing as the chess library.
 struct TbPosition { std::uint64_t white, black, kings, queens, rooks, bishops, knights, pawns; unsigned rule50, castling, ep; bool turn; };
@@ -680,6 +683,12 @@ int evaluate(const chess::Board& b) {
     score += pawn_structure_score * eval_weights.pawn_structure / 1000;
     score += king_safety_score * eval_weights.king_safety / 1000;
     score += mobility_score * eval_weights.mobility;
+    // Blend the independently trained Shadowbot NNUE with the established
+    // handcrafted evaluator. Without a valid net, evaluation is unchanged.
+    if (nnue.loaded() && nnue_weight > 0) {
+        const int neural_score = nnue.evaluate_white(b);
+        score = (score * (100 - nnue_weight) + neural_score * nnue_weight) / 100;
+    }
     return b.sideToMove() == chess::Color::WHITE ? score : -score;
 }
 
@@ -713,6 +722,18 @@ void set_eval_weights_file(const std::string& path) {
     std::cout << "info string evaluation weights loaded: pawn="
               << loaded.pawn_structure << " king=" << loaded.king_safety
               << " mobility=" << loaded.mobility << "\n";
+}
+
+void set_nnue_file(const std::string& path) {
+    if (path.empty() || path == "<empty>") {
+        nnue = Nnue{};
+        std::cout << "info string Shadowbot NNUE disabled; handcrafted evaluation active\n";
+        return;
+    }
+    if (nnue.load(path))
+        std::cout << "info string original Shadowbot NNUE loaded: " << path << "\n";
+    else
+        std::cout << "info string Shadowbot NNUE load failed; previous evaluator retained\n";
 }
 
 inline bool time_up(bool force_check=false) {
@@ -1147,6 +1168,8 @@ int main() {
                       << "option name SyzygyProbeDepth type spin default 1 min 1 max 100\n"
                       << "option name Syzygy50MoveRule type check default true\n"
                       << "option name EvalWeightsFile type string default <empty>\n"
+                      << "option name NNUEFile type string default <empty>\n"
+                      << "option name NNUEWeight type spin default 0 min 0 max 100\n"
                       << "uciok\n";
         } else if (line == "isready") {
             std::cout << "readyok\n";
@@ -1162,6 +1185,11 @@ int main() {
             std::cout<<"info string Polyglot book "<<(ok?"loaded":"not loaded")<<"\n";
         } else if(line.rfind("setoption name EvalWeightsFile value ",0)==0) {
             shadowbot::set_eval_weights_file(line.substr(std::string("setoption name EvalWeightsFile value ").size()));
+        } else if(line.rfind("setoption name NNUEFile value ",0)==0) {
+            shadowbot::set_nnue_file(line.substr(std::string("setoption name NNUEFile value ").size()));
+        } else if(line.rfind("setoption name NNUEWeight value ",0)==0) {
+            try { shadowbot::nnue_weight=std::clamp(std::stoi(line.substr(std::string("setoption name NNUEWeight value ").size())),0,100); }
+            catch(...) { std::cout << "info string invalid NNUEWeight value\n"; }
         } else if(line.rfind("setoption name SyzygyPath value ",0)==0) {
             shadowbot::set_syzygy_path(line.substr(std::string("setoption name SyzygyPath value ").size()));
         } else if(line.rfind("setoption name SyzygyProbeLimit value ",0)==0) {

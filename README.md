@@ -13,13 +13,13 @@ Shadowbot is an original chess-engine project built from the ground up. The goal
 ## Planned architecture
 - Core: board representation, FEN, attacks, legal move generation, make/unmake.
 - Search: iterative deepening, negamax alpha-beta, quiescence, transposition table, move ordering, and selective search.
-- Evaluation: material, piece-square terms, pawn structure, king safety, mobility, and eventually a Shadowbot-trained neural evaluator.
+- Evaluation: handcrafted terms plus an optional original Shadowbot-trained neural evaluator.
 - Protocol: UCI for compatibility with chess GUIs and tournament tools.
 - Build targets: native C++ first; WebAssembly after the core is stable.
 - Testing: perft, tactical suites, fixed-position tests, and statistically meaningful match testing.
 
 ## Status
-Shadowbot currently uses the pinned chess-library dependency for legal move generation and board operations, with original C++ evaluation and search code. The search now includes iterative deepening up to 64 plies, PVS, aspiration windows, basic check extensions, quiescence, a configurable 1–1024 MB transposition table (64 MB default), twofold search repetition detection, 50-move and insufficient-material draw handling, and clock-managed move budgeting. Evaluation remains material plus simple piece-square terms. This is an early development engine; no playing strength rating has been measured yet.
+Shadowbot currently uses the pinned chess-library dependency for legal move generation and board operations, with original C++ evaluation and search code. The search now includes iterative deepening up to 64 plies, PVS, aspiration windows, basic check extensions, quiescence, a configurable 1–1024 MB transposition table (64 MB default), twofold search repetition detection, 50-move and insufficient-material draw handling, and clock-managed move budgeting. Evaluation combines material, positional terms, and an optional Shadowbot-specific 768-32-1 neural evaluator. The NNUE-style evaluator is disabled until a trained network is supplied; no playing strength rating has been measured yet.
 
 See the [persistent VPS hosting and GitHub Actions deployment guide](docs/VPS_DEPLOYMENT.md), the [original-engine roadmap toward 2500 Elo](docs/ROADMAP_2500.md), [general roadmap](docs/ROADMAP.md), and [Lichess bot setup](docs/LICHESS_BOT.md).
 
@@ -47,6 +47,33 @@ python learning.py train-teacher \
 ```
 
 Commit or otherwise provide the resulting `eval-weights.json` to the Actions runtime to load it into Shadowbot's original C++ evaluator through its `EvalWeightsFile` UCI option. The trainer also writes `teacher-training.json` for inspection. The current fitted terms are pawn structure, king safety, and piece mobility; training quality depends on the PGN sample and teacher depth.
+
+
+## Original Shadowbot neural evaluation (NNUE-style)
+
+Shadowbot now has its own small neural evaluator and offline teacher trainer. It is independently implemented and uses a separate \`SBNNUE1\` binary format; it cannot load Stockfish \`.nnue\` files. The first version uses 768 piece-square features, 32 clipped-ReLU hidden units, and one centipawn output. It blends with the existing handcrafted evaluation, preserving the old evaluator when no network is loaded.
+
+Build the engine, then train from completed PGNs with an offline UCI teacher:
+
+\`\`\`sh
+python -m pip install -r requirements.txt
+python tools/train_nnue.py \\
+  --pgn teacher-games.pgn \\
+  --teacher-engine /usr/games/stockfish \\
+  --depth 10 \\
+  --max-positions 5000 \\
+  --epochs 80 \\
+  --output shadowbot.nnue
+\`\`\`
+
+Load it through UCI (the teacher is not used during live games):
+
+\`\`\`text
+setoption name NNUEFile value shadowbot.nnue
+setoption name NNUEWeight value 50
+\`\`\`
+
+\`NNUEWeight\` controls the blend from 0 (handcrafted only) to 100 (neural only). The default is 0 so the network stays inactive until explicitly enabled and validated. Training has to be run separately to produce the binary; the repository does not include untrained placeholder weights. The first version recomputes the sparse feature accumulator for each evaluation; incremental make/unmake accumulator caching and match-based strength validation remain future work. Do not enable it as the default live evaluator until paired-game testing shows a measurable improvement.
 
 ## Build
 Requires CMake 3.20+ and a C++20 compiler.

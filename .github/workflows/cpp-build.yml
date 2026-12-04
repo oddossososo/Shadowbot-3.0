@@ -11,7 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y cmake g++
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ python3-pip
+      - name: Install Python test dependencies
+        run: python -m pip install -r requirements.txt
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Compile
@@ -22,8 +24,13 @@ jobs:
           grep -q '^uciok$' engine-output.txt
           grep -q '^readyok$' engine-output.txt
           grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' engine-output.txt
+      - name: Perft, tactical, NNUE, and benchmark regressions
+        run: python tests/test_search.py --engine build/shadowbot
       - name: Repetition-history search test
         run: |
           printf 'uci\nisready\nposition startpos moves g1f3 g8f6 f3g1 f6g8\ngo depth 3\nquit\n' | build/shadowbot | tee repetition-output.txt
           grep -q '^uciok$' repetition-output.txt
           grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' repetition-output.txt
+
+      - name: Compile NNUE trainer
+        run: python -m py_compile tools/train_nnue.py
