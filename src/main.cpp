@@ -1008,10 +1008,12 @@ void go(const std::string& command) {
         const int increment=board.sideToMove()==chess::Color::WHITE?winc:binc;
         if(remaining>=0) {
             const int usable=std::max(1,remaining-move_overhead_ms);
+            // Keep normal moves responsive even in very long games.
+            // Never spend a full minute just because the player has a large clock.
             const int soft=std::max(1,remaining/30+increment*7/10);
             const int hard=std::max(soft,std::min(remaining/4,soft*5/2));
-            soft_budget=std::min(usable,soft);
-            hard_budget=std::min(usable,std::max(soft_budget,hard));
+            soft_budget=std::min(usable,std::min(2500,soft));
+            hard_budget=std::min(usable,std::min(5000,std::max(soft_budget,hard)));
         }
     }
 
@@ -1059,7 +1061,7 @@ void go(const std::string& command) {
         soft_deadline=search_start+std::chrono::milliseconds(soft_budget);
     }
     for(int depth=1;depth<=max_depth&&!stopped;++depth) {
-        if(use_deadline&&depth>1&&std::chrono::steady_clock::now()>=search_start+(soft_deadline-search_start)/2) break;
+        if(use_deadline&&depth>1&&std::chrono::steady_clock::now()>=soft_deadline) break;
         int window = depth >= 4 ? 25 : INF;
         int alpha = depth >= 4 ? std::max(-INF, previous_score - window) : -INF;
         int beta = depth >= 4 ? std::min(INF, previous_score + window) : INF;
