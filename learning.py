@@ -223,8 +223,8 @@ def _teacher_features(board):
         if piece.piece_type == chess.KNIGHT and 3 <= relative_rank <= 5:
             own_pawns = board.pieces(chess.PAWN, piece.color)
             enemy_pawns = board.pieces(chess.PAWN, not piece.color)
-            supported = bool(board.attackers(not piece.color, square) & own_pawns)
-            challenged = bool(board.attackers(piece.color, square) & enemy_pawns)
+            supported = bool(board.attackers(piece.color, square) & own_pawns)
+            challenged = bool(board.attackers(not piece.color, square) & enemy_pawns)
             if supported and not challenged:
                 knight_outpost += sign * 18
 
@@ -321,7 +321,7 @@ def _solve_linear_system(matrix, vector):
             raise ValueError("Not enough varied teacher positions to fit evaluation weights")
         a[col], a[pivot] = a[pivot], a[col]
         divisor = a[col][col]
-        for j in range(col, 4):
+        for j in range(col, size + 1):
             a[col][j] /= divisor
         for row in range(size):
             if row == col:
