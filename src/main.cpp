@@ -909,12 +909,9 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         const bool recapture = ply > 0 && b.isCapture(move) &&
             previous_moves[ply - 1] != chess::Move::NO_MOVE &&
             move.to() == previous_moves[ply - 1].to();
-        previous_moves[ply] = move;
-        make_move(b, move);
-        const bool gives_check = b.inCheck();
-        int score;
-        // Selective passed-pawn extension: preserve extra depth when an
-        // advanced passer is about to become a major tactical threat.
+
+        // Detect the passer before making the move: the source square is
+        // empty afterwards, so inspecting it after make_move misses every pawn.
         bool passed_pawn_push = false;
         const chess::Piece moving_piece = b.at(move.from());
         if (moving_piece != chess::Piece::NONE &&
@@ -944,6 +941,10 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
                 passed_pawn_push = !enemy_pawn_ahead;
             }
         }
+        previous_moves[ply] = move;
+        make_move(b, move);
+        const bool gives_check = b.inCheck();
+        int score;
         const int extension =
             ((recapture && depth >= 3 && move_count < 4) ||
              passed_pawn_push) ? 1 : 0;
