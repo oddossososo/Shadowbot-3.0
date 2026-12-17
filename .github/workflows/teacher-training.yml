@@ -104,7 +104,7 @@ jobs:
           import json
           from pathlib import Path
           weights = json.loads(Path("eval-weights.json").read_text())
-          assert weights["positions"] >= 20, weights
+          assert weights["positions"] >= 100, weights
           assert weights["teacher"] == "stockfish", weights
           print("Verified Stockfish-trained weights:", weights)
           PY
