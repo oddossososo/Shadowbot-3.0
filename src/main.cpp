@@ -541,6 +541,7 @@ int evaluate(const chess::Board& b) {
         if (type < 0 || type > 5) continue;
         const int side = p.color() == chess::Color::WHITE ? 0 : 1;
         const int sign = side == 0 ? 1 : -1;
+        const chess::Square square(i);
         const int file = i % 8;
         const int rank = i / 8;
         const int rr = side == 0 ? rank : 7 - rank;
