@@ -569,6 +569,21 @@ int evaluate(const chess::Board& b) {
         }
 
         score += sign * value;
+
+        // Reward durable knight outposts: advanced squares protected by a
+        // friendly pawn and not challengeable by an enemy pawn.
+        if (type == 1 && rr >= 3 && rr <= 5) {
+            const chess::Color own = p.color();
+            const chess::Color enemy = ~own;
+            const bool pawn_supported =
+                !(chess::attacks::pawn(~own, square) &
+                  b.pieces(chess::PieceType::PAWN, own)).empty();
+            const bool pawn_challenge =
+                !(chess::attacks::pawn(~enemy, square) &
+                  b.pieces(chess::PieceType::PAWN, enemy)).empty();
+            if (pawn_supported && !pawn_challenge)
+                score += sign * 18;
+        }
     }
 
     // Pawn structure: doubled, isolated and passed pawns.
@@ -743,6 +758,19 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     for (const auto& move : moves) {
         if (!in_check && b.isCapture(move) && !see_ge(b, move, 0))
             continue;
+
+        // Delta pruning: a capture that cannot possibly raise alpha even
+        // after taking its victim is not worth a quiescence continuation.
+        // Promotions, en-passant and check evasions are always retained.
+        if (!in_check && !is_promotion(move) &&
+            move.typeOf() != chess::Move::ENPASSANT) {
+            const chess::Piece victim = b.at(move.to());
+            const int gain = victim == chess::Piece::NONE
+                ? 0 : VALUES[static_cast<int>(victim.type())];
+            if (stand_pat + gain + 180 < alpha)
+                continue;
+        }
+
         make_move(b, move);
         const int score = -quiescence(b, -beta, -alpha, ply + 1);
         unmake_move(b, move);
@@ -880,7 +908,40 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         make_move(b, move);
         const bool gives_check = b.inCheck();
         int score;
-        const int extension = (recapture && depth >= 3 && move_count < 4) ? 1 : 0;
+        // Selective passed-pawn extension: preserve extra depth when an
+        // advanced passer is about to become a major tactical threat.
+        bool passed_pawn_push = false;
+        const chess::Piece moving_piece = b.at(move.from());
+        if (moving_piece != chess::Piece::NONE &&
+            moving_piece.type() == chess::PieceType::PAWN && depth >= 5 &&
+            move_count < 3 && !b.isCapture(move)) {
+            const int target_rank = move.to().index() / 8;
+            const bool reaches_seventh =
+                (moving_piece.color() == chess::Color::WHITE && target_rank == 6) ||
+                (moving_piece.color() == chess::Color::BLACK && target_rank == 1);
+            if (reaches_seventh) {
+                const int file = move.to().index() % 8;
+                bool enemy_pawn_ahead = false;
+                for (int df = -1; df <= 1; ++df) {
+                    const int f = file + df;
+                    if (f < 0 || f > 7) continue;
+                    for (int rank = 0; rank < 8; ++rank) {
+                        const chess::Piece q = b.at(chess::Square(f + rank * 8));
+                        if (q == chess::Piece::NONE ||
+                            q.type() != chess::PieceType::PAWN ||
+                            q.color() == moving_piece.color()) continue;
+                        const bool ahead =
+                            moving_piece.color() == chess::Color::WHITE
+                                ? rank > target_rank : rank < target_rank;
+                        if (ahead) { enemy_pawn_ahead = true; break; }
+                    }
+                }
+                passed_pawn_push = !enemy_pawn_ahead;
+            }
+        }
+        const int extension =
+            ((recapture && depth >= 3 && move_count < 4) ||
+             passed_pawn_push) ? 1 : 0;
         const int child_depth = depth - 1 + extension;
         if (move_count == 0) {
             score = -search(b, child_depth, -beta, -alpha, ply + 1, pv_node);
@@ -895,8 +956,14 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
                                 !in_check && !gives_check && !is_killer && !recapture;
             int reduction = 0;
             if (reduce) {
-                reduction = (depth >= 6 && move_count >= 8 && history < 0) ? 2 : 1;
+                // Logarithmic LMR grows with both depth and move number,
+                // then history adjusts how aggressively the move is reduced.
+                reduction = std::clamp(
+                    static_cast<int>(std::log2(static_cast<double>(depth)) *
+                                     std::log2(static_cast<double>(move_count + 1)) / 2.0),
+                    1, 2);
                 if (history > 400) reduction = 0;
+                else if (history < -300) reduction = std::min(2, reduction + 1);
                 reduction = std::min(reduction, std::max(0, child_depth - 1));
             }
             score = -search(b, child_depth - reduction,
