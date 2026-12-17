@@ -6,6 +6,7 @@ on:
       - ".github/workflows/bot-start.yml"
       - "bot.py"
       - "requirements.txt"
+      - "eval-weights.json"
       - "CMakeLists.txt"
       - "src/**"
       - "tests/**"
