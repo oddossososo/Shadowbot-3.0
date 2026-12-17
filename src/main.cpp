@@ -43,7 +43,7 @@ struct PolyglotEntry { std::uint64_t key; std::uint16_t move, weight; };
 std::vector<PolyglotEntry> opening_book;
 std::mt19937_64 book_rng{std::random_device{}()};
 
-struct EvalWeights { int pawn_structure = 1000; int king_safety = 1000; int mobility = 0; };
+struct EvalWeights { int pawn_structure = 1000; int king_safety = 1000; int mobility = 0; int knight_outpost = 1000; };
 EvalWeights eval_weights;
 
 // Fathom uses the same A1=0 square indexing as the chess library.
@@ -369,6 +369,7 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
 
     const int from = move.from().index();
     const int to = move.to().index();
+    const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
     if (is_promotion(move)) {
         const int promoted = VALUES[static_cast<int>(move.promotionType())];
         int capture_bonus = 0;
@@ -398,8 +399,8 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
         return 19000 + VALUES[static_cast<int>(move.promotionType())];
 
     if (ply >= 0 && ply < MAX_PLY) {
-        if (move == killer_moves[ply][0]) return 18000;
-        if (move == killer_moves[ply][1]) return 17000;
+        if (move == killer_moves[ply][0]) return 18000 + history_scores[side][from][to] / 8;
+        if (move == killer_moves[ply][1]) return 17000 + history_scores[side][from][to] / 8;
     }
     if (ply > 0 && ply <= MAX_PLY) {
         const chess::Move& previous = previous_moves[ply - 1];
@@ -408,10 +409,9 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
         if (previous != chess::Move::NO_MOVE) {
             const chess::Move& counter = counter_moves[previous.from().index()]
                                                        [previous.to().index()];
-            if (move == counter) return 16000;
+            if (move == counter) return 16000 + history_scores[side][from][to] / 8;
         }
     }
-    const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
     return history_scores[side][from][to];
 }
 // Select only the next best move instead of sorting the entire list.
@@ -528,6 +528,7 @@ int evaluate(const chess::Board& b) {
     int score = 0;
     int pawn_structure_score = 0;
     int king_safety_score = 0;
+    int knight_outpost_score = 0;
     int pawn_files[2][8]{};
     int bishops[2]{};
     int non_pawn_material = 0;
@@ -582,7 +583,7 @@ int evaluate(const chess::Board& b) {
                 !(chess::attacks::pawn(~enemy, square) &
                   b.pieces(chess::PieceType::PAWN, enemy)).empty();
             if (pawn_supported && !pawn_challenge)
-                score += sign * 18;
+                knight_outpost_score += sign * 18;
         }
     }
 
@@ -695,6 +696,7 @@ int evaluate(const chess::Board& b) {
     score += pawn_structure_score * eval_weights.pawn_structure / 1000;
     score += king_safety_score * eval_weights.king_safety / 1000;
     score += mobility_score * eval_weights.mobility;
+    score += knight_outpost_score * eval_weights.knight_outpost / 1000;
     return b.sideToMove() == chess::Color::WHITE ? score : -score;
 }
 
@@ -724,10 +726,12 @@ void set_eval_weights_file(const std::string& path) {
     loaded.pawn_structure = std::clamp(read_weight("pawn_structure", loaded.pawn_structure), 500, 1500);
     loaded.king_safety = std::clamp(read_weight("king_safety", loaded.king_safety), 500, 1500);
     loaded.mobility = std::clamp(read_weight("mobility", loaded.mobility), -5, 5);
+    loaded.knight_outpost = std::clamp(read_weight("knight_outpost", loaded.knight_outpost), 500, 1500);
     eval_weights = loaded;
     std::cout << "info string evaluation weights loaded: pawn="
               << loaded.pawn_structure << " king=" << loaded.king_safety
-              << " mobility=" << loaded.mobility << "\n";
+              << " mobility=" << loaded.mobility
+              << " outpost=" << loaded.knight_outpost << "\n";
 }
 
 inline bool time_up(bool force_check=false) {
