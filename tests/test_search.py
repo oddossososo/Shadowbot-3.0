@@ -94,14 +94,14 @@ def eval_weight_tests(engine):
     with tempfile.TemporaryDirectory() as directory:
         weights = Path(directory) / "eval-weights.json"
         weights.write_text(
-            '{"pawn_structure":1200,"king_safety":1100,"mobility":2}',
+            '{"pawn_structure":1200,"king_safety":1100,"mobility":2,"knight_outpost":1300}',
             encoding="utf-8",
         )
         output = run_engine(engine, [
             "uci", f"setoption name EvalWeightsFile value {weights}",
             "position startpos", "go depth 2", "quit",
         ])
-        if "evaluation weights loaded: pawn=1200 king=1100 mobility=2" not in output:
+        if "evaluation weights loaded: pawn=1200 king=1100 mobility=2 outpost=1300" not in output:
             raise AssertionError(f"evaluation weights were not loaded:\\n{output}")
         print("PASS offline-trained evaluation weights load")
 
