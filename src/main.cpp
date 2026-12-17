@@ -843,6 +843,10 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     int move_count = 0;
     std::array<chess::Move, 64> searched_quiets{};
     int searched_quiet_count = 0;
+    // Pruned quiet moves are not forgotten: retain a small deferred queue and
+    // reconsider its best candidates if the searched moves all fail low.
+    std::vector<chess::Move> low_priority_moves;
+    bool beta_cutoff = false;
     for (chess::Movelist::size_type move_index = 0; move_index < moves.size(); ++move_index) {
         order_next_move(moves, move_index, b, ply, tt_move, tt_hit);
         const chess::Move move = moves[move_index];
@@ -851,42 +855,56 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         // Late-move pruning: after good moves have been searched, skip a few
         // low-priority quiet moves at shallow non-PV nodes.
         if (!in_check && !pv_node && depth <= 3 && quiet &&
-            move_count >= (depth == 1 ? 8 : depth == 2 ? 12 : 16))
+            move_count >= (depth == 1 ? 8 : depth == 2 ? 12 : 16)) {
+            low_priority_moves.push_back(move);
             continue;
+        }
 
         // Static futility pruning for late quiet moves. The first move is
         // always searched so this cannot leave a non-terminal node unsearched.
         if (!in_check && !pv_node && depth <= 2 && move_count > 0 && quiet &&
-            static_eval + 110 * depth <= alpha)
+            static_eval + 110 * depth <= alpha) {
+            low_priority_moves.push_back(move);
             continue;
+        }
 
         // SEE pruning avoids spending search time on clearly losing captures.
         if (!in_check && depth <= 3 && move_count > 0 &&
             b.isCapture(move) && !is_promotion(move) && !see_ge(b, move, -80 * depth))
             continue;
 
+        const bool recapture = ply > 0 && b.isCapture(move) &&
+            previous_moves[ply - 1] != chess::Move::NO_MOVE &&
+            move.to() == previous_moves[ply - 1].to();
         previous_moves[ply] = move;
         make_move(b, move);
         const bool gives_check = b.inCheck();
         int score;
+        const int extension = (recapture && depth >= 3 && move_count < 4) ? 1 : 0;
+        const int child_depth = depth - 1 + extension;
         if (move_count == 0) {
-            score = -search(b, depth - 1, -beta, -alpha, ply + 1, pv_node);
+            score = -search(b, child_depth, -beta, -alpha, ply + 1, pv_node);
         } else {
-            // Late-move reductions: reduce quiet, late moves, then re-search
-            // at full depth if the reduced search raises alpha.
+            // History-aware late-move reductions: trusted quiet moves receive
+            // smaller reductions; repeatedly unhelpful moves receive larger ones.
             const bool is_killer = ply >= 0 && ply < MAX_PLY &&
                 (move == killer_moves[ply][0] || move == killer_moves[ply][1]);
+            const int side = b.sideToMove() == chess::Color::WHITE ? 1 : 0;
+            const int history = history_scores[side][move.from().index()][move.to().index()];
             const bool reduce = depth >= 3 && move_count >= 3 && quiet &&
-                                !in_check && !gives_check && !is_killer;
-            const int reduction = reduce
-                ? std::min(depth - 2, (depth >= 6 && move_count >= 8) ? 2 : 1)
-                : 0;
-            score = -search(b, depth - 1 - reduction,
+                                !in_check && !gives_check && !is_killer && !recapture;
+            int reduction = 0;
+            if (reduce) {
+                reduction = (depth >= 6 && move_count >= 8 && history < 0) ? 2 : 1;
+                if (history > 400) reduction = 0;
+                reduction = std::min(reduction, std::max(0, child_depth - 1));
+            }
+            score = -search(b, child_depth - reduction,
                             -alpha - 1, -alpha, ply + 1, false);
             // Any reduced move that challenges alpha is immediately searched
             // again at full depth with the full window, protecting tactics.
             if (!stopped && reduce && score > alpha)
-                score = -search(b, depth - 1, -beta, -alpha, ply + 1, pv_node);
+                score = -search(b, child_depth, -beta, -alpha, ply + 1, pv_node);
         }
         unmake_move(b, move);
         if (stopped) return best_score == -INF ? evaluate(b) : best_score;
@@ -902,9 +920,34 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
             for (int i = 0; i < searched_quiet_count; ++i)
                 if (searched_quiets[i] != move)
                     update_quiet_history(b, searched_quiets[i], -penalty);
+            beta_cutoff = true;
             break;
         }
     }
+
+    // Recovery pass: if every normally searched move failed low, selectively
+    // re-search up to two deferred candidates at full depth. This preserves
+    // tactical safety without paying for the entire pruned tail.
+    if (!stopped && !beta_cutoff && best_score <= alpha_original &&
+        depth >= 2 && !low_priority_moves.empty()) {
+        const std::size_t revisit = std::min<std::size_t>(2, low_priority_moves.size());
+        for (std::size_t i = 0; i < revisit && !stopped; ++i) {
+            const chess::Move move = low_priority_moves[i];
+            previous_moves[ply] = move;
+            make_move(b, move);
+            const int score = -search(b, depth - 1, -beta, -alpha, ply + 1, pv_node);
+            unmake_move(b, move);
+            if (stopped) break;
+            ++move_count;
+            if (score > best_score) { best_score = score; best_move = move; }
+            alpha = std::max(alpha, score);
+            if (alpha >= beta) {
+                beta_cutoff = true;
+                break;
+            }
+        }
+    }
+
     const std::uint8_t bound = best_score <= alpha_original ? TT_ALPHA :
                                best_score >= beta ? TT_BETA : TT_EXACT;
     tt_store(key, depth, best_score, ply, bound, best_move);
