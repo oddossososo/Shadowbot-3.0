@@ -134,7 +134,11 @@ def suggest_move(board):
         games = int(stats.get("w", 0)) + int(stats.get("d", 0)) + int(stats.get("l", 0))
         if games < _MIN_GAMES:
             continue
-        score = (int(stats.get("w", 0)) + 0.5 * int(stats.get("d", 0))) / games
+        # Bayesian smoothing gives unseen/rare moves a neutral prior.
+        # This prevents three lucky games from dominating a larger evidence base.
+        wins = int(stats.get("w", 0))
+        draws = int(stats.get("d", 0))
+        score = (wins + 0.5 * draws + 2.0) / (games + 4.0)
         candidates.append((score, games, uci))
     if not candidates:
         return None
