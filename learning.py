@@ -365,19 +365,30 @@ def train_teacher_weights(pgn_path, teacher_engine, depth=12, max_positions=1000
     finally:
         engine.quit()
 
-    if len(examples) < 20:
-        raise ValueError(f"Need at least 20 analysed positions; got {len(examples)}")
+    # A four-parameter fit on a tiny game sample is unstable. Refuse to
+    # publish weights until there is enough varied evidence to constrain it.
+    if len(examples) < 100:
+        raise ValueError(f"Need at least 100 analysed positions; got {len(examples)}")
 
-    # Ridge regression toward the current hand-tuned defaults prevents a
-    # small or biased PGN sample from producing extreme evaluation weights.
+    # Scale each feature to unit RMS before ridge fitting. This makes the
+    # regularizer comparable across centipawn-sized and mobility-count terms.
     prior = [1.0, 1.0, 0.0, 1.0]
-    ridge = 250.0
     dimensions = len(prior)
+    feature_rows = [
+        [float(item["pawn_structure"]), float(item["king_safety"]),
+         float(item["mobility"]), float(item["knight_outpost"])]
+        for item in examples
+    ]
+    scales = [
+        max(1.0, (sum(row[i] * row[i] for row in feature_rows) /
+                  len(feature_rows)) ** 0.5)
+        for i in range(dimensions)
+    ]
+    ridge = 25.0
     matrix = [[0.0] * dimensions for _ in range(dimensions)]
     vector = [0.0] * dimensions
-    for item in examples:
-        x = [float(item["pawn_structure"]), float(item["king_safety"]),
-             float(item["mobility"]), float(item["knight_outpost"])]
+    for item, raw_x in zip(examples, feature_rows):
+        x = [raw_x[i] / scales[i] for i in range(dimensions)]
         target = float(item["teacher_cp_white"] - item["base"])
         for i in range(dimensions):
             vector[i] += x[i] * target
@@ -385,8 +396,9 @@ def train_teacher_weights(pgn_path, teacher_engine, depth=12, max_positions=1000
                 matrix[i][j] += x[i] * x[j]
     for i in range(dimensions):
         matrix[i][i] += ridge
-        vector[i] += ridge * prior[i]
-    fitted = _solve_linear_system(matrix, vector)
+        vector[i] += ridge * prior[i] * scales[i]
+    fitted_scaled = _solve_linear_system(matrix, vector)
+    fitted = [fitted_scaled[i] / scales[i] for i in range(dimensions)]
     weights = {
         "pawn_structure": max(500, min(1500, round(fitted[0] * 1000))),
         "king_safety": max(500, min(1500, round(fitted[1] * 1000))),
