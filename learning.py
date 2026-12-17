@@ -188,6 +188,7 @@ def _teacher_features(board):
     non_pawn_material = 0
     king_squares = [-1, -1]
     mobility = [0, 0]
+    knight_outpost = 0
 
     for square, piece in board.piece_map().items():
         side = 0 if piece.color else 1
@@ -218,6 +219,14 @@ def _teacher_features(board):
         else:
             king_squares[side] = square
         base += sign * value
+
+        if piece.piece_type == chess.KNIGHT and 3 <= relative_rank <= 5:
+            own_pawns = board.pieces(chess.PAWN, piece.color)
+            enemy_pawns = board.pieces(chess.PAWN, not piece.color)
+            supported = bool(board.attackers(not piece.color, square) & own_pawns)
+            challenged = bool(board.attackers(piece.color, square) & enemy_pawns)
+            if supported and not challenged:
+                knight_outpost += sign * 18
 
         if piece.piece_type in (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN):
             mobility[side] += len(board.attacks(square) - board.occupied_co[piece.color])
@@ -298,27 +307,29 @@ def _teacher_features(board):
         "pawn_structure": pawn_structure,
         "king_safety": king_safety,
         "mobility": mobility[0] - mobility[1],
+        "knight_outpost": knight_outpost,
     }
 
 
-def _solve_three_by_three(matrix, vector):
+def _solve_linear_system(matrix, vector):
     # Gaussian elimination with partial pivoting; no NumPy dependency needed.
+    size = len(vector)
     a = [list(row) + [vector[i]] for i, row in enumerate(matrix)]
-    for col in range(3):
-        pivot = max(range(col, 3), key=lambda row: abs(a[row][col]))
+    for col in range(size):
+        pivot = max(range(col, size), key=lambda row: abs(a[row][col]))
         if abs(a[pivot][col]) < 1e-9:
             raise ValueError("Not enough varied teacher positions to fit evaluation weights")
         a[col], a[pivot] = a[pivot], a[col]
         divisor = a[col][col]
         for j in range(col, 4):
             a[col][j] /= divisor
-        for row in range(3):
+        for row in range(size):
             if row == col:
                 continue
             factor = a[row][col]
-            for j in range(col, 4):
+            for j in range(col, size + 1):
                 a[row][j] -= factor * a[col][j]
-    return [a[i][3] for i in range(3)]
+    return [a[i][size] for i in range(size)]
 
 
 def train_teacher_weights(pgn_path, teacher_engine, depth=12, max_positions=1000,
@@ -359,26 +370,28 @@ def train_teacher_weights(pgn_path, teacher_engine, depth=12, max_positions=1000
 
     # Ridge regression toward the current hand-tuned defaults prevents a
     # small or biased PGN sample from producing extreme evaluation weights.
-    prior = [1.0, 1.0, 0.0]
+    prior = [1.0, 1.0, 0.0, 1.0]
     ridge = 250.0
-    matrix = [[0.0] * 3 for _ in range(3)]
-    vector = [0.0] * 3
+    dimensions = len(prior)
+    matrix = [[0.0] * dimensions for _ in range(dimensions)]
+    vector = [0.0] * dimensions
     for item in examples:
         x = [float(item["pawn_structure"]), float(item["king_safety"]),
-             float(item["mobility"])]
+             float(item["mobility"]), float(item["knight_outpost"])]
         target = float(item["teacher_cp_white"] - item["base"])
-        for i in range(3):
+        for i in range(dimensions):
             vector[i] += x[i] * target
-            for j in range(3):
+            for j in range(dimensions):
                 matrix[i][j] += x[i] * x[j]
-    for i in range(3):
+    for i in range(dimensions):
         matrix[i][i] += ridge
         vector[i] += ridge * prior[i]
-    fitted = _solve_three_by_three(matrix, vector)
+    fitted = _solve_linear_system(matrix, vector)
     weights = {
         "pawn_structure": max(500, min(1500, round(fitted[0] * 1000))),
         "king_safety": max(500, min(1500, round(fitted[1] * 1000))),
         "mobility": max(-5, min(5, round(fitted[2]))),
+        "knight_outpost": max(500, min(1500, round(fitted[3] * 1000))),
         "teacher": Path(teacher_engine).name,
         "positions": len(examples),
         "depth": depth,
