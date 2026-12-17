@@ -19,7 +19,7 @@ Shadowbot is an original chess-engine project built from the ground up. The goal
 - Testing: perft, tactical suites, fixed-position tests, and statistically meaningful match testing.
 
 ## Status
-Shadowbot currently uses the pinned chess-library dependency for legal move generation and board operations, with original C++ evaluation and search code. The search now includes iterative deepening up to 64 plies, PVS, aspiration windows, basic check extensions, quiescence, a configurable 1–1024 MB transposition table (64 MB default), twofold search repetition detection, 50-move and insufficient-material draw handling, and clock-managed move budgeting. Evaluation remains material plus simple piece-square terms. This is an early development engine; no playing strength rating has been measured yet.
+Shadowbot uses the pinned chess-library dependency for legal move generation and board operations, with original C++ evaluation and search code. Search includes iterative deepening, PVS, aspiration windows, check and selective recapture/passed-pawn extensions, quiescence with SEE and delta pruning, a configurable 1–1024 MB transposition table, repetition and draw handling, null-move pruning with verification, reverse futility pruning, history-aware LMR, deferred quiet-move recovery, and clock-managed move budgeting. Evaluation includes material and piece-square terms, pawn structure, king safety, bishop pair, rook files, mobility, and knight outposts. These are development heuristics, not a measured playing-strength claim.
 
 See the [persistent VPS hosting and GitHub Actions deployment guide](docs/VPS_DEPLOYMENT.md), the [original-engine roadmap toward 2500 Elo](docs/ROADMAP_2500.md), [general roadmap](docs/ROADMAP.md), and [Lichess bot setup](docs/LICHESS_BOT.md).
 
@@ -46,7 +46,7 @@ python learning.py train-teacher \
   --output eval-weights.json
 ```
 
-Commit or otherwise provide the resulting `eval-weights.json` to the Actions runtime to load it into Shadowbot's original C++ evaluator through its `EvalWeightsFile` UCI option. The trainer also writes `teacher-training.json` for inspection. The current fitted terms are pawn structure, king safety, and piece mobility; training quality depends on the PGN sample and teacher depth.
+Commit or otherwise provide the resulting `eval-weights.json` to the Actions runtime to load it into Shadowbot's original C++ evaluator through its `EvalWeightsFile` UCI option. The trainer also writes `teacher-training.json` for inspection. The current fitted terms are pawn structure, king safety, piece mobility, and knight outposts. Training normalizes feature scales and requires at least 100 analysed positions before publishing weights; training quality still depends on PGN diversity and teacher depth.
 
 ## Build
 Requires CMake 3.20+ and a C++20 compiler.
