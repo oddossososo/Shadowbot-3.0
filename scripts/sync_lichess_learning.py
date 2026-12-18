@@ -86,15 +86,43 @@ def main():
             positions_added += 1
         games_used += 1
 
+    # Merge the independently persisted self-play memory after rebuilding
+    # Lichess statistics, so each scheduled sync never double-counts Lichess games.
+    selfplay_path = Path("docs/memory/selfplay-results.json")
+    selfplay_positions = 0
+    selfplay_moves = 0
+    if selfplay_path.is_file():
+        try:
+            selfplay = json.loads(selfplay_path.read_text(encoding="utf-8"))
+            if isinstance(selfplay, dict):
+                for key, move_map in selfplay.items():
+                    if not isinstance(move_map, dict):
+                        continue
+                    for uci, stats in move_map.items():
+                        if not isinstance(stats, dict):
+                            continue
+                        target = memory.setdefault(key, {}).setdefault(
+                            uci, {"w": 0, "d": 0, "l": 0}
+                        )
+                        for field in ("w", "d", "l"):
+                            amount = max(0, int(stats.get(field, 0)))
+                            target[field] += amount
+                            selfplay_moves += amount
+                        selfplay_positions += 1
+        except (OSError, ValueError, TypeError):
+            raise SystemExit("Could not parse docs/memory/selfplay-results.json")
+
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(json.dumps(memory, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8")
     metadata = {
-        "source": "Lichess public game export",
+        "source": "Lichess games + Shadowbot idle self-play",
         "account": username,
         "games_seen": games_seen,
         "completed_games_used": games_used,
         "bot_moves_recorded": positions_added,
         "positions": len(memory),
+        "selfplay_move_results": selfplay_moves,
+        "selfplay_position_moves": selfplay_positions,
         "limit": MAX_GAMES,
     }
     Path("docs/memory/move-results-meta.json").write_text(
