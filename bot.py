@@ -377,7 +377,7 @@ FUN_COMPLIMENTS = [
 def chat_command(gid, username, message):
     """Respond to supported slash commands in the Lichess game chat."""
     command = message.strip().split()[0].lower() if message.strip() else ""
-    if not command.startswith("/"):
+    if not command.startswith("/") and command != "!coin":
         return
     # UPDATED: Support the requested plain-text coin command as well as slash commands.
     if command == "!coin":
