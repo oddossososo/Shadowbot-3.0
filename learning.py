@@ -21,7 +21,9 @@ _LOCK = threading.Lock()
 _MIN_GAMES = max(2, int(os.environ.get("SHADOWBOT_LEARNING_MIN_GAMES", "3")))
 REPO = os.environ.get("SHADOWBOT_MEMORY_REPO", "oddossososo/Shadowbot-3.0")
 REPO_PATH = os.environ.get("SHADOWBOT_MEMORY_PATH", "docs/memory/move-results.json")
-GITHUB_TOKEN = os.environ.get("SHADOWBOT_GITHUB_TOKEN", "").strip()
+GITHUB_TOKEN = os.environ.get("SHADOWBOT_GITHUB_TOKEN", os.environ.get("GITHUB_TOKEN", "")).strip()
+SELFPLAY_REPO_PATH = os.environ.get("SHADOWBOT_SELFPLAY_MEMORY_PATH", "docs/memory/selfplay-results.json")
+SELFPLAY_PAGES_URL = os.environ.get("SHADOWBOT_SELFPLAY_PAGES_URL", "https://oddossososo.github.io/Shadowbot-3.0/memory/selfplay-results.json")
 PAGES_URL = os.environ.get(
     "SHADOWBOT_PAGES_MEMORY_URL",
     "https://oddossososo.github.io/Shadowbot-3.0/memory/move-results.json",
@@ -156,6 +158,67 @@ def suggest_move(board):
 
 def _position_key(fen):
     return " ".join(fen.split()[:4])
+
+
+def record_selfplay_game(positions, result):
+    """Persist self-play outcomes separately so the Lichess sync can merge them."""
+    if result not in ("win", "draw", "loss") or not positions:
+        return
+    field = {"win": "w", "draw": "d", "loss": "l"}[result]
+    with _LOCK:
+        try:
+            response = _HTTP.get(
+                SELFPLAY_PAGES_URL, params={"v": str(int(time.time()))}, timeout=(5, 15)
+            )
+            response.raise_for_status()
+            data = response.json()
+            if not isinstance(data, dict):
+                data = {}
+        except (requests.RequestException, ValueError):
+            data = {}
+        for fen, uci in positions:
+            key = _position_key(fen)
+            moves = data.setdefault(key, {})
+            stats = moves.setdefault(uci, {"w": 0, "d": 0, "l": 0})
+            stats[field] = int(stats.get(field, 0)) + 1
+
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        (DATA_DIR / "selfplay-results.json").write_text(
+            json.dumps(data, separators=(",", ":"), sort_keys=True), encoding="utf-8"
+        )
+        if not GITHUB_TOKEN:
+            LOG.warning("Self-play results saved locally but not published: GitHub Actions write token unavailable")
+            return
+
+        url = f"https://api.github.com/repos/{REPO}/contents/{SELFPLAY_REPO_PATH}"
+        headers = {
+            "Authorization": f"Bearer {GITHUB_TOKEN}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        payload = json.dumps(data, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        for attempt in range(3):
+            try:
+                current = _HTTP.get(url, headers=headers, timeout=(5, 20))
+                if current.status_code not in (200, 404):
+                    current.raise_for_status()
+                body = {
+                    "message": "Update Shadowbot self-play learning memory",
+                    "content": base64.b64encode(payload).decode("ascii"),
+                    "branch": "main",
+                }
+                if current.status_code == 200:
+                    body["sha"] = current.json()["sha"]
+                saved = _HTTP.put(url, headers=headers, json=body, timeout=(5, 30))
+                if saved.status_code in (409, 422) and attempt < 2:
+                    time.sleep(1 + attempt)
+                    continue
+                saved.raise_for_status()
+                LOG.info("Published self-play learning memory (%d positions)", len(data))
+                return
+            except (requests.RequestException, ValueError, KeyError):
+                LOG.exception("Could not publish self-play learning memory")
+                return
 
 
 def record_game(positions, result):
