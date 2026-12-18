@@ -32,14 +32,14 @@ class TablebaseTests(unittest.TestCase):
         self.assertEqual(get.call_args.kwargs["timeout"], 0.15)
 
     @patch("tablebase._SESSION.get")
-    def test_cursed_win_is_ranked_below_draw(self, get):
+    def test_avoids_cursed_win_for_opponent(self, get):
         board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - 99 1")
         legal = list(board.legal_moves)
         self.assertTrue(legal)
         get.return_value = Mock(
             raise_for_status=Mock(),
             json=Mock(return_value={"moves": [
-                {"uci": legal[0].uci(), "category": "blessed-loss", "dtz": 1},
+                {"uci": legal[0].uci(), "category": "cursed-win", "dtz": 1},
                 {"uci": legal[-1].uci(), "category": "draw", "dtz": 12},
             ]}),
         )
