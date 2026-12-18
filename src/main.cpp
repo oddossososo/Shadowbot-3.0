@@ -116,6 +116,14 @@ std::array<std::array<chess::Move, 64>, 64> counter_moves{};
 std::array<std::array<std::array<int, 64>, 64>, 2> history_scores{};
 std::array<chess::Move, MAX_PLY> previous_moves{};
 
+// Runtime switches for the engine's existing search optimisations.
+bool use_transposition_table = true;
+bool use_move_ordering = true;
+bool use_history_heuristics = true;
+bool use_late_move_reductions = true;
+bool use_null_move_pruning = true;
+bool use_iterative_deepening = true;
+
 inline bool is_promotion(const chess::Move& move) {
     return move.typeOf() == chess::Move::PROMOTION;
 }
@@ -398,6 +406,7 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
     if (is_promotion(move))
         return 19000 + VALUES[static_cast<int>(move.promotionType())];
 
+    if (!use_history_heuristics) return 0;
     if (ply >= 0 && ply < MAX_PLY) {
         if (move == killer_moves[ply][0]) return 18000 + history_scores[side][from][to] / 8;
         if (move == killer_moves[ply][1]) return 17000 + history_scores[side][from][to] / 8;
@@ -419,7 +428,7 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
 inline void order_next_move(chess::Movelist& moves, chess::Movelist::size_type first,
                             const chess::Board& b, int ply,
                             const chess::Move& tt_move, bool has_tt_move) {
-    if (first >= moves.size()) return;
+    if (!use_move_ordering || first >= moves.size()) return;
     chess::Movelist::size_type best = first;
     int best_score = move_order_score(b, moves[first], ply, tt_move, has_tt_move);
     for (chess::Movelist::size_type i = first + 1; i < moves.size(); ++i) {
@@ -434,7 +443,7 @@ inline void order_next_move(chess::Movelist& moves, chess::Movelist::size_type f
 
 inline void update_quiet_history(const chess::Board& b, const chess::Move& move,
                                 int bonus) {
-    if (b.isCapture(move) || is_promotion(move)) return;
+    if (!use_history_heuristics || b.isCapture(move) || is_promotion(move)) return;
     const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
     const int from = move.from().index(), to = move.to().index();
     int& score = history_scores[side][from][to];
@@ -443,7 +452,7 @@ inline void update_quiet_history(const chess::Board& b, const chess::Move& move,
     score = std::clamp(score, -16384, 16384);
 }
 inline void record_quiet_cutoff(const chess::Board& b, const chess::Move& move, int ply, int depth) {
-    if (ply < 0 || ply >= MAX_PLY || b.isCapture(move) || is_promotion(move)) return;
+    if (!use_history_heuristics || ply < 0 || ply >= MAX_PLY || b.isCapture(move) || is_promotion(move)) return;
     if (killer_moves[ply][0] != move) {
         killer_moves[ply][1] = killer_moves[ply][0];
         killer_moves[ply][0] = move;
@@ -457,6 +466,7 @@ inline void record_quiet_cutoff(const chess::Board& b, const chess::Move& move, 
     update_quiet_history(b, move, depth * depth);
 }
 inline void age_history() {
+    if (!use_history_heuristics) return;
     // Retain useful information but gradually forget stale move preferences
     // once per root search, not once per iterative-deepening iteration.
     for (auto& side : history_scores)
@@ -484,9 +494,10 @@ inline int score_from_tt(int score, int ply) {
     return score;
 }
 inline TTEntry* tt_entry(std::uint64_t key) {
-    return transposition_table.empty() ? nullptr : &transposition_table[key & tt_mask];
+    return !use_transposition_table || transposition_table.empty() ? nullptr : &transposition_table[key & tt_mask];
 }
 void tt_store(std::uint64_t key, int depth, int score, int ply, std::uint8_t flag, chess::Move move) {
+    if (!use_transposition_table) return;
     TTEntry* e = tt_entry(key);
     if (!e) return;
     if (e->key == key && depth < e->depth && flag != TT_EXACT) return;
@@ -829,7 +840,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     // where zugzwang is common. Verify deep cutoffs to reduce zugzwang risk.
     // Only scan the board for non-pawn material when null-move pruning
     // could actually fire. This avoids a full 64-square pass at most nodes.
-    if (!pv_node && !in_check && depth >= 3 && static_eval >= beta) {
+    if (use_null_move_pruning && !pv_node && !in_check && depth >= 3 && static_eval >= beta) {
         int non_pawn_material = 0;
         for (int sq = 0; sq < 64; ++sq) {
             const chess::Piece piece = b.at(chess::Square(sq));
@@ -958,7 +969,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
                 (move == killer_moves[ply][0] || move == killer_moves[ply][1]);
             const int side = b.sideToMove() == chess::Color::WHITE ? 1 : 0;
             const int history = history_scores[side][move.from().index()][move.to().index()];
-            const bool reduce = depth >= 3 && move_count >= 3 && quiet &&
+            const bool reduce = use_late_move_reductions && depth >= 3 && move_count >= 3 && quiet &&
                                 !in_check && !gives_check && !is_killer && !recapture;
             int reduction = 0;
             if (reduce) {
@@ -1176,9 +1187,10 @@ void go(const std::string& command) {
         hard_deadline=search_start+std::chrono::milliseconds(hard_budget);
         soft_deadline=search_start+std::chrono::milliseconds(soft_budget);
     }
-    for(int depth=1;depth<=max_depth&&!stopped;++depth) {
-        if(use_deadline&&depth>1&&std::chrono::steady_clock::now()>=soft_deadline) break;
-        int window = depth >= 4 ? 25 : INF;
+    const int first_depth = use_iterative_deepening ? 1 : max_depth;
+    for(int depth=first_depth;depth<=max_depth&&!stopped;++depth) {
+        if(use_deadline&&depth>first_depth&&std::chrono::steady_clock::now()>=soft_deadline) break;
+        int window = use_iterative_deepening && depth >= 4 ? 25 : INF;
         int alpha = depth >= 4 ? std::max(-INF, previous_score - window) : -INF;
         int beta = depth >= 4 ? std::min(INF, previous_score + window) : INF;
         int iteration_score = -INF;
@@ -1265,9 +1277,33 @@ int main() {
                       << "option name SyzygyProbeDepth type spin default 1 min 1 max 100\n"
                       << "option name Syzygy50MoveRule type check default true\n"
                       << "option name EvalWeightsFile type string default <empty>\n"
+                      << "option name UseTranspositionTable type check default true\n"
+                      << "option name UseMoveOrdering type check default true\n"
+                      << "option name UseHistoryHeuristics type check default true\n"
+                      << "option name UseLateMoveReductions type check default true\n"
+                      << "option name UseNullMovePruning type check default true\n"
+                      << "option name UseIterativeDeepening type check default true\n"
                       << "uciok\n";
         } else if (line == "isready") {
             std::cout << "readyok\n";
+        } else if(line.rfind("setoption name UseTranspositionTable value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseTranspositionTable value ").size());
+            shadowbot::use_transposition_table=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseMoveOrdering value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseMoveOrdering value ").size());
+            shadowbot::use_move_ordering=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseHistoryHeuristics value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseHistoryHeuristics value ").size());
+            shadowbot::use_history_heuristics=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseLateMoveReductions value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseLateMoveReductions value ").size());
+            shadowbot::use_late_move_reductions=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseNullMovePruning value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseNullMovePruning value ").size());
+            shadowbot::use_null_move_pruning=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseIterativeDeepening value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseIterativeDeepening value ").size());
+            shadowbot::use_iterative_deepening=(v=="true"||v=="1");
         } else if(line.rfind("setoption name OwnBook value ",0)==0) {
             const std::string v=line.substr(std::string("setoption name OwnBook value ").size());
             shadowbot::own_book=(v=="true"||v=="1");
