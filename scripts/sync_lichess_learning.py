@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Rebuild Shadowbot move learning from its latest public Lichess games.
+
+Uses the existing LICHESS_TOKEN GitHub Actions secret only to identify the
+bot account. It does not need a Railway token or write access to Lichess.
+"""
+import io
+import json
+import os
+from pathlib import Path
+
+import chess
+import chess.pgn
+import requests
+
+API = "https://lichess.org"
+TOKEN = os.environ["LICHESS_TOKEN"].strip()
+OUTPUT = Path("docs/memory/move-results.json")
+MAX_GAMES = 300
+
+
+def main():
+    if not TOKEN:
+        raise SystemExit("LICHESS_TOKEN secret is empty")
+
+    headers = {"Authorization": f"Bearer {TOKEN}", "Accept": "application/json"}
+    account_response = requests.get(f"{API}/api/account", headers=headers, timeout=30)
+    account_response.raise_for_status()
+    account = account_response.json()
+    username = account["username"]
+    bot_id = account["id"].casefold()
+
+    pgn_response = requests.get(
+        f"{API}/api/games/user/{username}",
+        params={"max": MAX_GAMES, "moves": "true", "tags": "true"},
+        headers={"Authorization": f"Bearer {TOKEN}", "Accept": "application/x-chess-pgn"},
+        timeout=90,
+    )
+    pgn_response.raise_for_status()
+
+    memory = {}
+    games_seen = 0
+    games_used = 0
+    positions_added = 0
+
+    stream = io.StringIO(pgn_response.text)
+    while True:
+        game = chess.pgn.read_game(stream)
+        if game is None:
+            break
+        games_seen += 1
+
+        white = game.headers.get("White", "").casefold()
+        black = game.headers.get("Black", "").casefold()
+        if white == bot_id:
+            bot_color = chess.WHITE
+        elif black == bot_id:
+            bot_color = chess.BLACK
+        else:
+            continue
+
+        result = game.headers.get("Result", "*")
+        if result == "1/2-1/2":
+            outcome = "d"
+        elif result == "1-0":
+            outcome = "w" if bot_color == chess.WHITE else "l"
+        elif result == "0-1":
+            outcome = "l" if bot_color == chess.WHITE else "w"
+        else:
+            continue
+
+        board = game.board()
+        game_positions = []
+        for move in game.mainline_moves():
+            if board.turn == bot_color and move in board.legal_moves:
+                game_positions.append(( " ".join(board.fen().split()[:4]), move.uci()))
+            board.push(move)
+
+        if not game_positions:
+            continue
+
+        for key, uci in game_positions:
+            moves = memory.setdefault(key, {})
+            stats = moves.setdefault(uci, {"w": 0, "d": 0, "l": 0})
+            stats[outcome] += 1
+            positions_added += 1
+        games_used += 1
+
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    OUTPUT.write_text(json.dumps(memory, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8")
+    metadata = {
+        "source": "Lichess public game export",
+        "account": username,
+        "games_seen": games_seen,
+        "completed_games_used": games_used,
+        "bot_moves_recorded": positions_added,
+        "positions": len(memory),
+        "limit": MAX_GAMES,
+    }
+    Path("docs/memory/move-results-meta.json").write_text(
+        json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
+    )
+    print(json.dumps(metadata, indent=2))
+
+
+if __name__ == "__main__":
+    main()
