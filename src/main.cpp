@@ -1254,8 +1254,11 @@ void go(const std::string& command) {
             TTEntry* root_entry = tt_entry(root_key);
             const bool has_root_tt = root_entry && root_entry->key == root_key;
             const chess::Move root_tt_move = has_root_tt ? root_entry->best_move : chess::Move::NO_MOVE;
+            std::array<int, 256> root_cached_scores{};
+            std::array<bool, 256> root_score_ready{};
             for (chess::Movelist::size_type move_index = 0; move_index < legal.size(); ++move_index) {
-                order_next_move(legal, move_index, board, 0, root_tt_move, has_root_tt);
+                order_next_move(legal, move_index, board, 0, root_tt_move, has_root_tt,
+                                root_cached_scores, root_score_ready);
                 const chess::Move move = legal[move_index];
                 if (time_up(true)) break;
                 previous_moves[0] = move;
