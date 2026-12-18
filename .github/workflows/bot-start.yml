@@ -63,6 +63,7 @@ jobs:
         env:
           LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
           SHADOWBOT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # UPDATED: Read/write the verified source; move-results.json stays a public aggregate.
           SHADOWBOT_MEMORY_PATH: docs/memory/verified-move-results.json
           SHADOWBOT_PAGES_MEMORY_URL: https://oddossososo.github.io/Shadowbot-3.0/memory/verified-move-results.json
           # UPDATED: Repository Variables can tune the experience-book safeguards.
