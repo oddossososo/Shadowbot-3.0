@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Measure the deepest completed iteration within a fixed 3-second UCI budget."""
-import argparse
+"""A/B benchmark Shadowbot search features under identical 3-second budgets."""
 import re
 import subprocess
 import time
@@ -13,41 +12,58 @@ OPTIONS = [
     "UseLateMovePruning", "UseFutilityPruning",
     "UseReverseFutilityPruning", "UseAspirationWindows",
 ]
+POSITIONS = {
+    "startpos": "position startpos",
+    "middlegame": "position fen r3k2r/ppp2ppp/2n1bn2/2bpp3/8/2P1PN2/PP1NBPPP/R1BQ1RK1 w kq - 0 1",
+}
+
+def run(engine, position, enabled, label):
+    commands = ["uci", "setoption name OwnBook value false",
+                "setoption name SyzygyPath value <empty>",
+                "setoption name Move Overhead value 0",
+                "setoption name Hash value 256"]
+    commands += [f"setoption name {name} value {'true' if name in enabled else 'false'}"
+                 for name in OPTIONS]
+    commands += ["ucinewgame", position, "go movetime 3000", "quit"]
+    started = time.perf_counter()
+    result = subprocess.run([engine], input="\n".join(commands)+"\n",
+                            text=True, capture_output=True,
+                            timeout=18, check=True)
+    wall_ms = (time.perf_counter()-started)*1000
+    depths = [int(x) for x in re.findall(r"^info depth (\d+)", result.stdout, re.M)]
+    stats = re.findall(r"^info nodes (\d+) time (\d+) nps (\d+)", result.stdout, re.M)
+    best = re.findall(r"^bestmove (\S+)", result.stdout, re.M)
+    if not depths or not stats or not best:
+        raise RuntimeError(f"{label} produced incomplete UCI output:\n{result.stdout}\n{result.stderr}")
+    nodes, ms, nps = map(int, stats[-1])
+    return {"label": label, "depth": max(depths), "nodes": nodes,
+            "search_ms": ms, "wall_ms": wall_ms, "nps": nps, "bestmove": best[-1]}
 
 def main():
+    import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", default="build/shadowbot")
-    parser.add_argument("--movetime-ms", type=int, default=3000)
-    parser.add_argument("--hash-mb", type=int, default=256)
     args = parser.parse_args()
     engine = str(Path(args.engine).resolve())
     if not Path(engine).is_file():
         parser.error(f"engine not found: {engine}")
-    commands = ["uci", "setoption name OwnBook value false",
-                "setoption name SyzygyPath value <empty>",
-                "setoption name Move Overhead value 0",
-                f"setoption name Hash value {args.hash_mb}"]
-    commands += [f"setoption name {name} value true" for name in OPTIONS]
-    commands += ["ucinewgame", "position startpos",
-                 f"go movetime {args.movetime_ms}", "quit"]
-    started = time.perf_counter()
-    result = subprocess.run([engine], input="\n".join(commands)+"\n",
-                            text=True, capture_output=True,
-                            timeout=args.movetime_ms/1000+15, check=True)
-    wall_ms = (time.perf_counter()-started)*1000
-    depths = [int(x) for x in re.findall(r"^info depth (\d+)", result.stdout, re.M)]
-    nodes = re.findall(r"^info nodes (\d+) time (\d+) nps (\d+)", result.stdout, re.M)
-    best = re.findall(r"^bestmove (\S+)", result.stdout, re.M)
-    if not depths or not nodes or not best:
-        raise SystemExit("FAILED: engine did not return complete depth/time statistics\n"+result.stdout)
-    n, ms, nps = map(int, nodes[-1])
-    print(f"position=startpos budget_ms={args.movetime_ms} wall_ms={wall_ms:.1f}")
-    print(f"deepest_completed_depth={max(depths)}")
-    print(f"nodes={n} search_ms={ms} nps={nps} bestmove={best[-1]}")
-    print("enabled_options="+",".join(OPTIONS))
-    if max(depths) < 20:
-        print("TARGET_NOT_REACHED: depth 20 was not completed in this run.")
-    else:
-        print("TARGET_REACHED: depth 20 or deeper completed.")
+
+    for position_name, position in POSITIONS.items():
+        baseline = run(engine, position, set(), f"{position_name}/all-off")
+        full = run(engine, position, set(OPTIONS), f"{position_name}/all-on")
+        print(f"{baseline['label']}: depth={baseline['depth']} nodes={baseline['nodes']} "
+              f"nps={baseline['nps']} bestmove={baseline['bestmove']}")
+        print(f"{full['label}: depth={full['depth']} nodes={full['nodes']} "
+              f"nps={full['nps']} bestmove={full['bestmove']}")
+        delta = full["depth"] - baseline["depth"]
+        pct = (full["nps"] / baseline["nps"] - 1) * 100 if baseline["nps"] else 0
+        print(f"{position_name}: enabled_depth_delta={delta:+d}, enabled_nps_delta={pct:+.1f}%")
+        if delta < 0 and pct < -5:
+            print(f"REGRESSION: search features collectively slower on {position_name}")
+        elif delta > 0 or pct > 5:
+            print(f"IMPROVEMENT: search features collectively faster on {position_name}")
+        else:
+            print(f"NO_CLEAR_SPEED_WIN: search features collectively similar on {position_name}")
+
 if __name__ == "__main__":
     main()
