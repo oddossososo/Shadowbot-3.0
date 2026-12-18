@@ -3,6 +3,10 @@ project(Shadowbot VERSION 3.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# UPDATED: Default single-configuration generators to an optimized Release build.
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+ set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
 include(FetchContent)
 FetchContent_Declare(chess_library GIT_REPOSITORY https://github.com/Disservin/chess-library.git GIT_TAG e6ef6b7a54a38534864f4cdafe8354162cd3e23e)
 FetchContent_Declare(fathom GIT_REPOSITORY https://github.com/jdart1/Fathom.git GIT_TAG master GIT_SHALLOW TRUE)
@@ -22,7 +26,7 @@ add_executable(shadowbot src/main.cpp)
 target_include_directories(shadowbot PRIVATE ${chess_library_SOURCE_DIR}/include)
 target_link_libraries(shadowbot PRIVATE fathom)
 target_compile_options(shadowbot PRIVATE
-    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -O3 -march=native -mtune=native -flto>
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -O3 -march=native -mtune=native -flto -DNDEBUG>
 )
 target_link_options(shadowbot PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-flto>)
 enable_testing()
