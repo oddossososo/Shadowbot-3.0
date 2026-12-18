@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import tempfile
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -18,7 +19,15 @@ LOG = logging.getLogger("shadowbot.learning")
 DATA_DIR = Path(os.environ.get("SHADOWBOT_LEARNING_DIR", "/data/shadowbot-learning"))
 DATA_FILE = DATA_DIR / "move-results.json"
 _LOCK = threading.Lock()
-_MIN_GAMES = max(2, int(os.environ.get("SHADOWBOT_LEARNING_MIN_GAMES", "3")))
+# UPDATED: confidence settings are tunable, with a safe 3-5 game evidence gate.
+_MIN_GAMES = max(3, min(5, int(os.environ.get("SHADOWBOT_LEARNING_MIN_GAMES", "3"))))
+_MIN_WIN_RATE = min(1.0, max(0.0, float(os.environ.get("SHADOWBOT_LEARNING_MIN_WIN_RATE", "0.45"))))
+_UCB_EXPLORATION = max(0.0, float(os.environ.get("SHADOWBOT_LEARNING_UCB_EXPLORATION", "0.08")))
+_BACKEND = os.environ.get("SHADOWBOT_LEARNING_BACKEND", "json").strip().lower()
+if _BACKEND not in ("json", "sqlite"):
+    LOG.warning("Unknown learning backend %r; using JSON", _BACKEND)
+    _BACKEND = "json"
+_SQLITE_FILE = Path(os.environ.get("SHADOWBOT_LEARNING_SQLITE_PATH", str(DATA_DIR / "move-results.sqlite3")))
 REPO = os.environ.get("SHADOWBOT_MEMORY_REPO", "oddossososo/Shadowbot-3.0")
 REPO_PATH = os.environ.get("SHADOWBOT_MEMORY_PATH", "docs/memory/move-results.json")
 GITHUB_TOKEN = os.environ.get("SHADOWBOT_GITHUB_TOKEN", os.environ.get("GITHUB_TOKEN", "")).strip()
@@ -68,6 +77,25 @@ def _load():
             _write_local(local)
             LOG.info("Loaded shared learning memory from GitHub Pages (%d positions)", len(local))
     return local
+
+
+# UPDATED: Shared crash-safe JSON writer; temp file is on the same filesystem.
+def _write_json_atomic(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=path.name + "-", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, separators=(",", ":"), sort_keys=True)
+            f.write("\\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_name, path)
+    finally:
+        try:
+            os.unlink(temp_name)
+        except FileNotFoundError:
+            pass
 
 
 def _write_local(data):
@@ -122,39 +150,128 @@ def _publish(data):
     return False
 
 
-def suggest_move(board):
-    """Return a proven legal move, used only among available opening-book moves.
+# UPDATED: Optional SQLite backend; JSON remains the default.
+def _sqlite_connect():
+    _SQLITE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(str(_SQLITE_FILE), timeout=15)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA busy_timeout=15000")
+    connection.execute("""CREATE TABLE IF NOT EXISTS move_results (
+        position TEXT NOT NULL, move TEXT NOT NULL,
+        w INTEGER NOT NULL DEFAULT 0, d INTEGER NOT NULL DEFAULT 0,
+        l INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(position, move))""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS learning_meta (
+        key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_move_results_position ON move_results(position)")
+    return connection
 
-    This learned preference never overrides Stockfish during normal play.
-    """
+
+def _sqlite_seed_from_pages(connection):
+    # UPDATED: One-time import preserves the existing public JSON experience book.
+    if connection.execute("SELECT 1 FROM learning_meta WHERE key='pages_seeded'").fetchone():
+        return
+    remote = _read_pages()
+    rows = []
+    if isinstance(remote, dict):
+        for position, moves in remote.items():
+            if not isinstance(moves, dict):
+                continue
+            for uci, stats in moves.items():
+                if isinstance(stats, dict):
+                    rows.append((position, uci, max(0, int(stats.get("w", 0))),
+                                 max(0, int(stats.get("d", 0))), max(0, int(stats.get("l", 0)))))
+    with connection:
+        if rows:
+            connection.executemany(
+                "INSERT OR IGNORE INTO move_results(position,move,w,d,l) VALUES(?,?,?,?,?)", rows
+            )
+        connection.execute("INSERT OR REPLACE INTO learning_meta(key,value) VALUES('pages_seeded','1')")
+    LOG.info("SQLite experience book initialized from Pages (%d move records)", len(rows))
+
+
+def _sqlite_entries(position):
+    with _LOCK:
+        connection = _sqlite_connect()
+        try:
+            _sqlite_seed_from_pages(connection)
+            rows = connection.execute(
+                "SELECT move,w,d,l FROM move_results WHERE position=?", (position,)
+            ).fetchall()
+            return {uci: {"w": w, "d": d, "l": l} for uci, w, d, l in rows}
+        finally:
+            connection.close()
+
+
+def _sqlite_record(positions, field):
+    # UPDATED: Each game's increments are committed in one SQLite transaction.
+    with _LOCK:
+        connection = _sqlite_connect()
+        try:
+            _sqlite_seed_from_pages(connection)
+            with connection:
+                for fen, uci in positions:
+                    connection.execute(
+                        f"""INSERT INTO move_results(position,move,{field}) VALUES(?,?,1)
+                            ON CONFLICT(position,move) DO UPDATE SET {field}={field}+1""",
+                        (_position_key(fen), uci),
+                    )
+        finally:
+            connection.close()
+
+
+def _position_entries(board):
     key = _position_key(board.fen())
+    if _BACKEND == "sqlite":
+        return _sqlite_entries(key)
     with _LOCK:
         data = _load()
     entries = data.get(key, {})
+    return entries if isinstance(entries, dict) else {}
+
+
+def has_position_data(board):
+    """True when this FEN has records, even if they are not yet trusted."""
+    return bool(_position_entries(board))
+
+
+def suggest_move(board, allowed_moves=None):
+    """Return a legal experience move only when evidence is sufficient and safe.
+
+    w/d/l are always from the perspective of the player who made the recorded
+    move (the bot), so White and Black records use identical semantics.
+    """
+    entries = _position_entries(board)
+    allowed = {move.uci() for move in allowed_moves} if allowed_moves is not None else None
+    total_at_position = sum(
+        max(0, int(v.get("w", 0))) + max(0, int(v.get("d", 0))) + max(0, int(v.get("l", 0)))
+        for v in entries.values() if isinstance(v, dict)
+    )
     candidates = []
     for uci, stats in entries.items():
-        games = int(stats.get("w", 0)) + int(stats.get("d", 0)) + int(stats.get("l", 0))
+        if not isinstance(stats, dict) or (allowed is not None and uci not in allowed):
+            continue
+        wins, draws, losses = (max(0, int(stats.get(k, 0))) for k in ("w", "d", "l"))
+        games = wins + draws + losses
         if games < _MIN_GAMES:
             continue
-        # Bayesian smoothing gives unseen/rare moves a neutral prior.
-        # This prevents three lucky games from dominating a larger evidence base.
-        wins = int(stats.get("w", 0))
-        draws = int(stats.get("d", 0))
-        score = (wins + 0.5 * draws + 2.0) / (games + 4.0)
-        candidates.append((score, games, uci))
-    if not candidates:
-        return None
+        # UPDATED: Laplace-smoothed score and a hard 45% (configurable) safety floor.
+        win_rate = (wins + 0.5 * draws + 1.0) / (games + 2.0)
+        if win_rate < _MIN_WIN_RATE:
+            continue
+        # UPDATED: UCB1-style exploration only ranks moves that passed confidence/safety.
+        bonus = _UCB_EXPLORATION * math.sqrt(math.log(max(2, total_at_position + 1)) / games)
+        candidates.append((win_rate + bonus, win_rate, games, uci))
     candidates.sort(reverse=True)
-    best_score, _, best_uci = candidates[0]
-    if best_score < 0.55:
-        return None
-    try:
-        import chess
-        move = chess.Move.from_uci(best_uci)
-        return move if move in board.legal_moves else None
-    except (ValueError, TypeError):
-        return None
-
+    for _, win_rate, games, uci in candidates:
+        try:
+            import chess
+            move = chess.Move.from_uci(uci)
+        except (ValueError, TypeError):
+            continue
+        if move in board.legal_moves:
+            LOG.info("Experience-book move %s: games=%d smoothed_win_rate=%.3f", uci, games, win_rate)
+            return move
+    return None
 
 def _position_key(fen):
     return " ".join(fen.split()[:4])
@@ -165,6 +282,11 @@ def record_selfplay_game(positions, result):
     if result not in ("win", "draw", "loss") or not positions:
         return
     field = {"win": "w", "draw": "d", "loss": "l"}[result]
+    # UPDATED: SQLite keeps the same self-play update semantics.
+    if _BACKEND == "sqlite":
+        _sqlite_record(positions, field)
+        LOG.info("SQLite self-play memory updated: moves=%d", len(positions))
+        return
     local_path = DATA_DIR / "selfplay-results.json"
     url = f"https://api.github.com/repos/{REPO}/contents/{SELFPLAY_REPO_PATH}"
     headers = {
@@ -214,10 +336,8 @@ def record_selfplay_game(positions, result):
                 stats[field] = int(stats.get(field, 0)) + 1
 
             DATA_DIR.mkdir(parents=True, exist_ok=True)
-            local_path.write_text(
-                json.dumps(data, separators=(",", ":"), sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
+            # UPDATED: self-play JSON uses the same atomic replace strategy.
+            _write_json_atomic(local_path, data)
             if not GITHUB_TOKEN:
                 LOG.warning("Self-play results saved locally but not published: GitHub Actions write token unavailable")
                 return
@@ -248,6 +368,11 @@ def record_game(positions, result):
     if result not in ("win", "draw", "loss") or not positions:
         return
     field = {"win": "w", "draw": "d", "loss": "l"}[result]
+    # UPDATED: Same public function supports JSON and SQLite storage.
+    if _BACKEND == "sqlite":
+        _sqlite_record(positions, field)
+        LOG.info("SQLite learning updated: result=%s moves=%d", result, len(positions))
+        return
     with _LOCK:
         data = _load()
         for fen, uci in positions:
