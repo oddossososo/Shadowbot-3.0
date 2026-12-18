@@ -1343,13 +1343,6 @@ void go(const std::string& command) {
     nodes=0; stopped=false; syzygy_wdl_probe_count=0;
     if(legal.size()==1) {
         std::cout << "info string only one legal move; skipping search\n";
-        // UPDATED: Print actual activity so the A/B test can spot inactive rules.
-    std::cout << "info string selective razoring=" << razoring_attempts << "/" << razoring_cutoffs
-              << " capture_futility=" << capture_futility_prunes
-              << " history=" << history_prunes
-              << " extended_futility=" << extended_futility_prunes
-              << " multicut_probes=" << multicut_probes
-              << " multicut_cutoffs=" << multicut_cutoffs << "\\n";
     std::cout << "bestmove " << chess::uci::moveToUci(legal[0]) << "\n";
         return;
     }
@@ -1456,6 +1449,13 @@ void go(const std::string& command) {
               << " nps " << (elapsed > 0 ? nodes * 1000 / static_cast<std::uint64_t>(elapsed) : nodes * 1000)
               << " tbhits " << syzygy_wdl_probe_count << "\n";
     std::cout << "info string Syzygy WDL probes " << syzygy_wdl_probe_count << "\n";
+    // UPDATED: Print actual activity so the A/B test can spot inactive rules.
+    std::cout << "info string selective razoring=" << razoring_attempts << "/" << razoring_cutoffs
+              << " capture_futility=" << capture_futility_prunes
+              << " history=" << history_prunes
+              << " extended_futility=" << extended_futility_prunes
+              << " multicut_probes=" << multicut_probes
+              << " multicut_cutoffs=" << multicut_cutoffs << "\n";
     std::cout << "bestmove " << chess::uci::moveToUci(best_move) << "\n";
     use_deadline = false;
 }
