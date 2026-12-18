@@ -6,6 +6,7 @@ The public Pages copy is refreshed whenever a completed game is recorded.
 import base64
 import json
 import logging
+import math
 import os
 import tempfile
 import sqlite3
