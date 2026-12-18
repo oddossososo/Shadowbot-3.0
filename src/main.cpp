@@ -456,18 +456,33 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
 // Alpha-beta often cuts off early, so this avoids ordering moves that are never searched.
 inline void order_next_move(chess::Movelist& moves, chess::Movelist::size_type first,
                             const chess::Board& b, int ply,
-                            const chess::Move& tt_move, bool has_tt_move) {
+                            const chess::Move& tt_move, bool has_tt_move,
+                            std::array<int, 256>& cached_scores,
+                            std::array<bool, 256>& score_ready) {
     if (!use_move_ordering || first >= moves.size()) return;
+    // Score each move at most once per node. In particular, SEE can be costly;
+    // recomputing it for every selection pass made ordering quadratic in work.
+    auto score_at = [&](chess::Movelist::size_type i) {
+        if (!score_ready[i]) {
+            cached_scores[i] = move_order_score(b, moves[i], ply, tt_move, has_tt_move);
+            score_ready[i] = true;
+        }
+        return cached_scores[i];
+    };
     chess::Movelist::size_type best = first;
-    int best_score = move_order_score(b, moves[first], ply, tt_move, has_tt_move);
+    int best_score = score_at(first);
     for (chess::Movelist::size_type i = first + 1; i < moves.size(); ++i) {
-        const int score = move_order_score(b, moves[i], ply, tt_move, has_tt_move);
+        const int score = score_at(i);
         if (score > best_score) {
             best = i;
             best_score = score;
         }
     }
-    if (best != first) std::iter_swap(moves.begin() + first, moves.begin() + best);
+    if (best != first) {
+        std::iter_swap(moves.begin() + first, moves.begin() + best);
+        std::swap(cached_scores[first], cached_scores[best]);
+        std::swap(score_ready[first], score_ready[best]);
+    }
 }
 
 inline void update_quiet_history(const chess::Board& b, const chess::Move& move,
@@ -921,8 +936,11 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     std::array<chess::Move, 64> low_priority_moves{};
     std::size_t low_priority_count = 0;
     bool beta_cutoff = false;
+    std::array<int, 256> cached_move_scores{};
+    std::array<bool, 256> move_score_ready{};
     for (chess::Movelist::size_type move_index = 0; move_index < moves.size(); ++move_index) {
-        order_next_move(moves, move_index, b, ply, tt_move, tt_hit);
+        order_next_move(moves, move_index, b, ply, tt_move, tt_hit,
+                        cached_move_scores, move_score_ready);
         const chess::Move move = moves[move_index];
         const bool quiet = !b.isCapture(move) && !is_promotion(move);
 
