@@ -124,18 +124,27 @@ jobs:
           test "$TRAINED" -gt 0
           echo "Five-hour-fifty-minute training window complete. Dataset refresh/training cycles: $TRAINED"
 
-      - name: Publish trained weights to this branch
+      - name: Publish trained weights and report to repository
         run: |
           set -euo pipefail
+          mkdir -p docs/memory
+          cp eval-weights.json docs/memory/eval-weights.json
+          cp teacher-training.json docs/memory/teacher-training.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add eval-weights.json
+          git add eval-weights.json docs/memory/eval-weights.json docs/memory/teacher-training.json
           if git diff --cached --quiet; then
-            echo "Weights unchanged; nothing to commit."
+            echo "Training report unchanged; nothing to commit."
           else
-            git commit -m "Train Shadowbot evaluation with Stockfish"
+            git commit -m "Publish new Shadowbot teacher training results"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
+
+      - name: Publish updated GitHub Pages memory
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run pages-memory.yml --ref main
 
       - name: Rebuild and restart bot with newly trained weights
         if: github.ref == 'refs/heads/main'
