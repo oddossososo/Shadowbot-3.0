@@ -4,6 +4,7 @@ import json,logging,math,os,shutil,subprocess,threading,time,zipfile
 from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
 from learning import record_game, suggest_move as learning_suggest_move
+from selfplay import selfplay_scheduler
 API="https://lichess.org"
 raw_token=os.environ.get("LICHESS_TOKEN", "").strip().strip('"').strip("'").strip()
 if raw_token.lower().startswith("bearer "):raw_token=raw_token[7:].strip()
@@ -505,6 +506,7 @@ def main():
  LOG.info("Automatic challenges: target=%s interval=%ss clock=%s+%s",
           CHALLENGE_USER,CHALLENGE_INTERVAL,CHALLENGE_CLOCK,CHALLENGE_INCREMENT)
  threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True).start()
+ threading.Thread(target=selfplay_scheduler,args=(ENGINE,ACTIVE,LOCK),daemon=True,name="shadowbot-selfplay").start()
  retry_delay=2
  LOG.info("Lichess authentication OK: account=%s title=BOT; engine=Shadowbot C++ with Fathom; Rebel book=%s; local Syzygy=%s (5 pieces); remote API up to %d pieces",
           a.get("username",bid),BOOK,SYZYGY_PATH,SYZYGY_MAX_PIECES)
