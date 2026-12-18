@@ -1,3 +1,4 @@
+# UPDATED: Publish only the filtered WDL source files.
 name: Sync verified Shadowbot experience memory
 
 on:
@@ -6,6 +7,7 @@ on:
     paths:
       - ".github/workflows/sync-lichess-learning.yml"
       - "scripts/sync_lichess_learning.py"
+      # UPDATED: Rebuild Pages whenever verified inputs change.
       - "docs/memory/verified-move-results.json"
       - "docs/memory/selfplay-results.json"
   workflow_dispatch:
