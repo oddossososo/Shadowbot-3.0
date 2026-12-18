@@ -1,6 +1,11 @@
 name: Sync Shadowbot learning from Lichess
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/sync-lichess-learning.yml"
+      - "scripts/sync_lichess_learning.py"
   workflow_dispatch:
   schedule:
     - cron: "17,47 * * * *"
