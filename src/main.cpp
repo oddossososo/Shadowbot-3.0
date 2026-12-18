@@ -844,8 +844,10 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     int tb_score=0;
     if (probe_syzygy_wdl(b,0,ply,tb_score)) return tb_score;
     const bool in_check = b.inCheck();
-    const int stand_pat = evaluate(b);
-    if (ply >= MAX_PLY) return stand_pat;
+    // UPDATED: A checked side has no stand-pat option. Avoid running the
+    // relatively expensive static evaluator at every quiescence check node.
+    const int stand_pat = in_check ? -INF : evaluate(b);
+    if (ply >= MAX_PLY) return in_check ? evaluate(b) : stand_pat;
     if (!in_check) {
         if (stand_pat >= beta) return stand_pat;
         if (stand_pat > alpha) alpha = stand_pat;
