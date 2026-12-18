@@ -7,7 +7,7 @@ on:
 
 permissions:
   actions: read
-  contents: read
+  contents: write
 
 concurrency:
   group: shadowbot-live-bot
@@ -62,6 +62,7 @@ jobs:
       - name: Start Shadowbot on Lichess
         env:
           LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
+          SHADOWBOT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHADOWBOT_ENGINE_PATH: build/shadowbot
           SHADOWBOT_BOOK_PATH: book.bin
           SHADOWBOT_SYZYGY_PATH: syzygy
