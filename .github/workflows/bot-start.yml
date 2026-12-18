@@ -63,6 +63,8 @@ jobs:
         env:
           LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
           SHADOWBOT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHADOWBOT_MEMORY_PATH: docs/memory/verified-move-results.json
+          SHADOWBOT_PAGES_MEMORY_URL: https://oddossososo.github.io/Shadowbot-3.0/memory/verified-move-results.json
           SHADOWBOT_ENGINE_PATH: build/shadowbot
           SHADOWBOT_BOOK_PATH: book.bin
           SHADOWBOT_SYZYGY_PATH: syzygy
