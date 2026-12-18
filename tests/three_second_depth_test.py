@@ -31,15 +31,15 @@ def main():
     commands += ["ucinewgame", "position startpos",
                  f"go movetime {args.movetime_ms}", "quit"]
     started = time.perf_counter()
-    result = subprocess.run([engine], input="\\n".join(commands)+"\\n",
+    result = subprocess.run([engine], input="\n".join(commands)+"\n",
                             text=True, capture_output=True,
                             timeout=args.movetime_ms/1000+15, check=True)
     wall_ms = (time.perf_counter()-started)*1000
-    depths = [int(x) for x in re.findall(r"^info depth (\\d+)", result.stdout, re.M)]
-    nodes = re.findall(r"^info nodes (\\d+) time (\\d+) nps (\\d+)", result.stdout, re.M)
-    best = re.findall(r"^bestmove (\\S+)", result.stdout, re.M)
+    depths = [int(x) for x in re.findall(r"^info depth (\d+)", result.stdout, re.M)]
+    nodes = re.findall(r"^info nodes (\d+) time (\d+) nps (\d+)", result.stdout, re.M)
+    best = re.findall(r"^bestmove (\S+)", result.stdout, re.M)
     if not depths or not nodes or not best:
-        raise SystemExit("FAILED: engine did not return complete depth/time statistics\\n"+result.stdout)
+        raise SystemExit("FAILED: engine did not return complete depth/time statistics\n"+result.stdout)
     n, ms, nps = map(int, nodes[-1])
     print(f"position=startpos budget_ms={args.movetime_ms} wall_ms={wall_ms:.1f}")
     print(f"deepest_completed_depth={max(depths)}")
