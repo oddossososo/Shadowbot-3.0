@@ -153,6 +153,12 @@ bool use_futility_pruning = true;
 bool use_reverse_futility_pruning = true;
 // UPDATED: ProbCut searches promising captures at reduced depth before the full tree.
 bool use_probcut = true;
+// UPDATED: Five independently switchable selective-search experiments.
+bool use_razoring = true;
+bool use_capture_futility_pruning = true;
+bool use_history_pruning = true;
+bool use_extended_futility_pruning = true;
+bool use_multicut_pruning = false;
 bool use_aspiration_windows = true;
 
 inline bool is_promotion(const chess::Move& move) {
@@ -924,6 +930,12 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
 
     // Static evaluation is reused by pruning and move ordering.
     const int static_eval = evaluate(b);
+    // UPDATED: Shallow razoring, verified by quiescence before returning.
+    if (use_razoring && !pv_node && !in_check && depth <= 2 && static_eval + 180 * depth <= alpha) {
+        const int razor_score = quiescence(b, alpha - 1, alpha, ply);
+        if (stopped) return 0;
+        if (razor_score <= alpha) return razor_score;
+    }
 
     // Null-move pruning: give the opponent a free tempo. A fail-high is a
     // lower bound, so it is safe only at non-PV nodes with material to move.
@@ -988,6 +1000,22 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         }
     }
 
+    // UPDATED: Multi-cut experiment; disabled by default pending tactical A/B tests.
+    if (use_multicut_pruning && !pv_node && !in_check && depth >= 7 && beta < MATE - MAX_PLY && beta > -MATE + MAX_PLY) {
+        chess::Movelist candidates; chess::movegen::legalmoves(candidates, b);
+        std::array<int, 256> scores{}; std::array<bool, 256> ready{}; int cut_count = 0;
+        const int limit = std::min<int>(8, static_cast<int>(candidates.size()));
+        for (int i = 0; i < limit; ++i) {
+            order_next_move(candidates, static_cast<chess::Movelist::size_type>(i), b, ply, tt_move, tt_hit, scores, ready);
+            const chess::Move candidate = candidates[static_cast<chess::Movelist::size_type>(i)];
+            make_move(b, candidate);
+            const int probe = -search(b, depth - 3, -beta, -beta + 1, ply + 1, false);
+            unmake_move(b, candidate);
+            if (stopped) return 0;
+            if (probe >= beta && ++cut_count >= 3) return probe;
+        }
+    }
+
     // Reverse futility pruning at shallow non-PV nodes.
     if (use_reverse_futility_pruning && !pv_node && !in_check && depth <= 3) {
         const int margin = (45 + 4 * depth) * depth;
@@ -1031,6 +1059,28 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         // always searched so this cannot leave a non-terminal node unsearched.
         if (use_futility_pruning && !in_check && !pv_node && depth <= 2 && move_count > 0 && quiet &&
             static_eval + 110 * depth <= alpha) {
+            if (low_priority_count < low_priority_moves.size()) low_priority_moves[low_priority_count++] = move;
+            continue;
+        }
+
+        // UPDATED: Conservative capture futility; special captures/promotions stay searchable.
+        if (use_capture_futility_pruning && !in_check && !pv_node && depth <= 2 && move_count > 0 && b.isCapture(move) && move.typeOf() == chess::Move::NORMAL) {
+            const chess::Piece victim = b.at(move.to());
+            const int gain = victim == chess::Piece::NONE ? 0 : VALUES[static_cast<int>(victim.type())];
+            if (static_eval + gain + 120 * depth <= alpha && !see_ge(b, move, -40 * depth)) {
+                if (low_priority_count < low_priority_moves.size()) low_priority_moves[low_priority_count++] = move;
+                continue;
+            }
+        }
+        // UPDATED: Extended depth-3 quiet futility with deferred recovery.
+        if (use_extended_futility_pruning && !in_check && !pv_node && depth == 3 && move_count > 2 && quiet && static_eval + 360 <= alpha) {
+            if (low_priority_count < low_priority_moves.size()) low_priority_moves[low_priority_count++] = move;
+            continue;
+        }
+        // UPDATED: Defer strongly negative-history quiet moves in shallow nodes.
+        const int history_side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
+        const int move_history = history_scores[history_side][move.from().index()][move.to().index()];
+        if (use_history_pruning && !in_check && !pv_node && depth <= 4 && move_count > 3 && quiet && move_history < -700) {
             if (low_priority_count < low_priority_moves.size()) low_priority_moves[low_priority_count++] = move;
             continue;
         }
@@ -1423,6 +1473,11 @@ int main() {
                       << "option name UseFutilityPruning type check default true\n"
                       << "option name UseReverseFutilityPruning type check default true\n"
                       << "option name UseProbCut type check default true\n"
+                      << "option name UseRazoring type check default true\\n"
+                      << "option name UseCaptureFutilityPruning type check default true\\n"
+                      << "option name UseHistoryPruning type check default true\\n"
+                      << "option name UseExtendedFutilityPruning type check default true\\n"
+                      << "option name UseMultiCutPruning type check default false\\n"
                       << "option name UseAspirationWindows type check default true\n"
                       << "uciok\n";
         } else if (line == "isready") {
@@ -1459,6 +1514,16 @@ int main() {
             const std::string v=line.substr(std::string("setoption name UseReverseFutilityPruning value ").size()); shadowbot::use_reverse_futility_pruning=(v=="true"||v=="1");
         } else if(line.rfind("setoption name UseProbCut value ",0)==0) {
             const std::string v=line.substr(std::string("setoption name UseProbCut value ").size()); shadowbot::use_probcut=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseRazoring value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseRazoring value ").size()); shadowbot::use_razoring=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseCaptureFutilityPruning value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseCaptureFutilityPruning value ").size()); shadowbot::use_capture_futility_pruning=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseHistoryPruning value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseHistoryPruning value ").size()); shadowbot::use_history_pruning=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseExtendedFutilityPruning value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseExtendedFutilityPruning value ").size()); shadowbot::use_extended_futility_pruning=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseMultiCutPruning value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseMultiCutPruning value ").size()); shadowbot::use_multicut_pruning=(v=="true"||v=="1");
         } else if(line.rfind("setoption name UseAspirationWindows value ",0)==0) {
             const std::string v=line.substr(std::string("setoption name UseAspirationWindows value ").size()); shadowbot::use_aspiration_windows=(v=="true"||v=="1");
         } else if(line.rfind("setoption name OwnBook value ",0)==0) {
