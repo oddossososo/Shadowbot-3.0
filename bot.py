@@ -3,6 +3,7 @@
 import json,logging,math,os,shutil,subprocess,threading,time,zipfile
 from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
+# UPDATED: expose confidence-aware FEN book lookup without changing bot interfaces.
 from learning import record_game, has_position_data as learning_has_position, suggest_move as learning_suggest_move
 from selfplay import selfplay_scheduler
 API="https://lichess.org"
