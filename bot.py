@@ -3,7 +3,7 @@
 import json,logging,math,os,shutil,subprocess,threading,time,zipfile
 from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
-from learning import record_game, suggest_move as learning_suggest_move
+from learning import record_game, has_position_data as learning_has_position, suggest_move as learning_suggest_move
 from selfplay import selfplay_scheduler
 API="https://lichess.org"
 raw_token=os.environ.get("LICHESS_TOKEN", "").strip().strip('"').strip("'").strip()
@@ -24,6 +24,8 @@ TABLEBASE_URL="https://tablebase.lichess.ovh/standard"
 TABLEBASE_SESSION=requests.Session();TABLEBASE_SESSION.headers.update({"User-Agent":"Shadowbot 3.0 chess bot"})
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson"})
 LOG=logging.getLogger("shadowbot");ACTIVE=set();LOCK=threading.Lock()
+# UPDATED: per-game-thread move source avoids cross-talk between concurrent Lichess games.
+_MOVE_CHOICE = threading.local()
 def post(path, data=None):
  r=S.post(f"{API}{path}",data=data,timeout=20);r.raise_for_status();return r
 
@@ -229,7 +231,37 @@ def run_shadowbot(board,state):
     _stop_shadowbot()
   return _fallback_move(board)
 
+# UPDATED: Reject experience-book moves that lose too much engine evaluation.
+def _experience_move_is_safe(board, move):
+ global SHADOWBOT_PROCESS
+ max_drop = max(100, int(os.environ.get("SHADOWBOT_BOOK_MAX_EVAL_DROP_CP", "250")))
+ depth = max(2, min(8, int(os.environ.get("SHADOWBOT_BOOK_VERIFY_DEPTH", "4"))))
+ with SHADOWBOT_LOCK:
+  if SHADOWBOT_PROCESS is None:
+   return False
+  try:
+   before_info = SHADOWBOT_PROCESS.analyse(board, chess.engine.Limit(depth=depth))
+   after_board = board.copy()
+   after_board.push(move)
+   after_info = SHADOWBOT_PROCESS.analyse(after_board, chess.engine.Limit(depth=depth))
+   before_score = before_info["score"].pov(board.turn).score(mate_score=100000)
+   after_score = after_info["score"].pov(board.turn).score(mate_score=100000)
+   if before_score is None or after_score is None:
+    return False
+   drop = before_score - after_score
+   if drop > max_drop:
+    LOG.warning("Rejected experience-book move %s: engine eval dropped %d cp (limit %d)",
+                move.uci(), drop, max_drop)
+    return False
+   return True
+  except Exception:
+   LOG.exception("Could not verify experience-book move quality; falling back to engine search")
+   return False
+
+
 def choose(b,state):
+ # UPDATED: record source per game thread so only engine-vetted moves enter learning.
+ _MOVE_CHOICE.source = "search"
  # One decision pipeline, with every candidate checked against the live board.
  legal=list(b.legal_moves)
  if not legal:return None
@@ -243,6 +275,7 @@ def choose(b,state):
   tb_move=get_online_tablebase_move(b)
   if tb_move in legal:
    LOG.info("Online tablebase move: %s",tb_move.uci())
+   _MOVE_CHOICE.source = "tablebase"
    return tb_move
 
  # 2. Honour the requested e4/e5 start only in the exact initial position.
@@ -250,12 +283,14 @@ def choose(b,state):
   move=chess.Move.from_uci("e2e4")
   if move in legal:
    LOG.info("Opening policy selected e4")
+   _MOVE_CHOICE.source = "opening-policy"
    return move
  if (b.turn==chess.BLACK and len(b.move_stack)==1
      and b.move_stack[0]==chess.Move.from_uci("e2e4")):
   move=chess.Move.from_uci("e7e5")
   if move in legal:
    LOG.info("Opening policy selected e5")
+   _MOVE_CHOICE.source = "opening-policy"
    return move
 
  # 3. Rebel Polyglot book is used for the first two full moves only.
@@ -265,15 +300,25 @@ def choose(b,state):
    with chess.polyglot.open_reader(BOOK) as reader:
     book_moves=[entry.move for entry in reader.find_all(b) if entry.move in legal]
    if book_moves:
-    # Use proven game outcomes only to break ties among legal book moves.
-    learned=learning_suggest_move(b)
+    # UPDATED: FEN-to-WDL entries must pass confidence, safe-rate and engine checks.
+    learned=learning_suggest_move(b, allowed_moves=book_moves)
     if learned in book_moves:
-     book_move=learned
-     LOG.info("Learned Rebel book preference: %s (ply=%d)",book_move.uci(),len(b.move_stack))
-    else:
-     with chess.polyglot.open_reader(BOOK) as reader:
-      book_move=reader.weighted_choice(b).move
+     if _experience_move_is_safe(b, learned):
+      _MOVE_CHOICE.source = "experience"
+      LOG.info("Verified FEN-to-WDL experience move: %s (ply=%d)",learned.uci(),len(b.move_stack))
+      return learned
+     LOG.info("Experience move failed engine quality check; using deep engine search")
+     return run_shadowbot(b,state)
+    # UPDATED: Existing records with weak confidence or a losing score must not
+    # be bypassed by a different Polyglot move; hand the position to C++ search.
+    if learning_has_position(b):
+     LOG.info("Experience data exists but no move passed confidence/safety; using C++ search")
+     return run_shadowbot(b,state)
+    # Keep the original Polyglot fallback for positions with no FEN-to-WDL data.
+    with chess.polyglot.open_reader(BOOK) as reader:
+     book_move=reader.weighted_choice(b).move
     if book_move in legal:
+     _MOVE_CHOICE.source = "polyglot"
      LOG.info("Rebel opening book move: %s (ply=%d)",book_move.uci(),len(b.move_stack))
      return book_move
   except (OSError,ValueError,IndexError,chess.polyglot.PolyglotError):
@@ -421,7 +466,13 @@ def game(gid,botid):
      if m not in b.legal_moves:
       raise RuntimeError("Selected move is illegal: "+m.uci())
      LOG.info("Playing: game=%s move=%s",gid,m.uci())
-     training_positions.append((b.fen(),m.uci()))
+     # UPDATED: Engine-search, exact-tablebase and verified experience moves are
+     # eligible for reinforcement. Unverified Polyglot/policy moves are excluded.
+     source = getattr(_MOVE_CHOICE, "source", "search")
+     if source in ("search", "tablebase", "experience"):
+      training_positions.append((b.fen(),m.uci()))
+     else:
+      LOG.info("Not reinforcing unverified %s move %s", source, m.uci())
      post(f"/api/bot/game/{gid}/move/{m.uci()}")
      LOG.info("Move submitted: game=%s move=%s",gid,m.uci())
     except Exception:
