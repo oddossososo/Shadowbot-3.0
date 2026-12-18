@@ -468,8 +468,20 @@ def game(gid,botid):
     last=n
     if b.turn!=color:
      continue
-    if b.is_game_over(claim_draw=True):
-     LOG.info("No move needed: game=%s position is already over",gid)
+    # UPDATED: Claim threefold-repetition and 50-move draws instead of
+    # silently skipping the turn (which leaves the Lichess game frozen).
+    if b.can_claim_draw():
+     try:
+      post(f"/api/bot/game/{gid}/claim-draw")
+      LOG.info("Claimed available draw: game=%s threefold=%s fifty_move=%s",
+               gid, b.can_claim_threefold_repetition(), b.can_claim_fifty_moves())
+      continue
+     except requests.RequestException:
+      LOG.exception("Draw claim failed; continuing with a legal move: game=%s", gid)
+
+    # UPDATED: Only skip positions that are actually terminal without a claim.
+    if b.is_game_over(claim_draw=False):
+     LOG.info("No move needed: game=%s position is terminal (%s)",gid,b.result(claim_draw=False))
      continue
     LOG.info("Thinking: game=%s ply=%d legal_moves=%d engine_search_target=3s",gid,n,len(list(b.legal_moves)))
     try:
