@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -43,8 +44,54 @@ struct PolyglotEntry { std::uint64_t key; std::uint16_t move, weight; };
 std::vector<PolyglotEntry> opening_book;
 std::mt19937_64 book_rng{std::random_device{}()};
 
-struct EvalWeights { int pawn_structure = 1000; int king_safety = 1000; int mobility = 0; int knight_outpost = 1000; };
+struct EvalWeights { int pawn_structure = 1000; int king_safety = 1000; int mobility = 0; int knight_outpost = 1000; int nnue = 1000; };
 EvalWeights eval_weights;
+
+// UPDATED: Compact custom Shadowbot NNUE; independent of teacher-engine weights.
+constexpr std::uint32_t NNUE_INPUTS = 768, NNUE_HIDDEN = 32;
+struct ShadowNnue {
+    bool loaded = false;
+    std::int32_t output_bias = 0;
+    std::array<std::int16_t, NNUE_HIDDEN> hidden_bias{};
+    std::vector<std::int16_t> input_weights;
+    std::array<std::int16_t, NNUE_HIDDEN> output_weights{};
+} nnue;
+
+bool load_nnue(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    char magic[8]{}; std::uint32_t inputs=0, hidden=0; std::int32_t output_bias=0;
+    f.read(magic,8); f.read(reinterpret_cast<char*>(&inputs),4);
+    f.read(reinterpret_cast<char*>(&hidden),4); f.read(reinterpret_cast<char*>(&output_bias),4);
+    if (!f || std::memcmp(magic,"SBNNUE1",7)!=0 || inputs!=NNUE_INPUTS || hidden!=NNUE_HIDDEN) return false;
+    ShadowNnue candidate; candidate.output_bias=output_bias;
+    candidate.input_weights.resize(static_cast<std::size_t>(inputs)*hidden);
+    f.read(reinterpret_cast<char*>(candidate.hidden_bias.data()),sizeof(candidate.hidden_bias));
+    f.read(reinterpret_cast<char*>(candidate.input_weights.data()),
+           static_cast<std::streamsize>(candidate.input_weights.size()*sizeof(std::int16_t)));
+    f.read(reinterpret_cast<char*>(candidate.output_weights.data()),sizeof(candidate.output_weights));
+    if (!f || f.peek()!=std::char_traits<char>::eof()) return false;
+    candidate.loaded=true; nnue=std::move(candidate); return true;
+}
+
+int nnue_evaluate(const chess::Board& b) {
+    std::array<std::int32_t,NNUE_HIDDEN> acc{};
+    for(std::size_t h=0;h<NNUE_HIDDEN;++h) acc[h]=static_cast<std::int32_t>(nnue.hidden_bias[h])*256;
+    const bool white_view=b.sideToMove()==chess::Color::WHITE;
+    for(int sq=0;sq<64;++sq) {
+        const chess::Piece p=b.at(chess::Square(sq)); if(p==chess::Piece::NONE) continue;
+        const int type=static_cast<int>(p.type());
+        const bool own=(p.color()==chess::Color::WHITE)==white_view;
+        const int oriented=white_view?sq:(sq^56);
+        const std::size_t feature=static_cast<std::size_t>((own?0:6)+type)*64+static_cast<std::size_t>(oriented);
+        const std::size_t base=feature*NNUE_HIDDEN;
+        for(std::size_t h=0;h<NNUE_HIDDEN;++h) acc[h]+=nnue.input_weights[base+h];
+    }
+    std::int64_t out=0;
+    for(std::size_t h=0;h<NNUE_HIDDEN;++h)
+        out+=static_cast<std::int64_t>(std::clamp(acc[h]/256,0,127))*nnue.output_weights[h];
+    return std::clamp(static_cast<int>(out/256)+nnue.output_bias,-12000,12000);
+}
 
 // Fathom uses the same A1=0 square indexing as the chess library.
 struct TbPosition { std::uint64_t white, black, kings, queens, rooks, bishops, knights, pawns; unsigned rule50, castling, ep; bool turn; };
@@ -805,6 +852,7 @@ int evaluate(const chess::Board& b) {
     score += king_safety_score * eval_weights.king_safety / 1000;
     score += mobility_score * eval_weights.mobility;
     score += knight_outpost_score * eval_weights.knight_outpost / 1000;
+    if (nnue.loaded) return nnue_evaluate(b) * eval_weights.nnue / 1000;
     return b.sideToMove() == chess::Color::WHITE ? score : -score;
 }
 
@@ -835,11 +883,12 @@ void set_eval_weights_file(const std::string& path) {
     loaded.king_safety = std::clamp(read_weight("king_safety", loaded.king_safety), 500, 1500);
     loaded.mobility = std::clamp(read_weight("mobility", loaded.mobility), -5, 5);
     loaded.knight_outpost = std::clamp(read_weight("knight_outpost", loaded.knight_outpost), 500, 1500);
+    loaded.nnue = std::clamp(read_weight("nnue", loaded.nnue), 500, 1500);
     eval_weights = loaded;
     std::cout << "info string evaluation weights loaded: pawn="
               << loaded.pawn_structure << " king=" << loaded.king_safety
               << " mobility=" << loaded.mobility
-              << " outpost=" << loaded.knight_outpost << "\n";
+              << " outpost=" << loaded.knight_outpost << " nnue=" << loaded.nnue << "\n";
 }
 
 inline bool time_up(bool force_check=false) {
@@ -1499,6 +1548,7 @@ int main() {
                       << "option name SyzygyProbeDepth type spin default 1 min 1 max 100\n"
                       << "option name Syzygy50MoveRule type check default true\n"
                       << "option name EvalWeightsFile type string default <empty>\n"
+                      << "option name NNUEFile type string default <empty>\n"
                       << "option name UseTranspositionTable type check default true\n"
                       << "option name UseMoveOrdering type check default true\n"
                       << "option name UseHistoryHeuristics type check default true\n"
@@ -1577,6 +1627,10 @@ int main() {
             std::cout<<"info string Polyglot book "<<(ok?"loaded":"not loaded")<<"\n";
         } else if(line.rfind("setoption name EvalWeightsFile value ",0)==0) {
             shadowbot::set_eval_weights_file(line.substr(std::string("setoption name EvalWeightsFile value ").size()));
+        } else if(line.rfind("setoption name NNUEFile value ",0)==0) {
+            const std::string path=line.substr(std::string("setoption name NNUEFile value ").size());
+            const bool ok=shadowbot::load_nnue(path);
+            std::cout << "info string Shadowbot NNUE " << (ok ? "loaded" : "not loaded") << ": " << path << "\n";
         } else if(line.rfind("setoption name SyzygyPath value ",0)==0) {
             shadowbot::set_syzygy_path(line.substr(std::string("setoption name SyzygyPath value ").size()));
         } else if(line.rfind("setoption name SyzygyProbeLimit value ",0)==0) {
