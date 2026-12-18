@@ -1,4 +1,4 @@
-name: Sync Shadowbot learning from Lichess
+name: Sync verified Shadowbot experience memory
 
 on:
   push:
