@@ -855,14 +855,10 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     if (in_check) chess::movegen::legalmoves(moves, b);
     else chess::movegen::legalmoves<chess::movegen::MoveGenType::CAPTURE>(moves, b);
     if (in_check && moves.empty()) return -MATE + ply;
-    // UPDATED: Quiescence uses the engine's own MVV-LVA/SEE, killer and
-    // history ordering so the most forcing captures are searched first.
-    std::array<int, 256> q_cached_scores{};
-    std::array<bool, 256> q_score_ready{};
-    for (chess::Movelist::size_type move_index = 0; move_index < moves.size(); ++move_index) {
-        order_next_move(moves, move_index, b, ply, chess::Move::NO_MOVE, false,
-                        q_cached_scores, q_score_ready);
-        const chess::Move move = moves[move_index];
+    // UPDATED: Keep quiescence lean. Full quiet-history/SEE ordering at every
+    // q-node costs more than it saves; the main search already orders captures
+    // with MVV-LVA + SEE. Preserve generator order here and avoid duplicate SEE.
+    for (const auto& move : moves) {
         if (use_quiescence_see && !in_check && b.isCapture(move) && !see_ge(b, move, 0))
             continue;
 
@@ -1051,13 +1047,13 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         make_move(b, move);
         const bool gives_check = b.inCheck();
         int score;
-        // UPDATED: Give forcing checks one ply, limited to early ordered moves
-        // and with headroom below MAX_PLY to bound extension growth.
-        const bool check_extension = gives_check && depth >= 3 &&
-                                     move_count < 2 && ply < MAX_PLY - 8;
+        // UPDATED: Do not blanket-extend checking moves. Extending the first
+        // two checks at nearly every node caused a large tree expansion and
+        // reduced completed-depth efficiency. Retain selective recapture and
+        // passed-pawn extensions, which are already bounded by move ordering.
         const int extension =
             ((recapture && depth >= 3 && move_count < 4) ||
-             passed_pawn_push || check_extension) ? 1 : 0;
+             passed_pawn_push) ? 1 : 0;
         const int child_depth = depth - 1 + extension;
         if (move_count == 0) {
             score = -search(b, child_depth, -beta, -alpha, ply + 1, pv_node);
