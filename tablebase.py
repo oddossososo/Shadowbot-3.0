@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import threading
 import time
 from typing import Any
@@ -37,6 +38,18 @@ _SESSION = requests.Session()
 _SESSION.headers.update({"User-Agent": "Shadowbot 3.0 tablebase probe", "Accept": "application/json"})
 _ADAPTER = HTTPAdapter(pool_connections=4, pool_maxsize=16, max_retries=0)
 _SESSION.mount("https://", _ADAPTER)
+_HTTP_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="shadowbot-tablebase")
+
+
+def _request_payload(fen: str) -> Any:
+    """Perform one pooled HTTP request on a bounded worker thread."""
+    response = _SESSION.get(TABLEBASE_URL, params={"fen": fen},
+                            timeout=REQUEST_TIMEOUT_SECONDS)
+    try:
+        response.raise_for_status()
+        return response.json()
+    finally:
+        response.close()
 
 
 def _piece_count_from_fen(fen: str) -> int:
@@ -101,10 +114,15 @@ def get_online_tablebase_move(board: chess.Board, state: dict[str, Any] | None =
         return None
 
     try:
-        response = _SESSION.get(TABLEBASE_URL, params={"fen": fen},
-                                timeout=REQUEST_TIMEOUT_SECONDS)
-        response.raise_for_status()
-        payload = response.json()
+        # Future.result adds a wall-clock deadline around requests' connect/read
+        # timeout, so a slow DNS/TLS/server path cannot hold up the move chooser.
+        future = _HTTP_EXECUTOR.submit(_request_payload, fen)
+        try:
+            payload = future.result(timeout=REQUEST_TIMEOUT_SECONDS)
+        except FutureTimeoutError:
+            future.cancel()
+            LOG.info("Online Syzygy exceeded the 150ms deadline; falling back to C++ search")
+            return None
         if not isinstance(payload, dict):
             return None
         moves = payload.get("moves")
