@@ -6,6 +6,8 @@ on:
     paths:
       - ".github/workflows/sync-lichess-learning.yml"
       - "scripts/sync_lichess_learning.py"
+      - "docs/memory/verified-move-results.json"
+      - "docs/memory/selfplay-results.json"
   workflow_dispatch:
   schedule:
     - cron: "17,47 * * * *"
