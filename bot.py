@@ -210,8 +210,12 @@ def run_shadowbot(board,state):
      if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
      if exe is None:raise RuntimeError("Shadowbot C++ executable missing: "+ENGINE)
      SHADOWBOT_PROCESS=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
-     hash_mb=max(16,min(1024,int(HASH_OVERRIDE))) if HASH_OVERRIDE else max(16,min(1024,stockfish_hash_mb()))
-     options={"Hash":hash_mb,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
+     # UPDATED: Size Hash from the container-safe RAM budget instead of a fixed 1024 MB ceiling.
+     hash_budget_mb=stockfish_hash_mb()
+     hash_mb=max(16,min(hash_budget_mb,int(HASH_OVERRIDE))) if HASH_OVERRIDE else hash_budget_mb
+     # UPDATED: Use an explicit override when set; otherwise use the container-aware physical-core estimate.
+     threads=max(1,int(THREADS_OVERRIDE)) if THREADS_OVERRIDE else physical_core_count()
+     options={"Hash":hash_mb,"Threads":threads,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
               "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":7,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True,
               "BookDepth":BOOK_DEPTH}
      eval_weights_path=os.environ.get("SHADOWBOT_EVAL_WEIGHTS_PATH","eval-weights.json")
@@ -220,8 +224,8 @@ def run_shadowbot(board,state):
      supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
      configured={supported[k.lower()]:v for k,v in options.items() if k.lower() in supported}
      if configured:SHADOWBOT_PROCESS.configure(configured)
-     LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Move Overhead=%d ms, book=%s, Syzygy=%s",
-              hash_mb,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH)
+     LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Threads=%d, Move Overhead=%d ms, book=%s, Syzygy=%s",
+              hash_mb,threads,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH)
     result=SHADOWBOT_PROCESS.play(board,limit)
     if result.move is None:raise RuntimeError("Shadowbot returned no move")
     if result.move not in board.legal_moves:raise RuntimeError("Shadowbot returned illegal move "+result.move.uci())
@@ -233,8 +237,12 @@ def run_shadowbot(board,state):
   return _fallback_move(board)
 
 # UPDATED: Reject experience-book moves that lose too much engine evaluation.
-def _experience_move_is_safe(board, move):
+# UPDATED: Skip book-verification searches in low-clock positions; let the timed C++ search move immediately.
+def _experience_move_is_safe(board, move, remaining_ms=None):
  global SHADOWBOT_PROCESS
+ if remaining_ms is not None and remaining_ms < 3000:
+  LOG.info("Skipping experience verification with only %d ms remaining; using timed C++ search", remaining_ms)
+  return False
  max_drop = max(100, int(os.environ.get("SHADOWBOT_BOOK_MAX_EVAL_DROP_CP", "250")))
  depth = max(2, min(8, int(os.environ.get("SHADOWBOT_BOOK_VERIFY_DEPTH", "4"))))
  with SHADOWBOT_LOCK:
@@ -304,7 +312,7 @@ def choose(b,state):
     # UPDATED: FEN-to-WDL entries must pass confidence, safe-rate and engine checks.
     learned=learning_suggest_move(b, allowed_moves=book_moves)
     if learned in book_moves:
-     if _experience_move_is_safe(b, learned):
+     if _experience_move_is_safe(b, learned, remaining_ms=remaining_ms):
       _MOVE_CHOICE.source = "experience"
       LOG.info("Verified FEN-to-WDL experience move: %s (ply=%d)",learned.uci(),len(b.move_stack))
       return learned
@@ -531,8 +539,9 @@ def challenge_scheduler(botid):
 def main():
  prepare_book()
  LOG.info("LICHESS_TOKEN startup check: present=%s", bool(TOKEN))
- LOG.info("Performance profile: quota=%.2f vCPUs, engine=Shadowbot C++, hash=%s MB, evaluator=handcrafted",
-          allocated_vcpus(),HASH_OVERRIDE or min(1024,stockfish_hash_mb()))
+ # UPDATED: Report the actual RAM-budgeted hash target; no legacy 1024 MB cap.
+ LOG.info("Performance profile: quota=%.2f vCPUs, engine=Shadowbot C++, hash=%s MB, threads=%s, evaluator=handcrafted",
+          allocated_vcpus(),HASH_OVERRIDE or stockfish_hash_mb(),THREADS_OVERRIDE or physical_core_count())
  # Verify the exact OAuth scopes: /api/account proves identity, not Bot API permission.
  scope_response=S.post(f"{API}/api/token/test",data=TOKEN,
                        headers={"Content-Type":"text/plain"},timeout=20)
