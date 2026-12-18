@@ -93,6 +93,10 @@ jobs:
           (memory / "eval-weights.json").write_text(
               Path("eval-weights.json").read_text(encoding="utf-8"), encoding="utf-8"
           )
+          latest = max(report["runs"], key=lambda run: run["depth"])
+          (memory / "teacher-training.json").write_text(
+              json.dumps(latest["samples"], indent=2) + "\\n", encoding="utf-8"
+          )
           print("Recovered depths:", [run["depth"] for run in report["runs"]])
           print("Archived positions:", sum(run["positions"] for run in report["runs"]))
           PY
