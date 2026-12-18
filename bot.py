@@ -3,6 +3,7 @@
 import json,logging,math,os,shutil,subprocess,threading,time,zipfile
 from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
+from tablebase import get_online_tablebase_move
 # UPDATED: expose confidence-aware FEN book lookup without changing bot interfaces.
 from learning import record_game, has_position_data as learning_has_position, suggest_move as learning_suggest_move
 # UPDATED: Reuse self-play's exact evaluation-drop gate for live-game learning.
@@ -18,12 +19,7 @@ BOOK=os.environ.get("SHADOWBOT_BOOK_PATH",os.environ.get("MARLIN_BOOK_PATH","boo
 BOOK_ZIP=os.environ.get("SHADOWBOT_BOOK_ZIP","book.zip")
 BOOK_DEPTH=max(0,min(40,int(os.environ.get("SHADOWBOT_BOOK_DEPTH","2"))))
 SYZYGY_PATH=os.environ.get("SHADOWBOT_SYZYGY_PATH","syzygy")
-SYZYGY_MAX_PIECES=8
-SYZYGY_VALID_CATEGORIES={"win","cursed-win","draw","blessed-loss","loss"}
-SYZYGY_CACHE_TTL=max(30,int(os.environ.get("SHADOWBOT_SYZYGY_CACHE_TTL","3600")))
-SYZYGY_CACHE={};SYZYGY_CACHE_LOCK=threading.Lock();SYZYGY_HTTP_LOCK=threading.Lock()
-TABLEBASE_URL="https://tablebase.lichess.ovh/standard"
-TABLEBASE_SESSION=requests.Session();TABLEBASE_SESSION.headers.update({"User-Agent":"Shadowbot 3.0 chess bot"})
+SYZYGY_MAX_PIECES=7
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson"})
 LOG=logging.getLogger("shadowbot");ACTIVE=set();LOCK=threading.Lock()
 # UPDATED: per-game-thread move source avoids cross-talk between concurrent Lichess games.
@@ -73,52 +69,6 @@ def iter_json_events(response,stream_name):
     warned=True
    continue
   if isinstance(e,dict):yield e
-
-def get_online_tablebase_move(board):
- # Fast optional online lookup. The endpoint may return unknown for 8-piece
- # positions; every timeout, unsupported position, or invalid move falls back.
- if board.occupied.bit_count() > SYZYGY_MAX_PIECES:
-  return None
- key=board.fen()
- now=time.monotonic()
- with SYZYGY_CACHE_LOCK:
-  cached=SYZYGY_CACHE.get(key)
-  if cached and now-cached[0]<SYZYGY_CACHE_TTL:
-   try:
-    move=chess.Move.from_uci(cached[1]) if cached[1] else None
-    return move if move in board.legal_moves else None
-   except ValueError:
-    return None
- try:
-  # Never wait/retry on a rate limit during a live move; preserve the clock.
-  with SYZYGY_HTTP_LOCK:
-   response=TABLEBASE_SESSION.get(
-    TABLEBASE_URL,params={"fen":key},timeout=0.25)
-   response.raise_for_status()
-   data=response.json()
-  if data.get("category") not in SYZYGY_VALID_CATEGORIES:
-   with SYZYGY_CACHE_LOCK:SYZYGY_CACHE[key]=(now,None)
-   return None
-  moves=data.get("moves")
-  if not isinstance(moves,list) or not moves or not isinstance(moves[0],dict):
-   with SYZYGY_CACHE_LOCK:SYZYGY_CACHE[key]=(now,None)
-   return None
-  # Lichess returns its preferred move first. Validate it against the live board.
-  uci=moves[0].get("uci")
-  if not isinstance(uci,str):
-   return None
-  move=chess.Move.from_uci(uci)
-  if move not in board.legal_moves:
-   LOG.warning("Online tablebase returned an illegal move; using C++ search")
-   return None
-  with SYZYGY_CACHE_LOCK:
-   SYZYGY_CACHE[key]=(now,move.uci())
-   if len(SYZYGY_CACHE)>5000:
-    SYZYGY_CACHE.pop(min(SYZYGY_CACHE,key=lambda k:SYZYGY_CACHE[k][0]),None)
-  return move
- except (requests.RequestException,ValueError,KeyError,TypeError,chess.InvalidMoveError):
-  LOG.info("Online tablebase unavailable within 0.25s; falling back to Shadowbot C++ search")
- return None
 
 def _read_cgroup_int(path):
  try:return int(Path(path).read_text().strip())
@@ -284,12 +234,11 @@ def choose(b,state):
  # 1. Try the online tablebase first only when the moving side has safe clock
  # headroom. The endpoint may not support eight pieces; failures are harmless.
  remaining_ms=int(state.get("wtime" if b.turn==chess.WHITE else "btime",0) or 0)
- if b.occupied.bit_count()<=SYZYGY_MAX_PIECES and remaining_ms>2500:
-  tb_move=get_online_tablebase_move(b)
-  if tb_move in legal:
-   LOG.info("Online tablebase move: %s",tb_move.uci())
-   _MOVE_CHOICE.source = "tablebase"
-   return tb_move
+ tb_move=get_online_tablebase_move(b, state)
+ if tb_move in legal:
+  LOG.info("Online seven-piece tablebase move: %s",tb_move.uci())
+  _MOVE_CHOICE.source = "tablebase"
+  return tb_move
 
  # 2. Honour the requested e4/e5 start only in the exact initial position.
  if b.turn==chess.WHITE and len(b.move_stack)==0 and b.board_fen()==chess.STARTING_BOARD_FEN:
