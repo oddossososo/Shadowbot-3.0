@@ -116,6 +116,28 @@ std::array<std::array<chess::Move, 64>, 64> counter_moves{};
 std::array<std::array<std::array<int, 64>, 64>, 2> history_scores{};
 std::array<chess::Move, MAX_PLY> previous_moves{};
 
+// Precompute late-move reductions once. This avoids repeated floating-point
+// logarithms inside the hottest part of the search tree.
+const auto LMR_REDUCTIONS = [] {
+    std::array<std::array<std::uint8_t, 256>, MAX_PLY + 1> table{};
+    for (int depth = 1; depth <= MAX_PLY; ++depth) {
+        for (int move_number = 1; move_number < 256; ++move_number) {
+            const double raw =
+                std::log2(static_cast<double>(depth)) *
+                std::log2(static_cast<double>(move_number)) / 2.0;
+            table[depth][move_number] =
+                static_cast<std::uint8_t>(std::clamp(static_cast<int>(raw), 1, 2));
+        }
+    }
+    return table;
+}();
+
+inline int precomputed_lmr_reduction(int depth, int move_count) {
+    const int d = std::clamp(depth, 1, MAX_PLY);
+    const int m = std::clamp(move_count + 1, 1, 255);
+    return LMR_REDUCTIONS[d][m];
+}
+
 // Runtime switches for the engine's existing search optimisations.
 bool use_transposition_table = true;
 bool use_move_ordering = true;
@@ -983,10 +1005,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
             if (reduce) {
                 // Logarithmic LMR grows with both depth and move number,
                 // then history adjusts how aggressively the move is reduced.
-                reduction = std::clamp(
-                    static_cast<int>(std::log2(static_cast<double>(depth)) *
-                                     std::log2(static_cast<double>(move_count + 1)) / 2.0),
-                    1, 2);
+                reduction = precomputed_lmr_reduction(depth, move_count);
                 if (history > 400) reduction = 0;
                 else if (history < -300) reduction = std::min(2, reduction + 1);
                 reduction = std::min(reduction, std::max(0, child_depth - 1));
