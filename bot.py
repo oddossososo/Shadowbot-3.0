@@ -5,7 +5,8 @@ from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
 # UPDATED: expose confidence-aware FEN book lookup without changing bot interfaces.
 from learning import record_game, has_position_data as learning_has_position, suggest_move as learning_suggest_move
-from selfplay import selfplay_scheduler
+# UPDATED: Reuse self-play's exact evaluation-drop gate for live-game learning.
+from selfplay import selfplay_scheduler, _move_is_quality
 API="https://lichess.org"
 raw_token=os.environ.get("LICHESS_TOKEN", "").strip().strip('"').strip("'").strip()
 if raw_token.lower().startswith("bearer "):raw_token=raw_token[7:].strip()
@@ -479,7 +480,23 @@ def game(gid,botid):
      # eligible for reinforcement. Unverified Polyglot/policy moves are excluded.
      source = getattr(_MOVE_CHOICE, "source", "search")
      if source in ("search", "tablebase", "experience"):
-      training_positions.append((b.fen(),m.uci()))
+      # UPDATED: Apply self-play's before/after evaluation-drop filter before
+      # recording live moves in the verified FEN-to-WDL experience book.
+      # Skip this learning-only analysis below 3 seconds to protect the clock.
+      remaining_ms=int(st.get("wtime" if color==chess.WHITE else "btime",0) or 0)
+      if remaining_ms < 3000:
+       LOG.info("Not reinforcing %s move %s: only %d ms remain",
+                source,m.uci(),remaining_ms)
+      else:
+       with SHADOWBOT_LOCK:
+        quality_engine=SHADOWBOT_PROCESS
+        move_is_quality=(quality_engine is not None and
+                         _move_is_quality(quality_engine,b,m))
+       if move_is_quality:
+        training_positions.append((b.fen(),m.uci()))
+       else:
+        LOG.info("Not reinforcing low-quality or unverified %s move %s",
+                 source,m.uci())
      else:
       LOG.info("Not reinforcing unverified %s move %s", source, m.uci())
      post(f"/api/bot/game/{gid}/move/{m.uci()}")
