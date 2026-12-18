@@ -151,6 +151,8 @@ bool use_search_see_pruning = true;
 bool use_late_move_pruning = true;
 bool use_futility_pruning = true;
 bool use_reverse_futility_pruning = true;
+// UPDATED: ProbCut searches promising captures at reduced depth before the full tree.
+bool use_probcut = true;
 bool use_aspiration_windows = true;
 
 inline bool is_promotion(const chess::Move& move) {
@@ -958,6 +960,34 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         }
     }
 
+    // UPDATED: ProbCut (Stockfish-style tactical forward pruning).
+    // At sufficiently deep non-PV nodes, test only captures that pass a SEE
+    // threshold. A fail-high at reduced depth is a strong lower-bound signal;
+    // quiet moves, checks, promotions with uncertain SEE, and mate windows are
+    // excluded to limit tactical risk.
+    if (use_probcut && !pv_node && !in_check && depth >= 5 &&
+        beta < MATE - MAX_PLY && beta > -MATE + MAX_PLY) {
+        constexpr int PROBCUT_MARGIN = 120;
+        const int probcut_beta = std::min(INF, beta + PROBCUT_MARGIN);
+        chess::Movelist tactical_moves;
+        chess::movegen::legalmoves<chess::movegen::MoveGenType::CAPTURE>(tactical_moves, b);
+        std::array<int, 256> probcut_scores{};
+        std::array<bool, 256> probcut_ready{};
+        for (chess::Movelist::size_type i = 0; i < tactical_moves.size(); ++i) {
+            order_next_move(tactical_moves, i, b, ply, tt_move, tt_hit,
+                            probcut_scores, probcut_ready);
+            const chess::Move move = tactical_moves[i];
+            if (!is_promotion(move) && !see_ge(b, move, PROBCUT_MARGIN))
+                continue;
+            make_move(b, move);
+            const int score = -search(b, depth - 4, -probcut_beta,
+                                      -probcut_beta + 1, ply + 1, false);
+            unmake_move(b, move);
+            if (stopped) return 0;
+            if (score >= probcut_beta) return score;
+        }
+    }
+
     // Reverse futility pruning at shallow non-PV nodes.
     if (use_reverse_futility_pruning && !pv_node && !in_check && depth <= 3) {
         const int margin = (45 + 4 * depth) * depth;
@@ -1392,6 +1422,7 @@ int main() {
                       << "option name UseLateMovePruning type check default true\n"
                       << "option name UseFutilityPruning type check default true\n"
                       << "option name UseReverseFutilityPruning type check default true\n"
+                      << "option name UseProbCut type check default true\n"
                       << "option name UseAspirationWindows type check default true\n"
                       << "uciok\n";
         } else if (line == "isready") {
@@ -1426,6 +1457,8 @@ int main() {
             const std::string v=line.substr(std::string("setoption name UseFutilityPruning value ").size()); shadowbot::use_futility_pruning=(v=="true"||v=="1");
         } else if(line.rfind("setoption name UseReverseFutilityPruning value ",0)==0) {
             const std::string v=line.substr(std::string("setoption name UseReverseFutilityPruning value ").size()); shadowbot::use_reverse_futility_pruning=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseProbCut value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseProbCut value ").size()); shadowbot::use_probcut=(v=="true"||v=="1");
         } else if(line.rfind("setoption name UseAspirationWindows value ",0)==0) {
             const std::string v=line.substr(std::string("setoption name UseAspirationWindows value ").size()); shadowbot::use_aspiration_windows=(v=="true"||v=="1");
         } else if(line.rfind("setoption name OwnBook value ",0)==0) {
