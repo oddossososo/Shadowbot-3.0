@@ -30,10 +30,12 @@ if _BACKEND not in ("json", "sqlite"):
     _BACKEND = "json"
 _SQLITE_FILE = Path(os.environ.get("SHADOWBOT_LEARNING_SQLITE_PATH", str(DATA_DIR / "move-results.sqlite3")))
 REPO = os.environ.get("SHADOWBOT_MEMORY_REPO", "oddossososo/Shadowbot-3.0")
+# UPDATED: Keep live experience records separate from the dashboard aggregate.
 REPO_PATH = os.environ.get("SHADOWBOT_MEMORY_PATH", "docs/memory/verified-move-results.json")
 GITHUB_TOKEN = os.environ.get("SHADOWBOT_GITHUB_TOKEN", os.environ.get("GITHUB_TOKEN", "")).strip()
 SELFPLAY_REPO_PATH = os.environ.get("SHADOWBOT_SELFPLAY_MEMORY_PATH", "docs/memory/selfplay-results.json")
 SELFPLAY_PAGES_URL = os.environ.get("SHADOWBOT_SELFPLAY_PAGES_URL", "https://oddossososo.github.io/Shadowbot-3.0/memory/selfplay-results.json")
+# UPDATED: Load only the verified experience source, never the raw dashboard aggregate.
 PAGES_URL = os.environ.get(
     "SHADOWBOT_PAGES_MEMORY_URL",
     "https://oddossososo.github.io/Shadowbot-3.0/memory/verified-move-results.json",
