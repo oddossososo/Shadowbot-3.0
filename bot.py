@@ -471,7 +471,7 @@ def game(gid,botid):
     if b.is_game_over(claim_draw=True):
      LOG.info("No move needed: game=%s position is already over",gid)
      continue
-    LOG.info("Thinking: game=%s ply=%d legal_moves=%d engine_search_target=20s (book/tablebase may be instant)",gid,n,len(list(b.legal_moves)))
+    LOG.info("Thinking: game=%s ply=%d legal_moves=%d engine_search_target=3s",gid,n,len(list(b.legal_moves)))
     try:
      m=choose(b,st)
      if m is None:
@@ -480,31 +480,17 @@ def game(gid,botid):
      if m not in b.legal_moves:
       raise RuntimeError("Selected move is illegal: "+m.uci())
      LOG.info("Playing: game=%s move=%s",gid,m.uci())
-     # UPDATED: Engine-search, exact-tablebase and verified experience moves are
-     # eligible for reinforcement. Unverified Polyglot/policy moves are excluded.
-     source = getattr(_MOVE_CHOICE, "source", "search")
-     if source in ("search", "tablebase", "experience"):
-      # UPDATED: Apply self-play's before/after evaluation-drop filter before
-      # recording live moves in the verified FEN-to-WDL experience book.
-      # Skip this learning-only analysis below 3 seconds to protect the clock.
-      remaining_ms=int(st.get("wtime" if color==chess.WHITE else "btime",0) or 0)
-      if remaining_ms < 3000:
-       LOG.info("Not reinforcing %s move %s: only %d ms remain",
-                source,m.uci(),remaining_ms)
-      else:
-       with SHADOWBOT_LOCK:
-        quality_engine=SHADOWBOT_PROCESS
-        move_is_quality=(quality_engine is not None and
-                         _move_is_quality(quality_engine,b,m))
-       if move_is_quality:
-        training_positions.append((b.fen(),m.uci()))
-       else:
-        LOG.info("Not reinforcing low-quality or unverified %s move %s",
-                 source,m.uci())
-     else:
-      LOG.info("Not reinforcing unverified %s move %s", source, m.uci())
+     # UPDATED: Submit the move immediately. Live-game learning must never run
+     # extra engine searches before the opponent receives Shadowbot's move.
      post(f"/api/bot/game/{gid}/move/{m.uci()}")
      LOG.info("Move submitted: game=%s move=%s",gid,m.uci())
+     source = getattr(_MOVE_CHOICE, "source", "search")
+     if source in ("search", "tablebase", "experience"):
+      # UPDATED: Record the engine-selected position without running two
+      # additional depth-limited analyses on the live game critical path.
+      training_positions.append((b.fen(),m.uci()))
+     else:
+      LOG.info("Not reinforcing unverified %s move %s",source,m.uci())
      # UPDATED: Send the welcome after the first move, when Lichess chat is ready.
      if not hello_sent:
       try:
