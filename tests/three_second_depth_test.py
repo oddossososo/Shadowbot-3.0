@@ -14,6 +14,10 @@ OPTIONS = [
     "UseCaptureFutilityPruning", "UseHistoryPruning",
     "UseExtendedFutilityPruning", "UseMultiCutPruning", "UseAspirationWindows",
 ]
+FEATURES = [
+    "UseRazoring", "UseCaptureFutilityPruning", "UseHistoryPruning",
+    "UseExtendedFutilityPruning", "UseMultiCutPruning",
+]
 POSITIONS = {
     "startpos": "position startpos",
     "middlegame": "position fen r3k2r/ppp2ppp/2n1bn2/2bpp3/8/2P1PN2/PP1NBPPP/R1BQ1RK1 w kq - 0 1",
@@ -53,15 +57,13 @@ def main():
         parser.error(f"engine not found: {engine}")
 
     for position_name, position in POSITIONS.items():
-        baseline = run(engine, position, set(), f"{position_name}/all-off")
+        baseline_enabled = set(OPTIONS) - set(FEATURES)
+        baseline = run(engine, position, baseline_enabled, f"{position_name}/existing-only")
         print(f"{baseline['label']}: depth={baseline['depth']} nodes={baseline['nodes']} "
               f"nps={baseline['nps']} bestmove={baseline['bestmove']}")
 
         # UPDATED: Isolate every new feature instead of hiding its effect in all-on.
-        for feature in (
-            "UseRazoring", "UseCaptureFutilityPruning", "UseHistoryPruning",
-            "UseExtendedFutilityPruning", "UseMultiCutPruning",
-        ):
+        for feature in FEATURES:
             result = run(engine, position, {feature}, f"{position_name}/{feature}")
             depth_delta = result["depth"] - baseline["depth"]
             nps_delta = (result["nps"] / baseline["nps"] - 1) * 100 if baseline["nps"] else 0
@@ -75,7 +77,8 @@ def main():
         pct = (full["nps"] / baseline["nps"] - 1) * 100 if baseline["nps"] else 0
         print(f"{full['label']}: depth={full['depth']} nodes={full['nodes']} "
               f"nps={full['nps']} depth_delta={delta:+d} "
-              f"nps_delta={pct:+.1f}% bestmove={full['bestmove']}")
+              f"nps_delta={pct:+.1f}% bestmove={full['bestmove']} "
+              f"activity=[{full['activity']}]")
         if delta < 0 and pct < -5:
             print(f"REGRESSION: combined features slower on {position_name}")
         elif delta > 0 or pct > 5:
