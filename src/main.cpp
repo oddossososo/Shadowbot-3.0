@@ -1473,11 +1473,11 @@ int main() {
                       << "option name UseFutilityPruning type check default true\n"
                       << "option name UseReverseFutilityPruning type check default true\n"
                       << "option name UseProbCut type check default true\n"
-                      << "option name UseRazoring type check default true\\n"
-                      << "option name UseCaptureFutilityPruning type check default true\\n"
-                      << "option name UseHistoryPruning type check default true\\n"
-                      << "option name UseExtendedFutilityPruning type check default true\\n"
-                      << "option name UseMultiCutPruning type check default false\\n"
+                      << "option name UseRazoring type check default true\n"
+                      << "option name UseCaptureFutilityPruning type check default true\n"
+                      << "option name UseHistoryPruning type check default true\n"
+                      << "option name UseExtendedFutilityPruning type check default true\n"
+                      << "option name UseMultiCutPruning type check default false\n"
                       << "option name UseAspirationWindows type check default true\n"
                       << "uciok\n";
         } else if (line == "isready") {
