@@ -1,0 +1,49 @@
+name: Sync Shadowbot learning from Lichess
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17,47 * * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shadowbot-lichess-learning-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out Shadowbot
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install learning dependencies
+        run: python -m pip install "python-chess>=1.999,<2.0" "requests>=2.31,<3.0"
+
+      - name: Rebuild move learning from recent public games
+        env:
+          LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
+        run: python scripts/sync_lichess_learning.py
+
+      - name: Commit updated learning memory
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/memory/move-results.json docs/memory/move-results-meta.json
+          if git diff --cached --quiet; then
+            echo "Learning memory is already current."
+          else
+            git commit -m "Sync Shadowbot learning from recent Lichess games"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
