@@ -10,7 +10,7 @@ OPTIONS = [
     "UseLateMoveReductions", "UseNullMovePruning", "UseIterativeDeepening",
     "UseQuiescenceSEE", "UseQuiescenceDeltaPruning", "UseSearchSEEPruning",
     "UseLateMovePruning", "UseFutilityPruning",
-    "UseReverseFutilityPruning", "UseAspirationWindows",
+    "UseReverseFutilityPruning", "UseProbCut", "UseAspirationWindows",
 ]
 POSITIONS = {
     "startpos": "position startpos",
