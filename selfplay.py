@@ -13,7 +13,7 @@ import time
 import chess
 import chess.engine
 
-from learning import record_game
+from learning import record_selfplay_game
 
 LOG = logging.getLogger("shadowbot.selfplay")
 ENABLED = os.environ.get("SHADOWBOT_SELFPLAY", "1").strip().lower() not in {
@@ -82,9 +82,9 @@ def _play_one(engine_path, active, lock):
         white_result = {"1-0": "win", "0-1": "loss", "1/2-1/2": "draw"}[outcome]
         black_result = {"win": "loss", "loss": "win", "draw": "draw"}[white_result]
         if white_positions:
-            record_game(white_positions, white_result)
+            record_selfplay_game(white_positions, white_result)
         if black_positions:
-            record_game(black_positions, black_result)
+            record_selfplay_game(black_positions, black_result)
         LOG.info(
             "Self-play completed: result=%s plies=%d white_moves=%d black_moves=%d",
             outcome, len(board.move_stack), len(white_positions), len(black_positions)
