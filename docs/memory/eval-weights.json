@@ -1,0 +1,9 @@
+{
+  "pawn_structure": 1500,
+  "king_safety": 1500,
+  "mobility": -5,
+  "teacher": "stockfish",
+  "positions": 29,
+  "depth": 12,
+  "format": 1
+}
