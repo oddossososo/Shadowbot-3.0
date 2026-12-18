@@ -666,11 +666,11 @@ def main():
  bid=a["id"]
  LOG.info("Training challenge ladder: opponents=%s interval=%ss clock=%s+%s",
           ",".join(CHALLENGE_OPPONENTS), CHALLENGE_INTERVAL, CHALLENGE_CLOCK, CHALLENGE_INCREMENT)
- threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True).start()
- # Self-play runs at shallow depth and yields whenever a real game is active.
- threading.Thread(target=selfplay_scheduler,args=(ENGINE,ACTIVE,LOCK),daemon=True,name="shadowbot-selfplay").start()
+ # PRIORITY: connect the live Lichess event stream before starting optional workers.
+ # This makes challenge scheduling and self-play strictly secondary to bot availability.
  retry_delay=2
- LOG.info("Lichess authentication OK: account=%s title=BOT; engine=Shadowbot C++ with Fathom; Rebel book=%s; local Syzygy=%s (5 pieces); remote API up to %d pieces",
+ background_workers_started=False
+ LOG.info("Lichess authentication OK: account=%s title=BOT; prioritising live event listener; engine=Shadowbot C++ with Fathom; Rebel book=%s; local Syzygy=%s (5 pieces); remote API up to %d pieces",
           a.get("username",bid),BOOK,SYZYGY_PATH,SYZYGY_MAX_PIECES)
  while True:
   try:
@@ -678,8 +678,14 @@ def main():
     stream.raise_for_status()
     stream_started=time.monotonic()
     event_count=0
-    LOG.info("Connected to Lichess event stream: HTTP %s, %s; waiting for events",
+    LOG.info("Connected to Lichess event stream: HTTP %s, %s; live bot listener is active",
              stream.status_code,stream.headers.get("Content-Type","unknown content type"))
+    if not background_workers_started:
+     # Optional workloads start only after the primary bot event stream is live.
+     threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True,name="shadowbot-challenge-scheduler").start()
+     threading.Thread(target=selfplay_scheduler,args=(ENGINE,ACTIVE,LOCK),daemon=True,name="shadowbot-selfplay").start()
+     background_workers_started=True
+     LOG.info("Secondary workers started after primary bot startup: challenge scheduler + self-play")
     for e in iter_json_events(stream,"event"):
      event_count+=1
      retry_delay=2
