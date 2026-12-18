@@ -75,12 +75,15 @@ Optional settings (JSON remains the default):
 | `SHADOWBOT_LEARNING_BACKEND` | `json` | Set to `sqlite` to use the optional SQLite store |
 | `SHADOWBOT_LEARNING_SQLITE_PATH` | `/data/shadowbot-learning/move-results.sqlite3` | SQLite database path |
 
-The live bot stores only engine-verified game moves in
-`docs/memory/verified-move-results.json`. The Pages-facing
-`docs/memory/move-results.json` is rebuilt from that verified file plus the separately
-filtered idle self-play file, so scheduled exports do not reintroduce unfiltered PGN moves.
-Switching to SQLite is opt-in and local to the bot runtime; the default JSON workflow and
-public Pages export remain unchanged.
+The live bot stores new game reinforcements only after engine-quality filtering in
+`docs/memory/verified-move-results.json`. The existing W/D/L history was retained as the
+initial seed rather than discarded; every seeded experience move must still pass the new
+confidence, win-rate, legality, and engine-evaluation checks before it can be played.
+The Pages-facing `docs/memory/move-results.json` is rebuilt from that source plus the
+separately filtered idle self-play file, so scheduled exports do not reintroduce raw PGN
+moves. Switching to SQLite is opt-in and local to the bot runtime; use a persistent data
+volume for it, because the default GitHub Actions runner filesystem is temporary. JSON
+remains the default and continues publishing to GitHub Pages.
 
 ## Build
 Requires CMake 3.20+ and a C++20 compiler.
