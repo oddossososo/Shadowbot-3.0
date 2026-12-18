@@ -1,8 +1,8 @@
 """Low-priority idle self-play for Shadowbot.
 
-Runs only while no Lichess games are active. It uses shallow, deliberately
-asymmetric searches and random legal opening variation to create diverse
-practice games without changing the live move-selection pipeline.
+Runs only while no Lichess games are active. It uses asymmetric searches and
+Polyglot-book opening prefixes to create realistic practice games without
+changing the live move-selection pipeline.
 """
 import logging
 import os
@@ -61,6 +61,49 @@ def _move_is_quality(engine, board, move):
         return False
 
 
+# UPDATED: Prefer a continuous legal Polyglot line; only use random legal
+# opening moves when the configured book is missing or unreadable.
+def _seed_opening(board, book_path):
+    opening_plies = random.randint(2, 6)
+    if not os.path.isfile(book_path):
+        LOG.info("No opening book at %s; using random legal opening moves.", book_path)
+        for _ in range(opening_plies):
+            if board.is_game_over(claim_draw=True):
+                break
+            board.push(random.choice(list(board.legal_moves)))
+        return
+
+    try:
+        with chess.polyglot.open_reader(book_path) as reader:
+            for _ in range(opening_plies):
+                if board.is_game_over(claim_draw=True):
+                    break
+                legal = list(board.legal_moves)
+                candidates = [
+                    entry for entry in reader.find_all(board)
+                    if entry.move in legal
+                ]
+                if not candidates:
+                    LOG.info(
+                        "Polyglot book has no continuation after %d opening ply/plies; "
+                        "starting engine play from this book position.",
+                        len(board.move_stack),
+                    )
+                    break
+                board.push(random.choice(candidates).move)
+    except (OSError, ValueError, IndexError, chess.polyglot.PolyglotError):
+        LOG.warning(
+            "Opening book %s is unreadable; using random legal opening moves.",
+            book_path,
+            exc_info=True,
+        )
+        board.reset()
+        for _ in range(opening_plies):
+            if board.is_game_over(claim_draw=True):
+                break
+            board.push(random.choice(list(board.legal_moves)))
+
+
 def _play_one(engine_path, active, lock):
     """Play one bounded game. Return False if a real game takes priority."""
     engine = None
@@ -78,25 +121,8 @@ def _play_one(engine_path, active, lock):
         board = chess.Board()
         white_positions, black_positions = [], []
 
-        # UPDATED: Sample 2-6 legal book plies when book.bin is available; fall back to legal random moves.
-        opening_plies = random.randint(2, 6)
-        try:
-            if os.path.isfile(BOOK_PATH):
-                with chess.polyglot.open_reader(BOOK_PATH) as reader:
-                    for _ in range(opening_plies):
-                        if board.is_game_over(claim_draw=True):
-                            break
-                        legal = list(board.legal_moves)
-                        candidates = [entry for entry in reader.find_all(board) if entry.move in legal]
-                        move = random.choice(candidates).move if candidates else random.choice(legal)
-                        board.push(move)
-            else:
-                for _ in range(opening_plies):
-                    if board.is_game_over(claim_draw=True):
-                        break
-                    board.push(random.choice(list(board.legal_moves)))
-        except (OSError, ValueError, IndexError, chess.polyglot.PolyglotError):
-            LOG.warning("Opening book unavailable during self-play; continuing from current opening position.")
+        # UPDATED: Seed self-play from 2-6 book plies whenever a valid book line exists.
+        _seed_opening(board, BOOK_PATH)
 
         while not board.is_game_over(claim_draw=True) and len(board.move_stack) < MAX_PLIES:
             if _busy(active, lock):
