@@ -107,6 +107,7 @@ jobs:
             echo "Training archive is already current."
           else
             git commit -m "Publish archived Shadowbot teacher training data"
+            git pull --rebase origin main
             git push origin HEAD:main
           fi
 
