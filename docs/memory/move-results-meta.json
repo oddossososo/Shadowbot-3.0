@@ -1,9 +1,9 @@
 {
   "minimum_games_per_move": 3,
   "minimum_smoothed_win_rate": 0.45,
-  "positions": 0,
+  "positions": 4795,
   "selfplay_move_results": 0,
   "selfplay_position_moves": 0,
   "source": "Engine-verified live bot games + engine-filtered idle self-play",
-  "verified_positions": 0
+  "verified_positions": 4795
 }
