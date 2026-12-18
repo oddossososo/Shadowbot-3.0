@@ -12,6 +12,7 @@ import time
 
 import chess
 import chess.engine
+import chess.polyglot
 
 from learning import record_selfplay_game
 
@@ -22,8 +23,11 @@ ENABLED = os.environ.get("SHADOWBOT_SELFPLAY", "1").strip().lower() not in {
 IDLE_SECONDS = max(10, int(os.environ.get("SHADOWBOT_SELFPLAY_IDLE_SECONDS", "45")))
 GAME_PAUSE = max(10, int(os.environ.get("SHADOWBOT_SELFPLAY_PAUSE_SECONDS", "60")))
 MAX_PLIES = max(40, min(160, int(os.environ.get("SHADOWBOT_SELFPLAY_MAX_PLIES", "100"))))
-WHITE_DEPTH = max(1, min(6, int(os.environ.get("SHADOWBOT_SELFPLAY_WHITE_DEPTH", "4"))))
-BLACK_DEPTH = max(1, min(6, int(os.environ.get("SHADOWBOT_SELFPLAY_BLACK_DEPTH", "3"))))
+# UPDATED: Deeper asymmetric idle searches; user overrides remain bounded at depth 10.
+WHITE_DEPTH = max(1, min(10, int(os.environ.get("SHADOWBOT_SELFPLAY_WHITE_DEPTH", "6"))))
+BLACK_DEPTH = max(1, min(10, int(os.environ.get("SHADOWBOT_SELFPLAY_BLACK_DEPTH", "5"))))
+# UPDATED: Reuse the configured Polyglot opening book for realistic self-play starts.
+BOOK_PATH = os.environ.get("SHADOWBOT_BOOK_PATH", os.environ.get("MARLIN_BOOK_PATH", "book.bin"))
 
 
 def _busy(active, lock):
@@ -74,12 +78,25 @@ def _play_one(engine_path, active, lock):
         board = chess.Board()
         white_positions, black_positions = [], []
 
-        # Vary the opening without relying on external books or fixed start lines.
-        for _ in range(random.randint(2, 6)):
-            if board.is_game_over(claim_draw=True):
-                break
-            move = random.choice(list(board.legal_moves))
-            board.push(move)
+        # UPDATED: Sample 2-6 legal book plies when book.bin is available; fall back to legal random moves.
+        opening_plies = random.randint(2, 6)
+        try:
+            if os.path.isfile(BOOK_PATH):
+                with chess.polyglot.open_reader(BOOK_PATH) as reader:
+                    for _ in range(opening_plies):
+                        if board.is_game_over(claim_draw=True):
+                            break
+                        legal = list(board.legal_moves)
+                        candidates = [entry for entry in reader.find_all(board) if entry.move in legal]
+                        move = random.choice(candidates).move if candidates else random.choice(legal)
+                        board.push(move)
+            else:
+                for _ in range(opening_plies):
+                    if board.is_game_over(claim_draw=True):
+                        break
+                    board.push(random.choice(list(board.legal_moves)))
+        except (OSError, ValueError, IndexError, chess.polyglot.PolyglotError):
+            LOG.warning("Opening book unavailable during self-play; continuing from current opening position.")
 
         while not board.is_game_over(claim_draw=True) and len(board.move_stack) < MAX_PLIES:
             if _busy(active, lock):
