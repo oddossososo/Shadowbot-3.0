@@ -196,13 +196,12 @@ def run_shadowbot(board,state):
  global SHADOWBOT_PROCESS
  wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
  winc=int(state.get("winc",0));binc=int(state.get("binc",0))
- # Let the C++ engine manage its own soft and hard deadlines from the
- # actual clocks and increments. This avoids a fixed movetime that could
- # waste the clock or flag in a long 15+10 game.
- limit=chess.engine.Limit(white_clock=max(0,wtime/1000),
-                          black_clock=max(0,btime/1000),
-                          white_inc=max(0,winc/1000),
-                          black_inc=max(0,binc/1000))
+ # UPDATED: Give Shadowbot a focused 3-second search budget on every
+ # normal engine move, capped below the remaining clock to avoid flagging.
+ # The C++ engine subtracts its configured move overhead before searching.
+ remaining_seconds=max(0.0,(wtime if board.turn==chess.WHITE else btime)/1000.0)
+ search_seconds=min(3.0,max(0.05,remaining_seconds-0.20))
+ limit=chess.engine.Limit(time=search_seconds)
  with SHADOWBOT_LOCK:
   for attempt in range(2):
    try:
@@ -380,6 +379,11 @@ def chat_command(gid, username, message):
     command = message.strip().split()[0].lower() if message.strip() else ""
     if not command.startswith("/"):
         return
+    # UPDATED: Support the requested plain-text coin command as well as slash commands.
+    if command == "!coin":
+        reply = random.choice(("🪙 Heads!", "🪙 Tails!"))
+    else:
+        reply = None
     replies = {
         "/shadow": f"I'm Shadowbot 3.0 — an independent C++ chess engine. Ready to play, {username}!",
         "/power": "POWER STATUS: C++ search engine online | opening book enabled | Syzygy endgames enabled when available.",
@@ -395,9 +399,9 @@ def chat_command(gid, username, message):
     if command == "/help":
         reply = (f"Welcome to the Shadow Dojos {username}!\n"
                  "Fun commands: /shadow /power /roast /compliment /fortune /challenge "
-                 "/dance /quote /evolve /havefun\n"
+                 "/dance /quote /evolve /havefun and !coin\n"
                  "Use /help any time to see this list.")
-    else:
+    elif command.startswith("/"):
         reply = replies.get(command)
     if reply:
         try:
@@ -440,6 +444,13 @@ def game(gid,botid):
      LOG.info("Game ready: game=%s bot_color=%s opponent=%s",
               gid,"white" if color==chess.WHITE else "black",
               (e.get("black") or {}).get("name") if color==chess.WHITE else (e.get("white") or {}).get("name"))
+     # UPDATED: Greet the opponent once when the game stream is initialized.
+     try:
+      post(f"/api/bot/game/{gid}/chat", data={
+       "room": "player", "text": "Hello! I'm Shadowbot 3.0. Good luck and have fun! ♟️"
+      })
+     except Exception:
+      LOG.exception("Could not send game-start hello: game=%s", gid)
     elif event_type=="gameState":
      st=e
     else:
