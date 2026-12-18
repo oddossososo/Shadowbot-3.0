@@ -12,9 +12,11 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y cmake g++
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-      - name: Compile
+      # UPDATED: Build optimized code for the actual GitHub Actions runner CPU.
+      - name: Configure Release build
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON
+      # UPDATED: Parallel compilation improves build time; CMake applies O3/native/LTO/NDEBUG to the engine target.
+      - name: Compile Release engine
         run: cmake --build build --config Release --parallel 2
       - name: UCI smoke test
         run: |
