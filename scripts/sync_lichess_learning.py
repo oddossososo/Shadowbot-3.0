@@ -16,7 +16,7 @@ import requests
 API = "https://lichess.org"
 TOKEN = os.environ["LICHESS_TOKEN"].strip()
 OUTPUT = Path("docs/memory/move-results.json")
-MAX_GAMES = 300
+MAX_GAMES = 300  # Includes recent Lichess games; self-play is merged separately below.
 
 
 def main():
