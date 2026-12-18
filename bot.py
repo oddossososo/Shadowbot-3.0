@@ -422,7 +422,7 @@ def game(gid,botid):
    r.raise_for_status()
    LOG.info("Game stream connected: game=%s HTTP=%s content-type=%s",
             gid,r.status_code,r.headers.get("Content-Type","unknown"))
-   fen="startpos";color=None;last=-1;training_positions=[]
+   fen="startpos";color=None;last=-1;training_positions=[];hello_sent=False
    for e in iter_json_events(r,f"game {gid}"):
     event_type=e.get("type")
     if event_type=="chatLine":
@@ -444,13 +444,6 @@ def game(gid,botid):
      LOG.info("Game ready: game=%s bot_color=%s opponent=%s",
               gid,"white" if color==chess.WHITE else "black",
               (e.get("black") or {}).get("name") if color==chess.WHITE else (e.get("white") or {}).get("name"))
-     # UPDATED: Greet the opponent once when the game stream is initialized.
-     try:
-      post(f"/api/bot/game/{gid}/chat", data={
-       "room": "player", "text": "Hello! I'm Shadowbot 3.0. Good luck and have fun! ♟️"
-      })
-     except Exception:
-      LOG.exception("Could not send game-start hello: game=%s", gid)
     elif event_type=="gameState":
      st=e
     else:
@@ -512,6 +505,16 @@ def game(gid,botid):
       LOG.info("Not reinforcing unverified %s move %s", source, m.uci())
      post(f"/api/bot/game/{gid}/move/{m.uci()}")
      LOG.info("Move submitted: game=%s move=%s",gid,m.uci())
+     # UPDATED: Send the welcome after the first move, when Lichess chat is ready.
+     if not hello_sent:
+      try:
+       post(f"/api/bot/game/{gid}/chat", data={
+        "room": "player", "text": "Hello! I'm Shadowbot 3.0. Good luck and have fun! ♟️"
+       })
+       hello_sent=True
+       LOG.info("Sent first-move welcome: game=%s",gid)
+      except Exception:
+       LOG.exception("Could not send first-move welcome: game=%s",gid)
     except Exception:
      LOG.exception("Move failed: game=%s ply=%d",gid,n)
      break
