@@ -508,50 +508,117 @@ def game(gid,botid):
   LOG.exception("Game worker stopped: game=%s",gid)
  finally:
   with LOCK:ACTIVE.discard(gid)
-CHALLENGE_USER=os.environ.get("SHADOWBOT_CHALLENGE_USER","Maia9").strip()
-CHALLENGE_INTERVAL=max(60,int(os.environ.get("SHADOWBOT_CHALLENGE_INTERVAL_SECONDS","1800")))
-CHALLENGE_CLOCK=max(60,int(os.environ.get("SHADOWBOT_CHALLENGE_CLOCK_SECONDS","900")))
-CHALLENGE_INCREMENT=max(0,int(os.environ.get("SHADOWBOT_CHALLENGE_INCREMENT_SECONDS","10")))
+# UPDATED: Training ladder. Move to the next opponent only when the current
+# opponent explicitly declines; accepted games are handled by the normal game
+# stream and recorded by record_game() when they finish.
+CHALLENGE_OPPONENTS = [
+    name.strip() for name in os.environ.get(
+        "SHADOWBOT_TRAINING_OPPONENTS", "maia9,littleply,maia5"
+    ).split(",") if name.strip()
+]
+CHALLENGE_INTERVAL = max(60, int(os.environ.get("SHADOWBOT_CHALLENGE_INTERVAL_SECONDS", "1800")))
+CHALLENGE_CLOCK = max(60, int(os.environ.get("SHADOWBOT_CHALLENGE_CLOCK_SECONDS", "900")))
+CHALLENGE_INCREMENT = max(0, int(os.environ.get("SHADOWBOT_CHALLENGE_INCREMENT_SECONDS", "10")))
+CHALLENGE_RESPONSE_TIMEOUT = max(60, int(os.environ.get("SHADOWBOT_CHALLENGE_RESPONSE_TIMEOUT_SECONDS", "1800")))
+
+
+def challenge_opponent(username):
+    """Create one casual challenge and wait for its streamed status."""
+    response = S.post(
+        f"{API}/api/challenge/{username}",
+        data={
+            "rated": "false",
+            "variant": "standard",
+            "color": "random",
+            "clock.limit": str(CHALLENGE_CLOCK),
+            "clock.increment": str(CHALLENGE_INCREMENT),
+            "keepAliveStream": "true",
+        },
+        stream=True,
+        timeout=(20, CHALLENGE_RESPONSE_TIMEOUT),
+    )
+    try:
+        response.raise_for_status()
+        for raw in response.iter_lines(chunk_size=1, decode_unicode=True):
+            if not raw:
+                continue
+            if isinstance(raw, bytes):
+                raw = raw.decode("utf-8", errors="replace")
+            try:
+                event = json.loads(raw)
+            except json.JSONDecodeError:
+                LOG.warning("Ignoring malformed challenge status from %s: %r", username, raw[:160])
+                continue
+            if not isinstance(event, dict):
+                continue
+
+            challenge = event.get("challenge")
+            if not isinstance(challenge, dict):
+                challenge = event.get("done") if isinstance(event.get("done"), dict) else event
+            status = str(challenge.get("status") or event.get("status") or "").lower()
+            challenge_id = challenge.get("id") or event.get("id")
+            LOG.info("Challenge status: opponent=%s id=%s status=%s",
+                     username, challenge_id or "unknown", status or "pending")
+
+            if status == "accepted":
+                return "accepted"
+            if status == "declined":
+                return "declined"
+            if status in ("canceled", "cancelled"):
+                return "canceled"
+            if status == "offline":
+                return "offline"
+        LOG.warning("Challenge status stream ended without a final status: opponent=%s", username)
+        return "unknown"
+    finally:
+        response.close()
+
 
 def challenge_scheduler(botid):
- # Wait one full interval after startup, then challenge on a 30-minute cadence.
- while True:
-  time.sleep(CHALLENGE_INTERVAL)
-  if not CHALLENGE_USER:
-   continue
-  if CHALLENGE_USER.casefold()==botid.casefold():
-   LOG.error("Challenge target is the bot's own username; skipping")
-   continue
-  with LOCK:
-   active_games=len(ACTIVE)
-  if active_games:
-   LOG.info("Skipping scheduled challenge to %s: %d game(s) already active",
-            CHALLENGE_USER,active_games)
-   continue
-  try:
-   LOG.info("Sending scheduled casual challenge to %s (every %ss)",
-            CHALLENGE_USER,CHALLENGE_INTERVAL)
-   response=post(f"/api/challenge/{CHALLENGE_USER}",data={
-    "rated":"false",
-    "variant":"standard",
-    "color":"random",
-    "clock.limit":str(CHALLENGE_CLOCK),
-    "clock.increment":str(CHALLENGE_INCREMENT),
-   })
-   result=response.json()
-   challenge=(result.get("challenge") or result)
-   LOG.info("Challenge request sent: opponent=%s id=%s status=%s",
-            CHALLENGE_USER,challenge.get("id","unknown"),
-            challenge.get("status","created"))
-  except requests.HTTPError as ex:
-   status=ex.response.status_code if ex.response is not None else "unknown"
-   LOG.warning("Scheduled challenge to %s failed (HTTP %s): %s",
-               CHALLENGE_USER,status,ex)
-   if status==429:
-    LOG.warning("Lichess rate limited the challenge; pausing for 60 seconds")
-    time.sleep(60)
-  except (requests.RequestException,ValueError,TypeError):
-   LOG.exception("Could not send scheduled challenge to %s",CHALLENGE_USER)
+    # Wait one interval after startup; one training ladder is run at a time.
+    while True:
+        time.sleep(CHALLENGE_INTERVAL)
+        if not CHALLENGE_OPPONENTS:
+            continue
+        if any(name.casefold() == botid.casefold() for name in CHALLENGE_OPPONENTS):
+            LOG.error("Training opponent list contains the bot's own username; skipping cycle")
+            continue
+        with LOCK:
+            active_games = len(ACTIVE)
+        if active_games:
+            LOG.info("Skipping training challenge ladder: %d game(s) already active", active_games)
+            continue
+
+        for opponent in CHALLENGE_OPPONENTS:
+            with LOCK:
+                if ACTIVE:
+                    LOG.info("Stopping training ladder: a game became active")
+                    break
+            try:
+                LOG.info("Sending casual training challenge to %s", opponent)
+                status = challenge_opponent(opponent)
+            except requests.HTTPError as ex:
+                code = ex.response.status_code if ex.response is not None else "unknown"
+                LOG.warning("Challenge to %s failed (HTTP %s): %s", opponent, code, ex)
+                if code == 429:
+                    LOG.warning("Lichess rate limited challenges; pausing for 60 seconds")
+                    time.sleep(60)
+                break
+            except (requests.RequestException, ValueError, TypeError):
+                LOG.exception("Could not complete challenge to %s", opponent)
+                break
+
+            if status == "declined":
+                LOG.info("%s declined; moving to the next training opponent", opponent)
+                continue
+            if status == "accepted":
+                LOG.info("%s accepted; game will be handled by the normal training pipeline", opponent)
+                break
+            if status == "offline":
+                LOG.info("%s is offline; stopping this ladder without repeatedly challenging", opponent)
+                break
+            LOG.info("Challenge to %s ended with status=%s; stopping ladder", opponent, status)
+            break
 
 def main():
  prepare_book()
@@ -581,8 +648,8 @@ def main():
  if a.get("title") != "BOT":
   raise SystemExit(f"Lichess account authentication succeeded, but this token belongs to a non-BOT account (title={a.get('title')!r}). Create a Lichess BOT account/token and update Railway.")
  bid=a["id"]
- LOG.info("Automatic challenges: target=%s interval=%ss clock=%s+%s",
-          CHALLENGE_USER,CHALLENGE_INTERVAL,CHALLENGE_CLOCK,CHALLENGE_INCREMENT)
+ LOG.info("Training challenge ladder: opponents=%s interval=%ss clock=%s+%s",
+          ",".join(CHALLENGE_OPPONENTS), CHALLENGE_INTERVAL, CHALLENGE_CLOCK, CHALLENGE_INCREMENT)
  threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True).start()
  # Self-play runs at shallow depth and yields whenever a real game is active.
  threading.Thread(target=selfplay_scheduler,args=(ENGINE,ACTIVE,LOCK),daemon=True,name="shadowbot-selfplay").start()
