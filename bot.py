@@ -506,6 +506,7 @@ def main():
  LOG.info("Automatic challenges: target=%s interval=%ss clock=%s+%s",
           CHALLENGE_USER,CHALLENGE_INTERVAL,CHALLENGE_CLOCK,CHALLENGE_INCREMENT)
  threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True).start()
+ # Self-play runs at shallow depth and yields whenever a real game is active.
  threading.Thread(target=selfplay_scheduler,args=(ENGINE,ACTIVE,LOCK),daemon=True,name="shadowbot-selfplay").start()
  retry_delay=2
  LOG.info("Lichess authentication OK: account=%s title=BOT; engine=Shadowbot C++ with Fathom; Rebel book=%s; local Syzygy=%s (5 pieces); remote API up to %d pieces",
