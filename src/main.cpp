@@ -1005,20 +1005,39 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         }
     }
 
-    // UPDATED: Multi-cut experiment; disabled by default pending tactical A/B tests.
-    if (use_multicut_pruning && !pv_node && !in_check && depth >= 7 && beta < MATE - MAX_PLY && beta > -MATE + MAX_PLY) {
-        chess::Movelist candidates; chess::movegen::legalmoves(candidates, b);
-        std::array<int, 256> scores{}; std::array<bool, 256> ready{}; int cut_count = 0;
-        const int limit = std::min<int>(8, static_cast<int>(candidates.size()));
+    // UPDATED: Conservative, verified Multi-cut.
+    // Only try it at deep non-PV cut nodes with a TT move to guide ordering.
+    // Three reduced-depth fail-highs are NOT trusted on their own: verify the
+    // original position one ply shallower before pruning the normal move loop.
+    if (use_multicut_pruning && !pv_node && !in_check && tt_hit &&
+        tt_move != chess::Move::NO_MOVE && depth >= 8 &&
+        beta < MATE - MAX_PLY && beta > -MATE + MAX_PLY &&
+        static_eval >= beta - 120) {
+        chess::Movelist candidates;
+        chess::movegen::legalmoves(candidates, b);
+        std::array<int, 256> scores{};
+        std::array<bool, 256> ready{};
+        int cut_count = 0;
+        const int limit = std::min<int>(6, static_cast<int>(candidates.size()));
         for (int i = 0; i < limit; ++i) {
-            order_next_move(candidates, static_cast<chess::Movelist::size_type>(i), b, ply, tt_move, tt_hit, scores, ready);
+            order_next_move(candidates, static_cast<chess::Movelist::size_type>(i),
+                            b, ply, tt_move, tt_hit, scores, ready);
             const chess::Move candidate = candidates[static_cast<chess::Movelist::size_type>(i)];
             make_move(b, candidate);
             ++multicut_probes;
             const int probe = -search(b, depth - 3, -beta, -beta + 1, ply + 1, false);
             unmake_move(b, candidate);
             if (stopped) return 0;
-            if (probe >= beta && ++cut_count >= 3) { ++multicut_cutoffs; return probe; }
+            if (probe >= beta) ++cut_count;
+            if (cut_count >= 3) {
+                const int verify = search(b, depth - 1, beta - 1, beta, ply, false);
+                if (stopped) return 0;
+                if (verify >= beta) {
+                    ++multicut_cutoffs;
+                    return verify;
+                }
+                break;
+            }
         }
     }
 
