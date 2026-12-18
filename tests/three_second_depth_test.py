@@ -10,7 +10,9 @@ OPTIONS = [
     "UseLateMoveReductions", "UseNullMovePruning", "UseIterativeDeepening",
     "UseQuiescenceSEE", "UseQuiescenceDeltaPruning", "UseSearchSEEPruning",
     "UseLateMovePruning", "UseFutilityPruning",
-    "UseReverseFutilityPruning", "UseProbCut", "UseAspirationWindows",
+    "UseReverseFutilityPruning", "UseProbCut", "UseRazoring",
+    "UseCaptureFutilityPruning", "UseHistoryPruning",
+    "UseExtendedFutilityPruning", "UseMultiCutPruning", "UseAspirationWindows",
 ]
 POSITIONS = {
     "startpos": "position startpos",
@@ -50,20 +52,33 @@ def main():
 
     for position_name, position in POSITIONS.items():
         baseline = run(engine, position, set(), f"{position_name}/all-off")
-        full = run(engine, position, set(OPTIONS), f"{position_name}/all-on")
         print(f"{baseline['label']}: depth={baseline['depth']} nodes={baseline['nodes']} "
               f"nps={baseline['nps']} bestmove={baseline['bestmove']}")
-        print(f"{full['label']}: depth={full['depth']} nodes={full['nodes']} "
-              f"nps={full['nps']} bestmove={full['bestmove']}")
+
+        # UPDATED: Isolate every new feature instead of hiding its effect in all-on.
+        for feature in (
+            "UseRazoring", "UseCaptureFutilityPruning", "UseHistoryPruning",
+            "UseExtendedFutilityPruning", "UseMultiCutPruning",
+        ):
+            result = run(engine, position, {feature}, f"{position_name}/{feature}")
+            depth_delta = result["depth"] - baseline["depth"]
+            nps_delta = (result["nps"] / baseline["nps"] - 1) * 100 if baseline["nps"] else 0
+            print(f"{result['label']}: depth={result['depth']} nodes={result['nodes']} "
+                  f"nps={result['nps']} depth_delta={depth_delta:+d} "
+                  f"nps_delta={nps_delta:+.1f}% bestmove={result['bestmove']}")
+
+        full = run(engine, position, set(OPTIONS), f"{position_name}/all-on")
         delta = full["depth"] - baseline["depth"]
         pct = (full["nps"] / baseline["nps"] - 1) * 100 if baseline["nps"] else 0
-        print(f"{position_name}: enabled_depth_delta={delta:+d}, enabled_nps_delta={pct:+.1f}%")
+        print(f"{full['label']}: depth={full['depth']} nodes={full['nodes']} "
+              f"nps={full['nps']} depth_delta={delta:+d} "
+              f"nps_delta={pct:+.1f}% bestmove={full['bestmove']}")
         if delta < 0 and pct < -5:
-            print(f"REGRESSION: search features collectively slower on {position_name}")
+            print(f"REGRESSION: combined features slower on {position_name}")
         elif delta > 0 or pct > 5:
-            print(f"IMPROVEMENT: search features collectively faster on {position_name}")
+            print(f"IMPROVEMENT: combined features faster on {position_name}")
         else:
-            print(f"NO_CLEAR_SPEED_WIN: search features collectively similar on {position_name}")
+            print(f"NO_CLEAR_SPEED_WIN: combined features similar on {position_name}")
 
 if __name__ == "__main__":
     main()
