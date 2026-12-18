@@ -17,13 +17,13 @@ RUN git clone --branch sf_19 --depth 1 https://github.com/official-stockfish/Sto
 # Lc0 CPU/BLAS teacher. Supply a compatible network at runtime via LC0_WEIGHTS_PATH.
 RUN python -m pip install --no-cache-dir meson ninja \
     && git clone --branch release/0.32 --depth 1 https://github.com/LeelaChessZero/lc0.git lc0 \
-    && cd lc0 && ./build.sh -Dgtest=false
+    && cd lc0 && ./build.sh
 
 # Reckless UCI teacher.
+ENV PATH="/root/.cargo/bin:${PATH}"
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal \
     && git clone --depth 1 https://github.com/codedeliveryservice/Reckless.git reckless \
-    && cd reckless && make no-syzygy
-ENV PATH="/root/.cargo/bin:${PATH}"
+    && cd reckless && make no-syzygy && test -x reckless
 
 COPY requirements.txt /opt/teachers/requirements.txt
 RUN python -m pip install --no-cache-dir -r requirements.txt
@@ -31,5 +31,5 @@ COPY training/train_nnue.py /opt/teachers/train_nnue.py
 
 ENV STOCKFISH_ENGINE_PATH=/opt/teachers/stockfish/src/stockfish
 ENV LC0_ENGINE_PATH=/opt/teachers/lc0/build/release/lc0
-ENV RECKLESS_ENGINE_PATH=/opt/teachers/reckless/target/release/reckless
+ENV RECKLESS_ENGINE_PATH=/opt/teachers/reckless/reckless
 ENTRYPOINT ["python", "/opt/teachers/train_nnue.py"]
