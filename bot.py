@@ -221,6 +221,10 @@ def run_shadowbot(board,state):
      eval_weights_path=os.environ.get("SHADOWBOT_EVAL_WEIGHTS_PATH","eval-weights.json")
      if Path(eval_weights_path).is_file():
       options["EvalWeightsFile"]=str(Path(eval_weights_path).resolve())
+     # UPDATED: Load the trained custom network when present; legacy evaluator remains fallback.
+     nnue_path=os.environ.get("SHADOWBOT_NNUE_PATH","shadowbot.nnue")
+     if Path(nnue_path).is_file():
+      options["NNUEFile"]=str(Path(nnue_path).resolve())
      supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
      configured={supported[k.lower()]:v for k,v in options.items() if k.lower() in supported}
      if configured:SHADOWBOT_PROCESS.configure(configured)
