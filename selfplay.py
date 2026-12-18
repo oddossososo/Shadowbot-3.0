@@ -1,0 +1,120 @@
+"""Low-priority idle self-play for Shadowbot.
+
+Runs only while no Lichess games are active. It uses shallow, deliberately
+asymmetric searches and random legal opening variation to create diverse
+practice games without changing the live move-selection pipeline.
+"""
+import logging
+import os
+import random
+import threading
+import time
+
+import chess
+import chess.engine
+
+from learning import record_game
+
+LOG = logging.getLogger("shadowbot.selfplay")
+ENABLED = os.environ.get("SHADOWBOT_SELFPLAY", "1").strip().lower() not in {
+    "0", "false", "no", "off"
+}
+IDLE_SECONDS = max(10, int(os.environ.get("SHADOWBOT_SELFPLAY_IDLE_SECONDS", "45")))
+GAME_PAUSE = max(10, int(os.environ.get("SHADOWBOT_SELFPLAY_PAUSE_SECONDS", "60")))
+MAX_PLIES = max(40, min(160, int(os.environ.get("SHADOWBOT_SELFPLAY_MAX_PLIES", "100"))))
+WHITE_DEPTH = max(1, min(6, int(os.environ.get("SHADOWBOT_SELFPLAY_WHITE_DEPTH", "4"))))
+BLACK_DEPTH = max(1, min(6, int(os.environ.get("SHADOWBOT_SELFPLAY_BLACK_DEPTH", "3"))))
+
+
+def _busy(active, lock):
+    with lock:
+        return bool(active)
+
+
+def _play_one(engine_path, active, lock):
+    """Play one bounded game. Return False if a real game takes priority."""
+    engine = None
+    try:
+        engine = chess.engine.SimpleEngine.popen_uci(engine_path, timeout=10)
+        supported = {name.lower(): name for name in engine.options}
+        options = {}
+        if "ownbook" in supported:
+            options[supported["ownbook"]] = False
+        if "hash" in supported:
+            options[supported["hash"]] = 32
+        if options:
+            engine.configure(options)
+
+        board = chess.Board()
+        white_positions, black_positions = [], []
+
+        # Vary the opening without relying on external books or fixed start lines.
+        for _ in range(random.randint(2, 6)):
+            if board.is_game_over(claim_draw=True):
+                break
+            move = random.choice(list(board.legal_moves))
+            board.push(move)
+
+        while not board.is_game_over(claim_draw=True) and len(board.move_stack) < MAX_PLIES:
+            if _busy(active, lock):
+                LOG.info("Self-play yielded to a live Lichess game.")
+                return False
+
+            side = board.turn
+            depth = WHITE_DEPTH if side == chess.WHITE else BLACK_DEPTH
+            result = engine.play(board, chess.engine.Limit(depth=depth))
+            move = result.move
+            if move is None or move not in board.legal_moves:
+                LOG.warning("Self-play stopped: engine returned no legal move.")
+                return False
+
+            fen = board.fen()
+            (white_positions if side == chess.WHITE else black_positions).append(
+                (fen, move.uci())
+            )
+            board.push(move)
+
+        if not board.is_game_over(claim_draw=True):
+            LOG.info("Self-play game reached %d plies without a result; discarded.", len(board.move_stack))
+            return True
+
+        outcome = board.result(claim_draw=True)
+        white_result = {"1-0": "win", "0-1": "loss", "1/2-1/2": "draw"}[outcome]
+        black_result = {"win": "loss", "loss": "win", "draw": "draw"}[white_result]
+        if white_positions:
+            record_game(white_positions, white_result)
+        if black_positions:
+            record_game(black_positions, black_result)
+        LOG.info(
+            "Self-play completed: result=%s plies=%d white_moves=%d black_moves=%d",
+            outcome, len(board.move_stack), len(white_positions), len(black_positions)
+        )
+        return True
+    except Exception:
+        LOG.exception("Idle self-play game failed.")
+        return False
+    finally:
+        if engine is not None:
+            try:
+                engine.quit()
+            except Exception:
+                pass
+
+
+def selfplay_scheduler(engine_path, active, lock):
+    """Run a low-priority self-play game only during idle windows."""
+    if not ENABLED:
+        LOG.info("Idle self-play is disabled by SHADOWBOT_SELFPLAY.")
+        return
+    LOG.info(
+        "Idle self-play enabled: white depth=%d, black depth=%d, max plies=%d",
+        WHITE_DEPTH, BLACK_DEPTH, MAX_PLIES
+    )
+    while True:
+        time.sleep(IDLE_SECONDS)
+        if _busy(active, lock):
+            continue
+        LOG.info("No live games; starting one low-priority self-play game.")
+        completed = _play_one(engine_path, active, lock)
+        if completed:
+            time.sleep(GAME_PAUSE)
