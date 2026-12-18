@@ -159,6 +159,10 @@ bool use_capture_futility_pruning = true;
 bool use_history_pruning = true;
 bool use_extended_futility_pruning = true;
 bool use_multicut_pruning = false;
+// UPDATED: Counters show whether each selective rule actually fires.
+std::uint64_t razoring_attempts = 0, razoring_cutoffs = 0;
+std::uint64_t capture_futility_prunes = 0, history_prunes = 0;
+std::uint64_t extended_futility_prunes = 0, multicut_probes = 0, multicut_cutoffs = 0;
 bool use_aspiration_windows = true;
 
 inline bool is_promotion(const chess::Move& move) {
@@ -932,9 +936,10 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     const int static_eval = evaluate(b);
     // UPDATED: Shallow razoring, verified by quiescence before returning.
     if (use_razoring && !pv_node && !in_check && depth <= 2 && static_eval + 180 * depth <= alpha) {
+        ++razoring_attempts;
         const int razor_score = quiescence(b, alpha - 1, alpha, ply);
         if (stopped) return 0;
-        if (razor_score <= alpha) return razor_score;
+        if (razor_score <= alpha) { ++razoring_cutoffs; return razor_score; }
     }
 
     // Null-move pruning: give the opponent a free tempo. A fail-high is a
@@ -1009,10 +1014,11 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
             order_next_move(candidates, static_cast<chess::Movelist::size_type>(i), b, ply, tt_move, tt_hit, scores, ready);
             const chess::Move candidate = candidates[static_cast<chess::Movelist::size_type>(i)];
             make_move(b, candidate);
+            ++multicut_probes;
             const int probe = -search(b, depth - 3, -beta, -beta + 1, ply + 1, false);
             unmake_move(b, candidate);
             if (stopped) return 0;
-            if (probe >= beta && ++cut_count >= 3) return probe;
+            if (probe >= beta && ++cut_count >= 3) { ++multicut_cutoffs; return probe; }
         }
     }
 
@@ -1068,12 +1074,14 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
             const chess::Piece victim = b.at(move.to());
             const int gain = victim == chess::Piece::NONE ? 0 : VALUES[static_cast<int>(victim.type())];
             if (static_eval + gain + 120 * depth <= alpha && !see_ge(b, move, -40 * depth)) {
+                ++capture_futility_prunes;
                 if (low_priority_count < low_priority_moves.size()) low_priority_moves[low_priority_count++] = move;
                 continue;
             }
         }
         // UPDATED: Extended depth-3 quiet futility with deferred recovery.
         if (use_extended_futility_pruning && !in_check && !pv_node && depth == 3 && move_count > 2 && quiet && static_eval + 360 <= alpha) {
+            ++extended_futility_prunes;
             if (low_priority_count < low_priority_moves.size()) low_priority_moves[low_priority_count++] = move;
             continue;
         }
@@ -1081,6 +1089,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         const int history_side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
         const int move_history = history_scores[history_side][move.from().index()][move.to().index()];
         if (use_history_pruning && !in_check && !pv_node && depth <= 4 && move_count > 3 && quiet && move_history < -700) {
+            ++history_prunes;
             if (low_priority_count < low_priority_moves.size()) low_priority_moves[low_priority_count++] = move;
             continue;
         }
@@ -1334,7 +1343,14 @@ void go(const std::string& command) {
     nodes=0; stopped=false; syzygy_wdl_probe_count=0;
     if(legal.size()==1) {
         std::cout << "info string only one legal move; skipping search\n";
-        std::cout << "bestmove " << chess::uci::moveToUci(legal[0]) << "\n";
+        // UPDATED: Print actual activity so the A/B test can spot inactive rules.
+    std::cout << "info string selective razoring=" << razoring_attempts << "/" << razoring_cutoffs
+              << " capture_futility=" << capture_futility_prunes
+              << " history=" << history_prunes
+              << " extended_futility=" << extended_futility_prunes
+              << " multicut_probes=" << multicut_probes
+              << " multicut_cutoffs=" << multicut_cutoffs << "\\n";
+    std::cout << "bestmove " << chess::uci::moveToUci(legal[0]) << "\n";
         return;
     }
     chess::Move tb_move{chess::Move::NO_MOVE};
@@ -1362,6 +1378,10 @@ void go(const std::string& command) {
     int previous_score=0;
     age_history();
     use_deadline=hard_budget>=0&&!infinite;
+    // UPDATED: Reset counters for each root search.
+    razoring_attempts = razoring_cutoffs = 0;
+    capture_futility_prunes = history_prunes = extended_futility_prunes = 0;
+    multicut_probes = multicut_cutoffs = 0;
     const auto search_start=std::chrono::steady_clock::now();
     if(use_deadline) {
         hard_deadline=search_start+std::chrono::milliseconds(hard_budget);
