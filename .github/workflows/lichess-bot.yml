@@ -5,6 +5,7 @@ on:
       - ".github/workflows/lichess-bot.yml"
       - ".github/workflows/bot-start.yml"
       - "bot.py"
+      - "selfplay.py"
       - "requirements.txt"
       - "eval-weights.json"
       - "CMakeLists.txt"
