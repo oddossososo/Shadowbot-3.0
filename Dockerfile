@@ -30,7 +30,7 @@ COPY src/ ./src/
 RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build --config Release --parallel 2
 
-COPY bot.py learning.py .
+COPY bot.py learning.py selfplay.py .
 ENV SHADOWBOT_ENGINE_PATH=/app/build/shadowbot
 ENV STOCKFISH_ENGINE_PATH=/app/stockfish/src/stockfish
 ENV SHADOWBOT_BOOK_PATH=/app/book.bin
