@@ -33,7 +33,7 @@ jobs:
           # 20 minutes after 8:40, while rejecting the alternate DST cron.
           valid = now.weekday() < 5 and now.hour == 8 and 40 <= now.minute < 60
           print(f"should_run={'true' if valid else 'false'}")
-          print(f"Adelaide local time: {now.isoformat()}")
+          print(f"adelaide_local_time={now.isoformat()}")
           PY
 
   train:
