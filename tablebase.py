@@ -56,7 +56,7 @@ def _move_sort_key(item: dict[str, Any]) -> tuple[int, int, int, str]:
     category = str(item.get("category", "")).lower()
     rank = _OPPONENT_CATEGORY_RANK.get(category, 99)
     try:
-        dtz = abs(int(item.get("dtz", 0)))
+        dtz = abs(int(item["dtz"])) if item.get("dtz") is not None else 10**9
     except (TypeError, ValueError):
         dtz = 10**9
     try:
@@ -115,7 +115,9 @@ def get_online_tablebase_move(board: chess.Board, state: dict[str, Any] | None =
 
         candidates: list[tuple[tuple[int, int, int, str], chess.Move]] = []
         for item in moves:
-            if not isinstance(item, dict) or not isinstance(item.get("uci"), str):
+            if (not isinstance(item, dict)
+                    or not isinstance(item.get("uci"), str)
+                    or str(item.get("category", "")).lower() not in _OPPONENT_CATEGORY_RANK):
                 continue
             try:
                 candidate = chess.Move.from_uci(item["uci"])
