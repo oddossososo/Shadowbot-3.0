@@ -126,7 +126,7 @@ const auto LMR_REDUCTIONS = [] {
                 std::log2(static_cast<double>(depth)) *
                 std::log2(static_cast<double>(move_number)) / 2.0;
             table[depth][move_number] =
-                static_cast<std::uint8_t>(std::clamp(static_cast<int>(raw), 1, 2));
+                static_cast<std::uint8_t>(std::clamp(static_cast<int>(raw), 1, 3));
         }
     }
     return table;
@@ -880,7 +880,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         if (non_pawn_material > 0) {
             // R=2 normally, R=3 in deeper nodes. Do not null-prune pawn-only
             // endings; they are especially vulnerable to zugzwang.
-            const int reduction = depth >= 6 ? 3 : 2;
+            const int reduction = std::min(5, 2 + depth / 4);
             b.makeNullMove();
             const int null_score = -search(b, depth - 1 - reduction,
                                            -beta, -beta + 1, ply + 1, false);
@@ -900,7 +900,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
 
     // Reverse futility pruning at shallow non-PV nodes.
     if (use_reverse_futility_pruning && !pv_node && !in_check && depth <= 3) {
-        const int margin = 90 * depth;
+        const int margin = (45 + 4 * depth) * depth;
         if (static_eval - margin >= beta)
             return static_eval - margin;
     }
