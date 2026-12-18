@@ -7,6 +7,7 @@ bot account. It does not need a Railway token or write access to Lichess.
 import io
 import json
 import os
+import tempfile
 from pathlib import Path
 
 import chess
@@ -17,6 +18,28 @@ API = "https://lichess.org"
 TOKEN = os.environ["LICHESS_TOKEN"].strip()
 OUTPUT = Path("docs/memory/move-results.json")
 MAX_GAMES = 300  # Includes recent Lichess games; self-play is merged separately below.
+
+
+# UPDATED: Scheduled Pages exports are written atomically too.
+def atomic_json_write(path, value, pretty=False):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=path.name + "-", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            if pretty:
+                json.dump(value, stream, indent=2, sort_keys=True)
+            else:
+                json.dump(value, stream, separators=(",", ":"), sort_keys=True)
+            stream.write("\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, path)
+    finally:
+        try:
+            os.unlink(temp_name)
+        except FileNotFoundError:
+            pass
 
 
 def main():
@@ -112,8 +135,8 @@ def main():
         except (OSError, ValueError, TypeError):
             raise SystemExit("Could not parse docs/memory/selfplay-results.json")
 
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(json.dumps(memory, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8")
+    # UPDATED: Replace the complete book only after the temp JSON is flushed.
+    atomic_json_write(OUTPUT, memory)
     metadata = {
         "source": "Lichess games + Shadowbot idle self-play",
         "account": username,
@@ -125,9 +148,8 @@ def main():
         "selfplay_position_moves": selfplay_positions,
         "limit": MAX_GAMES,
     }
-    Path("docs/memory/move-results-meta.json").write_text(
-        json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
-    )
+    # UPDATED: Metadata gets the same crash-safe write treatment.
+    atomic_json_write("docs/memory/move-results-meta.json", metadata, pretty=True)
     print(json.dumps(metadata, indent=2))
 
 
