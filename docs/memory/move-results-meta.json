@@ -1,11 +1,11 @@
 {
-  "source": "Lichess games + Shadowbot idle self-play",
   "account": "OfficalShadowbot",
-  "games_seen": 143,
-  "completed_games_used": 143,
   "bot_moves_recorded": 5244,
+  "completed_games_used": 143,
+  "games_seen": 143,
+  "limit": 300,
   "positions": 4795,
   "selfplay_move_results": 0,
   "selfplay_position_moves": 0,
-  "limit": 300
-}
+  "source": "Lichess games + Shadowbot idle self-play"
+}\n
