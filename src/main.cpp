@@ -674,7 +674,40 @@ int evaluate(const chess::Board& b) {
                     }
                 }
             }
-            if (passed) pawn_structure_score += sign * (12 + rr * rr * 3);
+            if (passed) {
+                // UPDATED: Passed pawns gain extra value when supported or
+                // connected, while a physically blocked passer is discounted.
+                int passer_bonus = 12 + rr * rr * 3;
+                const chess::Color own = side == 0 ? chess::Color::WHITE : chess::Color::BLACK;
+                const chess::Color enemy = ~own;
+                const chess::Square pawn_square(i);
+                const bool protected_pawn =
+                    !(chess::attacks::pawn(~own, pawn_square) &
+                      b.pieces(chess::PieceType::PAWN, own)).empty();
+                if (protected_pawn) passer_bonus += 10;
+                bool connected = false;
+                for (int df = -1; df <= 1; df += 2) {
+                    const int adjacent_file = file + df;
+                    if (adjacent_file < 0 || adjacent_file > 7) continue;
+                    for (int dr = -1; dr <= 1; ++dr) {
+                        const int adjacent_rank = rank + dr;
+                        if (adjacent_rank < 0 || adjacent_rank > 7) continue;
+                        const chess::Piece neighbor =
+                            b.at(chess::Square(adjacent_file + adjacent_rank * 8));
+                        if (neighbor != chess::Piece::NONE &&
+                            neighbor.type() == chess::PieceType::PAWN &&
+                            neighbor.color() == own) connected = true;
+                    }
+                }
+                if (connected) passer_bonus += 12;
+                const int next_rank = rank + (side == 0 ? 1 : -1);
+                if (next_rank >= 0 && next_rank < 8) {
+                    const chess::Piece blocker = b.at(chess::Square(file + next_rank * 8));
+                    if (blocker != chess::Piece::NONE && blocker.color() == enemy)
+                        passer_bonus = std::max(0, passer_bonus - 15);
+                }
+                pawn_structure_score += sign * passer_bonus;
+            }
         }
     }
 
@@ -702,32 +735,39 @@ int evaluate(const chess::Board& b) {
 
     // Keep the king sheltered while major material remains; centralize it
     // when the position has entered a simplified endgame.
-    const bool endgame = non_pawn_material <= 2600;
+    // UPDATED: Taper king shelter into king centralization continuously.
+    // non_pawn_material is summed for both sides; the initial position is
+    // approximately 6400 centipawns of non-pawn material.
+    int king_middlegame_score = 0;
+    int king_endgame_score = 0;
     for (int side = 0; side < 2; ++side) {
         if (king_square[side] < 0) continue;
         const int sign = side == 0 ? 1 : -1;
         const int file = king_square[side] % 8;
         const int rank = king_square[side] / 8;
         const int center = 6 - std::abs(3 - file) - std::abs(3 - rank);
-        if (endgame) king_safety_score += sign * center * 8;
-        else {
-            const int home_rank = side == 0 ? 0 : 7;
-            const int distance = std::abs(rank - home_rank);
-            king_safety_score -= sign * distance * 9;
-            const int shield_rank = side == 0 ? rank + 1 : rank - 1;
-            if (shield_rank >= 0 && shield_rank < 8) {
-                for (int df = -1; df <= 1; ++df) {
-                    const int sf = file + df;
-                    if (sf < 0 || sf > 7) continue;
-                    const chess::Piece shield = b.at(chess::Square(sf + shield_rank * 8));
-                    if (shield != chess::Piece::NONE &&
-                        static_cast<int>(shield.type()) == 0 &&
-                        (shield.color() == chess::Color::WHITE ? 0 : 1) == side)
-                        king_safety_score += sign * 8;
-                }
+        king_endgame_score += sign * center * 8;
+        const int home_rank = side == 0 ? 0 : 7;
+        const int distance = std::abs(rank - home_rank);
+        king_middlegame_score -= sign * distance * 9;
+        const int shield_rank = side == 0 ? rank + 1 : rank - 1;
+        if (shield_rank >= 0 && shield_rank < 8) {
+            for (int df = -1; df <= 1; ++df) {
+                const int sf = file + df;
+                if (sf < 0 || sf > 7) continue;
+                const chess::Piece shield = b.at(chess::Square(sf + shield_rank * 8));
+                if (shield != chess::Piece::NONE &&
+                    static_cast<int>(shield.type()) == 0 &&
+                    (shield.color() == chess::Color::WHITE ? 0 : 1) == side)
+                    king_middlegame_score += sign * 8;
             }
         }
     }
+    constexpr int MAX_PHASE = 6400;
+    const int phase = std::clamp(non_pawn_material, 0, MAX_PHASE);
+    king_safety_score =
+        (king_middlegame_score * phase +
+         king_endgame_score * (MAX_PHASE - phase)) / MAX_PHASE;
 
     // Mobility counts safe pseudo-legal destinations for non-pawn pieces.
     // It is a separate tunable term for offline teacher fitting.
@@ -815,7 +855,14 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     if (in_check) chess::movegen::legalmoves(moves, b);
     else chess::movegen::legalmoves<chess::movegen::MoveGenType::CAPTURE>(moves, b);
     if (in_check && moves.empty()) return -MATE + ply;
-    for (const auto& move : moves) {
+    // UPDATED: Quiescence uses the engine's own MVV-LVA/SEE, killer and
+    // history ordering so the most forcing captures are searched first.
+    std::array<int, 256> q_cached_scores{};
+    std::array<bool, 256> q_score_ready{};
+    for (chess::Movelist::size_type move_index = 0; move_index < moves.size(); ++move_index) {
+        order_next_move(moves, move_index, b, ply, chess::Move::NO_MOVE, false,
+                        q_cached_scores, q_score_ready);
+        const chess::Move move = moves[move_index];
         if (use_quiescence_see && !in_check && b.isCapture(move) && !see_ge(b, move, 0))
             continue;
 
@@ -1004,9 +1051,13 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         make_move(b, move);
         const bool gives_check = b.inCheck();
         int score;
+        // UPDATED: Give forcing checks one ply, limited to early ordered moves
+        // and with headroom below MAX_PLY to bound extension growth.
+        const bool check_extension = gives_check && depth >= 3 &&
+                                     move_count < 2 && ply < MAX_PLY - 8;
         const int extension =
             ((recapture && depth >= 3 && move_count < 4) ||
-             passed_pawn_push) ? 1 : 0;
+             passed_pawn_push || check_extension) ? 1 : 0;
         const int child_depth = depth - 1 + extension;
         if (move_count == 0) {
             score = -search(b, child_depth, -beta, -alpha, ply + 1, pv_node);
