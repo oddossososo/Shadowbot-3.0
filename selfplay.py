@@ -31,6 +31,32 @@ def _busy(active, lock):
         return bool(active)
 
 
+# UPDATED: Shallow engine-evaluation guard prevents obvious self-play blunders
+# from reinforcing the shared FEN-to-WDL experience book.
+SELFPLAY_QUALITY_DEPTH = max(2, min(6, int(os.environ.get("SHADOWBOT_SELFPLAY_QUALITY_DEPTH", "3"))))
+SELFPLAY_MAX_EVAL_DROP = max(100, int(os.environ.get("SHADOWBOT_SELFPLAY_MAX_EVAL_DROP_CP", "300")))
+
+
+def _move_is_quality(engine, board, move):
+    try:
+        before = engine.analyse(board, chess.engine.Limit(depth=SELFPLAY_QUALITY_DEPTH))
+        after_board = board.copy()
+        after_board.push(move)
+        after = engine.analyse(after_board, chess.engine.Limit(depth=SELFPLAY_QUALITY_DEPTH))
+        before_cp = before["score"].pov(board.turn).score(mate_score=100000)
+        after_cp = after["score"].pov(board.turn).score(mate_score=100000)
+        if before_cp is None or after_cp is None:
+            return False
+        drop = before_cp - after_cp
+        if drop > SELFPLAY_MAX_EVAL_DROP:
+            LOG.info("Skipping self-play blunder %s: eval drop=%d cp", move.uci(), drop)
+            return False
+        return True
+    except Exception:
+        LOG.exception("Self-play quality check failed; move will not reinforce memory")
+        return False
+
+
 def _play_one(engine_path, active, lock):
     """Play one bounded game. Return False if a real game takes priority."""
     engine = None
@@ -69,9 +95,11 @@ def _play_one(engine_path, active, lock):
                 return False
 
             fen = board.fen()
-            (white_positions if side == chess.WHITE else black_positions).append(
-                (fen, move.uci())
-            )
+            # UPDATED: Only engine-checked self-play moves reinforce W/D/L data.
+            if _move_is_quality(engine, board, move):
+                (white_positions if side == chess.WHITE else black_positions).append(
+                    (fen, move.uci())
+                )
             board.push(move)
 
         if not board.is_game_over(claim_draw=True):
