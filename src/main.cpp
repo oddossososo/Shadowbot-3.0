@@ -123,6 +123,13 @@ bool use_history_heuristics = true;
 bool use_late_move_reductions = true;
 bool use_null_move_pruning = true;
 bool use_iterative_deepening = true;
+bool use_quiescence_see = true;
+bool use_quiescence_delta_pruning = true;
+bool use_search_see_pruning = true;
+bool use_late_move_pruning = true;
+bool use_futility_pruning = true;
+bool use_reverse_futility_pruning = true;
+bool use_aspiration_windows = true;
 
 inline bool is_promotion(const chess::Move& move) {
     return move.typeOf() == chess::Move::PROMOTION;
@@ -772,13 +779,13 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     else chess::movegen::legalmoves<chess::movegen::MoveGenType::CAPTURE>(moves, b);
     if (in_check && moves.empty()) return -MATE + ply;
     for (const auto& move : moves) {
-        if (!in_check && b.isCapture(move) && !see_ge(b, move, 0))
+        if (use_quiescence_see && !in_check && b.isCapture(move) && !see_ge(b, move, 0))
             continue;
 
         // Delta pruning: a capture that cannot possibly raise alpha even
         // after taking its victim is not worth a quiescence continuation.
         // Promotions, en-passant and check evasions are always retained.
-        if (!in_check && !is_promotion(move) &&
+        if (use_quiescence_delta_pruning && !in_check && !is_promotion(move) &&
             move.typeOf() != chess::Move::ENPASSANT) {
             const chess::Piece victim = b.at(move.to());
             const int gain = victim == chess::Piece::NONE
@@ -870,7 +877,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     }
 
     // Reverse futility pruning at shallow non-PV nodes.
-    if (!pv_node && !in_check && depth <= 3) {
+    if (use_reverse_futility_pruning && !pv_node && !in_check && depth <= 3) {
         const int margin = 90 * depth;
         if (static_eval - margin >= beta)
             return static_eval - margin;
@@ -889,7 +896,8 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     int searched_quiet_count = 0;
     // Pruned quiet moves are not forgotten: retain a small deferred queue and
     // reconsider its best candidates if the searched moves all fail low.
-    std::vector<chess::Move> low_priority_moves;
+    std::array<chess::Move, 64> low_priority_moves{};
+    std::size_t low_priority_count = 0;
     bool beta_cutoff = false;
     for (chess::Movelist::size_type move_index = 0; move_index < moves.size(); ++move_index) {
         order_next_move(moves, move_index, b, ply, tt_move, tt_hit);
@@ -898,22 +906,22 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
 
         // Late-move pruning: after good moves have been searched, skip a few
         // low-priority quiet moves at shallow non-PV nodes.
-        if (!in_check && !pv_node && depth <= 3 && quiet &&
+        if (use_late_move_pruning && !in_check && !pv_node && depth <= 3 && quiet &&
             move_count >= (depth == 1 ? 8 : depth == 2 ? 12 : 16)) {
-            low_priority_moves.push_back(move);
+            if (low_priority_count < low_priority_moves.size()) low_priority_moves[low_priority_count++] = move;
             continue;
         }
 
         // Static futility pruning for late quiet moves. The first move is
         // always searched so this cannot leave a non-terminal node unsearched.
-        if (!in_check && !pv_node && depth <= 2 && move_count > 0 && quiet &&
+        if (use_futility_pruning && !in_check && !pv_node && depth <= 2 && move_count > 0 && quiet &&
             static_eval + 110 * depth <= alpha) {
-            low_priority_moves.push_back(move);
+            if (low_priority_count < low_priority_moves.size()) low_priority_moves[low_priority_count++] = move;
             continue;
         }
 
         // SEE pruning avoids spending search time on clearly losing captures.
-        if (!in_check && depth <= 3 && move_count > 0 &&
+        if (use_search_see_pruning && !in_check && depth <= 3 && move_count > 0 &&
             b.isCapture(move) && !is_promotion(move) && !see_ge(b, move, -80 * depth))
             continue;
 
@@ -1013,8 +1021,8 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     // re-search up to two deferred candidates at full depth. This preserves
     // tactical safety without paying for the entire pruned tail.
     if (!stopped && !beta_cutoff && best_score <= alpha_original &&
-        depth >= 2 && !low_priority_moves.empty()) {
-        const std::size_t revisit = std::min<std::size_t>(2, low_priority_moves.size());
+        depth >= 2 && low_priority_count > 0) {
+        const std::size_t revisit = std::min<std::size_t>(2, low_priority_count);
         for (std::size_t i = 0; i < revisit && !stopped; ++i) {
             const chess::Move move = low_priority_moves[i];
             previous_moves[ply] = move;
@@ -1190,9 +1198,9 @@ void go(const std::string& command) {
     const int first_depth = use_iterative_deepening ? 1 : max_depth;
     for(int depth=first_depth;depth<=max_depth&&!stopped;++depth) {
         if(use_deadline&&depth>first_depth&&std::chrono::steady_clock::now()>=soft_deadline) break;
-        int window = use_iterative_deepening && depth >= 4 ? 25 : INF;
-        int alpha = depth >= 4 ? std::max(-INF, previous_score - window) : -INF;
-        int beta = depth >= 4 ? std::min(INF, previous_score + window) : INF;
+        int window = use_aspiration_windows && use_iterative_deepening && depth >= 4 ? 25 : INF;
+        int alpha = window < INF ? std::max(-INF, previous_score - window) : -INF;
+        int beta = window < INF ? std::min(INF, previous_score + window) : INF;
         int iteration_score = -INF;
         chess::Move iteration_best = best_move;
 
@@ -1283,6 +1291,13 @@ int main() {
                       << "option name UseLateMoveReductions type check default true\n"
                       << "option name UseNullMovePruning type check default true\n"
                       << "option name UseIterativeDeepening type check default true\n"
+                      << "option name UseQuiescenceSEE type check default true\n"
+                      << "option name UseQuiescenceDeltaPruning type check default true\n"
+                      << "option name UseSearchSEEPruning type check default true\n"
+                      << "option name UseLateMovePruning type check default true\n"
+                      << "option name UseFutilityPruning type check default true\n"
+                      << "option name UseReverseFutilityPruning type check default true\n"
+                      << "option name UseAspirationWindows type check default true\n"
                       << "uciok\n";
         } else if (line == "isready") {
             std::cout << "readyok\n";
@@ -1304,6 +1319,20 @@ int main() {
         } else if(line.rfind("setoption name UseIterativeDeepening value ",0)==0) {
             const std::string v=line.substr(std::string("setoption name UseIterativeDeepening value ").size());
             shadowbot::use_iterative_deepening=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseQuiescenceSEE value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseQuiescenceSEE value ").size()); shadowbot::use_quiescence_see=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseQuiescenceDeltaPruning value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseQuiescenceDeltaPruning value ").size()); shadowbot::use_quiescence_delta_pruning=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseSearchSEEPruning value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseSearchSEEPruning value ").size()); shadowbot::use_search_see_pruning=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseLateMovePruning value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseLateMovePruning value ").size()); shadowbot::use_late_move_pruning=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseFutilityPruning value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseFutilityPruning value ").size()); shadowbot::use_futility_pruning=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseReverseFutilityPruning value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseReverseFutilityPruning value ").size()); shadowbot::use_reverse_futility_pruning=(v=="true"||v=="1");
+        } else if(line.rfind("setoption name UseAspirationWindows value ",0)==0) {
+            const std::string v=line.substr(std::string("setoption name UseAspirationWindows value ").size()); shadowbot::use_aspiration_windows=(v=="true"||v=="1");
         } else if(line.rfind("setoption name OwnBook value ",0)==0) {
             const std::string v=line.substr(std::string("setoption name OwnBook value ").size());
             shadowbot::own_book=(v=="true"||v=="1");
