@@ -48,6 +48,40 @@ python learning.py train-teacher \
 
 Commit or otherwise provide the resulting `eval-weights.json` to the Actions runtime to load it into Shadowbot's original C++ evaluator through its `EvalWeightsFile` UCI option. The trainer also writes `teacher-training.json` for inspection. The current fitted terms are pawn structure, king safety, piece mobility, and knight outposts. Training normalizes feature scales and requires at least 100 analysed positions before publishing weights; training quality still depends on PGN diversity and teacher depth.
 
+
+## FEN-to-WDL experience book
+
+The live controller keeps the existing UCI engine, Lichess connections, tablebase flow,
+and game loop. Its outcome book is a separate JSON store by default.
+
+- A move needs at least 3 recorded games (configurable from 3 to 5).
+- Moves below a 45% Laplace-smoothed win rate are rejected.
+- UCB1-style exploration ranks only moves that pass both gates.
+- W/D/L is recorded from the perspective of the player who made the move, regardless
+  of whether Shadowbot was White or Black.
+- Experience-book moves are checked against the existing C++ engine; moves with a
+  large evaluation drop fall back to normal engine search and are not reinforced.
+- JSON writes use a same-directory temporary file, flush/fsync, and atomic replacement.
+
+Optional settings (JSON remains the default):
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SHADOWBOT_LEARNING_MIN_GAMES` | `3` | Evidence gate, clamped to 3–5 |
+| `SHADOWBOT_LEARNING_MIN_WIN_RATE` | `0.45` | Minimum smoothed win rate |
+| `SHADOWBOT_LEARNING_UCB_EXPLORATION` | `0.08` | UCB exploration weight |
+| `SHADOWBOT_BOOK_VERIFY_DEPTH` | `4` | Engine depth for book-move verification |
+| `SHADOWBOT_BOOK_MAX_EVAL_DROP_CP` | `250` | Maximum allowed evaluation drop |
+| `SHADOWBOT_LEARNING_BACKEND` | `json` | Set to `sqlite` to use the optional SQLite store |
+| `SHADOWBOT_LEARNING_SQLITE_PATH` | `/data/shadowbot-learning/move-results.sqlite3` | SQLite database path |
+
+The live bot stores only engine-verified game moves in
+`docs/memory/verified-move-results.json`. The Pages-facing
+`docs/memory/move-results.json` is rebuilt from that verified file plus the separately
+filtered idle self-play file, so scheduled exports do not reintroduce unfiltered PGN moves.
+Switching to SQLite is opt-in and local to the bot runtime; the default JSON workflow and
+public Pages export remain unchanged.
+
 ## Build
 Requires CMake 3.20+ and a C++20 compiler.
 
