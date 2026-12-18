@@ -7,7 +7,17 @@
 </head>
 <body>
   <h1>Shadowbot Learning Memory</h1>
-  <p>Public outcome-based move statistics. The JSON memory is refreshed after completed games and redeployed every four hours.</p>
-  <p><a href="./memory/move-results.json">View learning memory (JSON)</a></p>
+  <p>Public records of Shadowbot's outcome-based move statistics and offline Stockfish teacher training.</p>
+
+  <h2>Learning records</h2>
+  <ul>
+    <li><a href="./memory/move-results.json">Outcome-based move statistics (JSON)</a></li>
+    <li><a href="./memory/eval-weights.json">Published evaluation weights (JSON)</a></li>
+    <li><a href="./memory/teacher-training.json">Latest teacher-training samples (JSON)</a></li>
+    <li><a href="./memory/teacher-training-history.json">Archived teacher-training history (JSON)</a></li>
+  </ul>
+
+  <p>The archived training runs are historical and contain 29 positions each. They are preserved for transparency, not represented as meeting the current 100-position training acceptance threshold. New successful training runs will publish their reports here automatically.</p>
+  <p>Outcome-based move statistics are populated only from actual completed bot games. This file remains empty until existing runtime data is recovered or new game results are published.</p>
 </body>
 </html>
