@@ -1152,6 +1152,12 @@ void go(const std::string& command) {
         }
     }
 
+    // On normal clock-managed moves, complete at least depth 12 before
+    // allowing the soft deadline to stop iterative deepening. The hard
+    // deadline remains active so the engine cannot search indefinitely.
+    const int minimum_move_depth =
+        (!depth_limited && !infinite && move_time < 0 && soft_budget >= 0) ? 12 : 1;
+
     chess::Movelist legal;
     chess::movegen::legalmoves(legal, board);
     if (legal.empty()) {
@@ -1172,7 +1178,7 @@ void go(const std::string& command) {
         return;
     }
 
-    if(own_book&&!depth_limited&&!infinite&&hash_history.size()<=static_cast<std::size_t>(book_depth*2+1)) {
+    if(own_book&&minimum_move_depth<=1&&!depth_limited&&!infinite&&hash_history.size()<=static_cast<std::size_t>(book_depth*2+1)) {
         chess::Move book_move{chess::Move::NO_MOVE};
         if(choose_book_move(board,legal,book_move)) {
             make_move(board, book_move);
@@ -1197,7 +1203,7 @@ void go(const std::string& command) {
     }
     const int first_depth = use_iterative_deepening ? 1 : max_depth;
     for(int depth=first_depth;depth<=max_depth&&!stopped;++depth) {
-        if(use_deadline&&depth>first_depth&&std::chrono::steady_clock::now()>=soft_deadline) break;
+        if(use_deadline&&depth>first_depth&&depth>=minimum_move_depth&&std::chrono::steady_clock::now()>=soft_deadline) break;
         int window = use_aspiration_windows && use_iterative_deepening && depth >= 4 ? 25 : INF;
         int alpha = window < INF ? std::max(-INF, previous_score - window) : -INF;
         int beta = window < INF ? std::min(INF, previous_score + window) : INF;
