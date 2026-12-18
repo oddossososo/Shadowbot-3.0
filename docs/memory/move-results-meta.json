@@ -1,0 +1,9 @@
+{
+  "source": "Lichess public game export",
+  "account": "OfficalShadowbot",
+  "games_seen": 143,
+  "completed_games_used": 143,
+  "bot_moves_recorded": 5244,
+  "positions": 4795,
+  "limit": 300
+}
