@@ -53,7 +53,7 @@ def main():
         full = run(engine, position, set(OPTIONS), f"{position_name}/all-on")
         print(f"{baseline['label']}: depth={baseline['depth']} nodes={baseline['nodes']} "
               f"nps={baseline['nps']} bestmove={baseline['bestmove']}")
-        print(f"{full['label}: depth={full['depth']} nodes={full['nodes']} "
+        print(f"{full['label']}: depth={full['depth']} nodes={full['nodes']} "
               f"nps={full['nps']} bestmove={full['bestmove']}")
         delta = full["depth"] - baseline["depth"]
         pct = (full["nps"] / baseline["nps"] - 1) * 100 if baseline["nps"] else 0
