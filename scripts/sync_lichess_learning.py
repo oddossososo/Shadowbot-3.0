@@ -27,7 +27,7 @@ def atomic_json_write(path, value, pretty=False):
                 json.dump(value, stream, indent=2, sort_keys=True)
             else:
                 json.dump(value, stream, separators=(",", ":"), sort_keys=True)
-            stream.write("\\n")
+            stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp_name, path)
