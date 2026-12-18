@@ -95,7 +95,7 @@ jobs:
           )
           latest = max(report["runs"], key=lambda run: run["depth"])
           (memory / "teacher-training.json").write_text(
-              json.dumps(latest["samples"], indent=2) + "\\n", encoding="utf-8"
+              json.dumps(latest["samples"], indent=2) + "\n", encoding="utf-8"
           )
           print("Recovered depths:", [run["depth"] for run in report["runs"]])
           print("Archived positions:", sum(run["positions"] for run in report["runs"]))
@@ -106,7 +106,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/memory/teacher-training-history.json docs/memory/eval-weights.json
+          git add docs/memory/teacher-training-history.json docs/memory/eval-weights.json docs/memory/teacher-training.json
           if git diff --cached --quiet; then
             echo "Training archive is already current."
           else
