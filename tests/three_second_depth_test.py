@@ -38,8 +38,10 @@ def run(engine, position, enabled, label):
     if not depths or not stats or not best:
         raise RuntimeError(f"{label} produced incomplete UCI output:\n{result.stdout}\n{result.stderr}")
     nodes, ms, nps = map(int, stats[-1])
+    activity = re.findall(r"^info string selective (.+)$", result.stdout, re.M)
     return {"label": label, "depth": max(depths), "nodes": nodes,
-            "search_ms": ms, "wall_ms": wall_ms, "nps": nps, "bestmove": best[-1]}
+            "search_ms": ms, "wall_ms": wall_ms, "nps": nps, "bestmove": best[-1],
+            "activity": activity[-1] if activity else "missing"}
 
 def main():
     import argparse
@@ -65,7 +67,8 @@ def main():
             nps_delta = (result["nps"] / baseline["nps"] - 1) * 100 if baseline["nps"] else 0
             print(f"{result['label']}: depth={result['depth']} nodes={result['nodes']} "
                   f"nps={result['nps']} depth_delta={depth_delta:+d} "
-                  f"nps_delta={nps_delta:+.1f}% bestmove={result['bestmove']}")
+                  f"nps_delta={nps_delta:+.1f}% bestmove={result['bestmove']} "
+                  f"activity=[{result['activity']}]")
 
         full = run(engine, position, set(OPTIONS), f"{position_name}/all-on")
         delta = full["depth"] - baseline["depth"]
