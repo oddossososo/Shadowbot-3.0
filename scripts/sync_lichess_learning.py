@@ -80,8 +80,8 @@ def main():
     # UPDATED: The public aggregate is regenerated from two non-overlapping sources.
     atomic_json_write(OUTPUT, memory)
     metadata = {
-        "source": "Engine-verified live bot games + engine-filtered idle self-play",
-        "verified_positions": verified_positions,
+        "source": "Legacy WDL seed + engine-filtered live bot games + engine-filtered idle self-play",
+        "experience_book_positions": verified_positions,
         "selfplay_position_moves": selfplay_position_moves,
         "selfplay_move_results": selfplay_games,
         "positions": len(memory),
