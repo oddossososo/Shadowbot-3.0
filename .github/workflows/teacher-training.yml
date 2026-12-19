@@ -88,18 +88,34 @@ jobs:
             echo "Lichess account check passed."
 
             echo "Refreshing completed games from Lichess..."
+            # Prefer the documented API. Some Lichess edge deployments have
+            # temporarily returned a site-level 404 for this API route even
+            # when /api/user/{username} succeeds; try the public PGN export
+            # route as a compatibility fallback before failing the training run.
             if curl --fail --silent --show-error --location --retry 2 --retry-delay 2 \
-              --header "User-Agent: Shadowbot-3.0-teacher-training (https://github.com/oddossososo/Shadowbot-3.0)" \
+              --user-agent "Shadowbot-3.0-teacher-training (+https://github.com/oddossososo/Shadowbot-3.0)" \
               --header "Accept: application/x-chess-pgn" \
               "https://lichess.org/api/games/user/${LICHESS_USER}?max=100&rated=true&moves=true&tags=true&clocks=false&evals=false" \
               --output teacher-games-new.pgn; then
-              mv teacher-games-new.pgn teacher-games.pgn
+              echo "Lichess API game export succeeded."
             else
-              STATUS=$?
+              API_STATUS=$?
               rm -f teacher-games-new.pgn
-              echo "::error::Lichess game export failed for '${LICHESS_USER}' (curl exit ${STATUS}). Check the exact public Lichess username. No sample game will be substituted."
-              exit 1
+              echo "Lichess API export failed (curl exit ${API_STATUS}); trying the public PGN export fallback."
+              if curl --fail --silent --show-error --location --retry 2 --retry-delay 2 \
+                --user-agent "Shadowbot-3.0-teacher-training (+https://github.com/oddossososo/Shadowbot-3.0)" \
+                --header "Accept: application/x-chess-pgn" \
+                "https://lichess.org/games/export/${LICHESS_USER}?rated=1&clocks=false&evals=false" \
+                --output teacher-games-new.pgn; then
+                echo "Lichess public PGN export fallback succeeded."
+              else
+                FALLBACK_STATUS=$?
+                rm -f teacher-games-new.pgn
+                echo "::error::Both Lichess game exports failed for '${LICHESS_USER}' (API curl exit ${API_STATUS}; fallback curl exit ${FALLBACK_STATUS}). Account verification passed, so this is an export-endpoint/API failure. No sample game will be substituted."
+                exit 1
+              fi
             fi
+            mv teacher-games-new.pgn teacher-games.pgn
 
             if [[ ! -s teacher-games.pgn ]]; then
               echo "Lichess returned no completed games yet; waiting for the next poll."
