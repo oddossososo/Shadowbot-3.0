@@ -15,6 +15,13 @@ struct Position {
  Bitboard pieces(PieceType t,Color c)const{return pieces[c][t];} Bitboard occ()const{return occupied();}
  bool is_capture(const Move& m)const;
  bool set_fen(const std::string& fen); std::string fen()const;
+ PieceView at(Square s)const{return {s>=0&&s<64?board[s]:EMPTY};}
+ Color sideToMove()const{return side;} int halfMoveClock()const{return halfmove;} std::uint64_t hash()const{return key;}
+ bool inCheck()const{return in_check(side);} bool isInsufficientMaterial()const;
+ bool setFen(const std::string& f){return set_fen(f);}
+ struct EpSquare { Square value; int index()const{return value;} }; EpSquare enpassantSq()const{return {ep};}
+ struct CastlingRights { unsigned value; unsigned hashIndex()const{return value;} bool has(Color c,int s)const{return (value&(1u<<(int(c)*2+s)))!=0;} };
+ CastlingRights castlingRights()const{return {castling};}
  bool attacked(Square s,Color by)const; bool in_check(Color c)const;
  void put(Square s,Piece p); Piece remove(Square s);
  bool make_move(int from,int to,PieceType promotion,StateInfo& st,bool ep_capture=false,bool castle=false);

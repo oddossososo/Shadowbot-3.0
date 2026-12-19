@@ -3,8 +3,19 @@
 #include <string>
 #include <vector>
 namespace sb {
-struct Move { int from=-1,to=-1; PieceType promotion=NO_PIECE; bool ep=false,castle=false; };
+enum class MoveType { NORMAL, ENPASSANT, PROMOTION, CASTLING };
+struct Move {
+ int from_sq=-1,to_sq=-1; PieceType promotion=NO_PIECE; bool ep=false,castle=false;
+ int from()const{return from_sq;} int to()const{return to_sq;}
+ MoveType typeOf()const{return ep?MoveType::ENPASSANT:promotion!=NO_PIECE?MoveType::PROMOTION:castle?MoveType::CASTLING:MoveType::NORMAL;}
+ PieceType promotionType()const{return promotion;}
+ bool operator==(const Move&)const=default;
+ static const Move NO_MOVE;
+ static constexpr MoveType NORMAL=MoveType::NORMAL, ENPASSANT=MoveType::ENPASSANT, PROMOTION=MoveType::PROMOTION, CASTLING=MoveType::CASTLING;
+};
+inline const Move Move::NO_MOVE{-1,-1,NO_PIECE,false,false};
 struct MoveList {
+    using size_type=int;
     Move moves[256]{};
     int count=0;
     void clear() noexcept { count=0; }
