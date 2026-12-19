@@ -487,18 +487,36 @@ CHALLENGE_INCREMENT = max(0, int(os.environ.get("SHADOWBOT_CHALLENGE_INCREMENT_S
 CHALLENGE_RESPONSE_TIMEOUT = max(60, int(os.environ.get("SHADOWBOT_CHALLENGE_RESPONSE_TIMEOUT_SECONDS", "1800")))
 
 
+def challenge_request_data():
+    """Return the standard rated challenge payload used for every outgoing challenge."""
+    return {
+        "rated": "true",
+        "variant": "standard",
+        "color": "random",
+        "clock.limit": str(CHALLENGE_CLOCK),
+        "clock.increment": str(CHALLENGE_INCREMENT),
+        "keepAliveStream": "true",
+    }
+
+
+def should_accept_challenge(challenge):
+    """Accept standard rated or casual games with a real-time clock of at least 60 seconds."""
+    if not isinstance(challenge, dict):
+        return False
+    variant = (challenge.get("variant") or {}).get("key")
+    time_control = challenge.get("timeControl") or {}
+    try:
+        limit = int(time_control.get("limit") or 0)
+    except (TypeError, ValueError):
+        return False
+    return variant == "standard" and limit >= 60
+
+
 def challenge_opponent(username):
-    """Create one casual challenge and wait for its streamed status."""
+    """Create a rated challenge and wait for its streamed status."""
     response = S.post(
         f"{API}/api/challenge/{username}",
-        data={
-            "rated": "false",
-            "variant": "standard",
-            "color": "random",
-            "clock.limit": str(CHALLENGE_CLOCK),
-            "clock.increment": str(CHALLENGE_INCREMENT),
-            "keepAliveStream": "true",
-        },
+        data=challenge_request_data(),
         stream=True,
         timeout=(20, CHALLENGE_RESPONSE_TIMEOUT),
     )
@@ -560,7 +578,7 @@ def challenge_scheduler(botid):
                     LOG.info("Stopping training ladder: a game became active")
                     break
             try:
-                LOG.info("Sending casual training challenge to %s", opponent)
+                LOG.info("Sending rated training challenge to %s", opponent)
                 status = challenge_opponent(opponent)
             except requests.HTTPError as ex:
                 code = ex.response.status_code if ex.response is not None else "unknown"
@@ -642,8 +660,8 @@ def main():
      if k=="challenge":
       c=e.get("challenge",{});cid=c.get("id");tc=c.get("timeControl") or {}
       variant=(c.get("variant") or {}).get("key")
-      rated=c.get("rated",True);limit=tc.get("limit") or 0
-      if variant=="standard" and not rated and limit>=60:
+      rated=c.get("rated",False);limit=tc.get("limit") or 0
+      if should_accept_challenge(c):
        LOG.info("Accepting challenge: id=%s variant=%s rated=%s limit=%s",
                 cid,variant,rated,limit)
        post(f"/api/challenge/{cid}/accept")
