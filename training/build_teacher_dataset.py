@@ -27,8 +27,8 @@ def parse_weights(raw: str) -> dict[str, float]:
         if not sep:
             raise ValueError(f"Invalid teacher weight: {item!r}; use name=value")
         values[name.strip().lower()] = float(value)
-    if set(values) != set(DEFAULT_WEIGHTS):
-        raise ValueError("Weights must specify stockfish, lc0 and reckless exactly once")
+    if not {"stockfish", "reckless"}.issubset(values) or set(values) - set(DEFAULT_WEIGHTS):
+        raise ValueError("Weights must include stockfish and reckless; lc0 is optional")
     if any(v < 0 for v in values.values()) or sum(values.values()) <= 0:
         raise ValueError("Teacher weights must be non-negative and have a positive sum")
     total = sum(values.values())
@@ -86,24 +86,46 @@ def position_strata(board: chess.Board) -> list[str]:
 def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                   depth: int, max_positions: int, weights: dict[str, float],
                   validation_percent: int) -> dict:
-    if set(engines) != set(DEFAULT_WEIGHTS):
-        raise ValueError("All three teacher engine paths are required")
-    missing = [f"{name}={path}" for name, path in engines.items() if not Path(path).is_file()]
+    required = {"stockfish", "reckless"}
+    missing = [name + "=" + str(engines.get(name, "")) for name in required
+               if not engines.get(name) or not Path(engines[name]).is_file()]
     if missing:
-        raise FileNotFoundError("Teacher executable(s) missing: " + ", ".join(missing))
+        raise FileNotFoundError("Required teacher executable(s) missing: " + ", ".join(missing))
+    if not engines.get("lc0") or not Path(engines["lc0"]).is_file():
+        engines.pop("lc0", None)
+        weights.pop("lc0", None)
+    active_weights = {k: weights[k] for k in engines if weights.get(k, 0) > 0}
+    total = sum(active_weights.values())
+    active_weights = {k: v / total for k, v in active_weights.items()}
     opened = {}
     rows_by_fen = {}
     strata_counts = {"complex_endgame": 0, "closed_pawn_middlegame": 0, "dynamic_king_attack": 0}
     skipped_tactical = skipped_strata = skipped_blowout = 0
     games_seen = 0
     try:
-        for name, path in engines.items():
-            opened[name] = chess.engine.SimpleEngine.popen_uci(path, timeout=90)
-            if name == "lc0":
-                lc0_weights = os.environ.get("LC0_WEIGHTS_PATH", "")
-                if not lc0_weights or not Path(lc0_weights).is_file():
-                    raise FileNotFoundError("LC0_WEIGHTS_PATH must point to a compatible Lc0 network")
-                opened[name].configure({"WeightsFile": lc0_weights})
+        for name, path in list(engines.items()):
+            try:
+                if name == "lc0":
+                    lc0_weights = os.environ.get("LC0_WEIGHTS_PATH", "")
+                    if not lc0_weights or not Path(lc0_weights).is_file():
+                        raise FileNotFoundError("No compatible Lc0 weights file supplied")
+                opened[name] = chess.engine.SimpleEngine.popen_uci(path, timeout=90)
+                if name == "lc0":
+                    opened[name].configure({"WeightsFile": lc0_weights})
+            except Exception as exc:
+                if name != "lc0":
+                    raise
+                print("WARNING: Lc0 unavailable (" + str(exc) + "); falling back to Stockfish + Reckless.")
+                engine = opened.pop(name, None)
+                if engine:
+                    try: engine.quit()
+                    except Exception: pass
+                engines.pop(name, None)
+                active_weights.pop(name, None)
+        total = sum(active_weights.values())
+        active_weights = {k: v / total for k, v in active_weights.items()}
+        if not {"stockfish", "reckless"}.issubset(opened):
+            raise RuntimeError("Stockfish and Reckless must both start successfully")
         with pgn_path.open("r", encoding="utf-8", errors="replace") as pgn:
             while len(rows_by_fen) < max_positions:
                 game = chess.pgn.read_game(pgn)
@@ -133,20 +155,36 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                     fen = board.fen()
                     if fen not in rows_by_fen:
                         teacher_scores = {}
-                        for name, engine in opened.items():
-                            info = engine.analyse(board, chess.engine.Limit(depth=depth))
-                            score = info["score"].pov(chess.WHITE).score(mate_score=10000)
-                            if score is None:
+                        failed_optional = False
+                        for name, engine in list(opened.items()):
+                            try:
+                                info = engine.analyse(board, chess.engine.Limit(depth=depth))
+                                score = info["score"].pov(chess.WHITE).score(mate_score=10000)
+                                if score is None:
+                                    raise ValueError("teacher returned no centipawn score")
+                                teacher_scores[name] = {"cp": int(score), "depth": depth}
+                            except Exception as exc:
+                                if name != "lc0":
+                                    raise
+                                print("WARNING: Lc0 analysis failed (" + str(exc) + "); falling back to Stockfish + Reckless.")
+                                try: engine.quit()
+                                except Exception: pass
+                                opened.pop(name, None)
+                                active_weights.pop(name, None)
+                                failed_optional = True
                                 break
-                            teacher_scores[name] = {"cp": int(score), "depth": depth}
-                        if len(teacher_scores) == 3:
-                            consensus = round(sum(weights[n] * teacher_scores[n]["cp"] for n in weights))
+                        if failed_optional:
+                            teacher_scores = {}
+                            total = sum(active_weights.values())
+                            active_weights = {k: v / total for k, v in active_weights.items()}
+                        if len(teacher_scores) == len(opened) and teacher_scores:
+                            consensus = round(sum(active_weights[n] * teacher_scores[n]["cp"] for n in teacher_scores))
                             if abs(consensus) > 900:
                                 skipped_blowout += 1
                             else:
                                 rows_by_fen[fen] = {
                                     "format": 3, "fen": fen, "teachers": teacher_scores,
-                                    "teacher_weights": weights, "consensus_cp": consensus,
+                                    "teacher_weights": {n: active_weights[n] for n in teacher_scores}, "consensus_cp": consensus,
                                     "result": result_value, "source": "pgn",
                                     "game_id": hashlib.sha256(game_key.encode()).hexdigest()[:16],
                                     "ply": ply, "split": split, "strata": tags,
@@ -171,8 +209,8 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
     summary = {
         "format": 3, "dataset": str(output), "positions": len(rows),
         "games_seen": games_seen, "train_positions": train_count,
-        "validation_positions": validation_count, "teachers": list(engines),
-        "weights": weights, "depth": depth, "deduplicated_by": "full_fen",
+        "validation_positions": validation_count, "teachers": list(opened),
+        "weights": active_weights, "depth": depth, "deduplicated_by": "full_fen",
         "strata": strata_counts, "skipped_tactical": skipped_tactical,
         "skipped_unstratified": skipped_strata, "skipped_blowouts": skipped_blowout,
     }
