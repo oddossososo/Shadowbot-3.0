@@ -1,10 +1,10 @@
 // One isolated UCI session per move. This runs the actual Shadowbot C++ engine.
 const params=new URLSearchParams(self.location.search);
 const fen=params.get("fen");
-const depth=Math.max(1,Math.min(20,Number(params.get("depth")||4)));
+const moveTime=Math.max(20,Math.min(5000,Number(params.get("ms")||250)));
 if(!fen||fen.length>256){postMessage({type:"error",message:"Missing or invalid position."});close();}
 else{
- const input=["uci","isready","setoption name OwnBook value false","setoption name Threads value 1","setoption name Hash value 32","position fen "+fen,"go depth "+depth,"quit"].join("\n")+"\n";
+ const input=["uci","isready","setoption name OwnBook value false","setoption name Threads value 1","setoption name Hash value 32","setoption name Move Overhead value 0","position fen "+fen,"go movetime "+moveTime,"quit"].join("\n")+"\n";
  let cursor=0,finished=false;
  self.Module={
   noInitialRun:false,
