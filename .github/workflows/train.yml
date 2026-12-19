@@ -1,0 +1,70 @@
+name: Shadowbot Six-Hour Self-Play Training
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shadowbot-selfplay-training
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install C++ build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake g++
+
+      - name: Build the existing C++ UCI engine
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel 2
+          test -x build/shadowbot
+
+      - name: Install Python chess dependency
+        run: python -m pip install --upgrade pip python-chess
+
+      - name: Validate trainer syntax
+        run: python -m py_compile train.py
+
+      - name: Run time-bounded UCI self-play
+        env:
+          SHADOWBOT_ENGINE_PATH: build/shadowbot
+          SHADOWBOT_TRAIN_SECONDS: "150"
+          SHADOWBOT_TRAIN_MOVE_TIME: "0.025"
+        run: python -u train.py
+
+      - name: Commit only the two public memory files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -- docs/memory/move-results.json docs/memory/verified-move-results.json
+          if git diff --cached --quiet; then
+            echo "No learning-memory changes; nothing to commit."
+            exit 0
+          fi
+
+          git commit -m "Update Shadowbot self-play memory"
+
+          # Rebase our memory update onto any live-learning write that landed
+          # while the self-play batch was running.
+          git pull --rebase origin main
+          git push origin HEAD:main
