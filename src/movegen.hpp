@@ -5,8 +5,7 @@
 namespace sb {
 enum class MoveType { NORMAL, ENPASSANT, PROMOTION, CASTLING };
 struct Move {
- int from_sq=-1,to_sq=-1; PieceType promotion=NO_PIECE; bool ep=false,castle=false;
- int from()const{return from_sq;} int to()const{return to_sq;}
+ int from=-1,to=-1; PieceType promotion=NO_PIECE; bool ep=false,castle=false;
  MoveType typeOf()const{return ep?MoveType::ENPASSANT:promotion!=NO_PIECE?MoveType::PROMOTION:castle?MoveType::CASTLING:MoveType::NORMAL;}
  PieceType promotionType()const{return promotion;}
  bool operator==(const Move&)const=default;
