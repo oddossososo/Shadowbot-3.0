@@ -283,7 +283,7 @@ def choose(b,state):
      _MOVE_CHOICE.source = "polyglot"
      LOG.info("Rebel opening book move: %s (ply=%d)",book_move.uci(),len(b.move_stack))
      return book_move
-  except (OSError,ValueError,IndexError,chess.polyglot.PolyglotError):
+  except (OSError,ValueError,IndexError):
    LOG.info("No usable Rebel book move; handing position to Shadowbot C++ search")
 
  # 4. Shadowbot C++ is the normal-play decision maker.
