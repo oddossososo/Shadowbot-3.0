@@ -15,6 +15,16 @@ on:
         required: false
         default: "stockfish=0.50,lc0=0.30,reckless=0.20,triumviratus=0.30"
         type: string
+      selfplay_games:
+        description: Additional self-play games to diversify training positions
+        required: false
+        default: "32"
+        type: string
+      selfplay_depth:
+        description: Shadowbot depth for self-play games
+        required: false
+        default: "8"
+        type: string
       max_positions:
         description: Maximum stratified positions
         required: false
@@ -49,6 +59,23 @@ jobs:
           else
             echo "No Lc0 weights URL supplied; Triumviratus 9.0 will be used as fallback."
           fi
+      - name: Generate additional Shadowbot self-play games
+        env:
+          SELFPLAY_GAMES: ${{ inputs.selfplay_games }}
+          SELFPLAY_DEPTH: ${{ inputs.selfplay_depth }}
+        run: |
+          set -euo pipefail
+          [[ "$SELFPLAY_GAMES" =~ ^[0-9]+$ ]] && (( SELFPLAY_GAMES >= 2 && SELFPLAY_GAMES <= 200 ))
+          [[ "$SELFPLAY_DEPTH" =~ ^[0-9]+$ ]] && (( SELFPLAY_DEPTH >= 1 && SELFPLAY_DEPTH <= 20 ))
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel 2
+          python training/generate_selfplay.py \
+            --engine build/shadowbot \
+            --output training/data/shadowbot-selfplay.pgn \
+            --games "$SELFPLAY_GAMES" --depth "$SELFPLAY_DEPTH"
+          cat training/data/shadowbot-selfplay.pgn >> training/data/overnight.pgn
+          test -s training/data/overnight.pgn
       - name: Build offline three-teacher image
         run: docker build -f Dockerfile.training -t shadowbot-teachers .
       - name: Build three-teacher consensus dataset and train SBNNUE2
