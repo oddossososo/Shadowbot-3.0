@@ -147,6 +147,12 @@ std::size_t tt_mask = 0;
 std::array<std::array<sb::Move, 2>, MAX_PLY> killer_moves{};
 std::array<std::array<sb::Move, 64>, 64> counter_moves{};
 std::array<std::array<std::array<int, 64>, 64>, 2> history_scores{};
+// Compact hashed continuation tables avoid the multi-megabyte 4-D arrays used
+// by direct indexing. The 2-ply table adds context from the move before last.
+constexpr std::size_t CONTINUATION_HISTORY_SIZE = 1u << 16;
+std::array<std::array<std::int16_t, CONTINUATION_HISTORY_SIZE>, 2> continuation_history_1{};
+std::array<std::array<std::int16_t, CONTINUATION_HISTORY_SIZE>, 2> continuation_history_2{};
+std::array<std::array<std::array<std::array<std::int16_t, 64>, 6>, 6>, 2> capture_history{};
 std::array<sb::Move, MAX_PLY> previous_moves{};
 
 // Precompute late-move reductions once. This avoids repeated floating-point
@@ -443,6 +449,19 @@ bool choose_book_move(const sb::Position& b,const sb::MoveList& legal,sb::Move& 
     out=options.back().first; return true;
 }
 
+inline std::size_t continuation_index(const sb::Move& previous,
+                                      const sb::Move& previous2,
+                                      const sb::Move& current) {
+    std::uint64_t x = static_cast<std::uint64_t>(previous.from + 1) |
+        (static_cast<std::uint64_t>(previous.to + 1) << 7) |
+        (static_cast<std::uint64_t>(current.from + 1) << 14) |
+        (static_cast<std::uint64_t>(current.to + 1) << 21);
+    x ^= static_cast<std::uint64_t>(previous2.from + 1) << 28;
+    x ^= static_cast<std::uint64_t>(previous2.to + 1) << 35;
+    x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ULL;
+    x ^= x >> 27; x *= 0x94d049bb133111ebULL; x ^= x >> 31;
+    return static_cast<std::size_t>(x) & (CONTINUATION_HISTORY_SIZE - 1);
+}
 inline int move_order_score(const sb::Position& b, const sb::Move& move,
                             int ply, const sb::Move& tt_move, bool has_tt_move) {
     // The TT move is always first. Promotions are next, including capture
@@ -475,7 +494,15 @@ inline int move_order_score(const sb::Position& b, const sb::Move& move,
         const int attacker_value = attacker == sb::EMPTY
             ? 100 : VALUES[static_cast<int>(attacker.type())];
         const int mvv_lva = victim * 16 - attacker_value;
-        return (see_ge(b, move, 0) ? 100000 : -100000) + mvv_lva;
+        int capture_bonus = 0;
+        if (attacker != sb::EMPTY && ply >= 0 && ply < MAX_PLY) {
+            sb::PieceType victim_type = sb::PieceType::PAWN;
+            if (move.typeOf() != sb::Move::ENPASSANT && captured != sb::EMPTY)
+                victim_type = captured.type();
+            capture_bonus = capture_history[side][static_cast<int>(attacker.type())]
+                [static_cast<int>(victim_type)][to];
+        }
+        return (see_ge(b, move, 0) ? 100000 : -100000) + mvv_lva + capture_bonus;
     }
     if (is_promotion(move))
         return 19000 + VALUES[static_cast<int>(move.promotionType())];
@@ -495,7 +522,20 @@ inline int move_order_score(const sb::Position& b, const sb::Move& move,
             if (move == counter) return 16000 + history_scores[side][from][to] / 8;
         }
     }
-    return history_scores[side][from][to];
+    int score = history_scores[side][from][to];
+    if (ply > 0 && ply < MAX_PLY) {
+        const sb::Move& previous = previous_moves[ply - 1];
+        if (previous != sb::Move::NO_MOVE) {
+            const sb::Move no_previous = sb::Move::NO_MOVE;
+            score += continuation_history_1[side][continuation_index(previous, no_previous, move)];
+            if (ply > 1) {
+                const sb::Move& previous2 = previous_moves[ply - 2];
+                if (previous2 != sb::Move::NO_MOVE)
+                    score += continuation_history_2[side][continuation_index(previous, previous2, move)];
+            }
+        }
+    }
+    return score;
 }
 // Select only the next best move instead of sorting the entire list.
 // Alpha-beta often cuts off early, so this avoids ordering moves that are never searched.
@@ -530,6 +570,40 @@ inline void order_next_move(sb::MoveList& moves, sb::MoveList::size_type first,
     }
 }
 
+inline void update_history_value(std::int16_t& value, int bonus) {
+    bonus = std::clamp(bonus, -2048, 2048);
+    const int current = value;
+    value = static_cast<std::int16_t>(std::clamp(current + bonus - current * std::abs(bonus) / 16384,
+                                                -16384, 16384));
+}
+inline void update_continuation_history(const sb::Position& b, const sb::Move& move,
+                                        int ply, int bonus) {
+    if (ply <= 0 || ply >= MAX_PLY) return;
+    const int side = b.sideToMove() == sb::Color::WHITE ? 0 : 1;
+    const sb::Move& previous = previous_moves[ply - 1];
+    if (previous == sb::Move::NO_MOVE) return;
+    const sb::Move no_previous = sb::Move::NO_MOVE;
+    update_history_value(continuation_history_1[side][continuation_index(previous, no_previous, move)], bonus);
+    if (ply > 1) {
+        const sb::Move& previous2 = previous_moves[ply - 2];
+        if (previous2 != sb::Move::NO_MOVE)
+            update_history_value(continuation_history_2[side][continuation_index(previous, previous2, move)], bonus);
+    }
+}
+inline void update_capture_history(const sb::Position& b, const sb::Move& move, int bonus) {
+    if (!b.is_capture(move) || move.from < 0 || move.to < 0) return;
+    const sb::PieceView attacker = b.at(move.from);
+    if (attacker == sb::EMPTY) return;
+    sb::PieceType victim = sb::PieceType::PAWN;
+    if (move.typeOf() != sb::Move::ENPASSANT) {
+        const sb::PieceView captured = b.at(move.to);
+        if (captured == sb::EMPTY) return;
+        victim = captured.type();
+    }
+    const int side = b.sideToMove() == sb::Color::WHITE ? 0 : 1;
+    update_history_value(capture_history[side][static_cast<int>(attacker.type())]
+                         [static_cast<int>(victim)][move.to], bonus);
+}
 inline void update_quiet_history(const sb::Position& b, const sb::Move& move,
                                 int bonus) {
     if (!use_history_heuristics || b.is_capture(move) || is_promotion(move)) return;
@@ -553,6 +627,7 @@ inline void record_quiet_cutoff(const sb::Position& b, const sb::Move& move, int
     }
     // Exact depth-squared bonus, with a gravity update to keep scores bounded.
     update_quiet_history(b, move, depth * depth);
+    update_continuation_history(b, move, ply, depth * depth);
 }
 inline void age_history() {
     if (!use_history_heuristics) return;
@@ -562,6 +637,15 @@ inline void age_history() {
         for (auto& from : side)
             for (int& score : from)
                 score = score * 7 / 8;
+    for (auto& side : continuation_history_1)
+        for (auto& score : side) score = static_cast<std::int16_t>(score * 7 / 8);
+    for (auto& side : continuation_history_2)
+        for (auto& score : side) score = static_cast<std::int16_t>(score * 7 / 8);
+    for (auto& side : capture_history)
+        for (auto& attacker : side)
+            for (auto& victim : attacker)
+                for (auto& score : victim)
+                    score = static_cast<std::int16_t>(score * 7 / 8);
 }
 std::size_t hash_mb = 64;
 void resize_hash(std::size_t mb) {
@@ -1288,7 +1372,8 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
         if (score > best_score) { best_score = score; best_move = move; }
         alpha = std::max(alpha, score);
         if (alpha >= beta) {
-            record_quiet_cutoff(b, move, ply, depth);
+            if (quiet) record_quiet_cutoff(b, move, ply, depth);
+            else update_capture_history(b, move, depth * depth);
             // Penalize earlier quiet moves that failed to improve alpha.
             const int penalty = std::max(1, depth * depth / 2);
             for (int i = 0; i < searched_quiet_count; ++i)
