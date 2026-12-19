@@ -17,7 +17,10 @@ from pathlib import Path
 import requests
 
 LOG = logging.getLogger("shadowbot.learning")
-DATA_DIR = Path(os.environ.get("SHADOWBOT_LEARNING_DIR", "/data/shadowbot-learning"))
+# GitHub Actions runners are ephemeral and do not provide a writable /data mount.
+# Prefer RUNNER_TEMP there; otherwise use the platform's writable temp directory.
+_DEFAULT_LEARNING_DIR = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "shadowbot-learning"
+DATA_DIR = Path(os.environ.get("SHADOWBOT_LEARNING_DIR", str(_DEFAULT_LEARNING_DIR)))
 DATA_FILE = DATA_DIR / "move-results.json"
 _LOCK = threading.Lock()
 # Require five completed games by default; allow operators to raise the bar.
