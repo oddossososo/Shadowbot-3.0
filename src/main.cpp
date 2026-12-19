@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 #include "position.hpp"
+#include "tt.hpp"
 #include "nnue.hpp"
 #include "movegen.hpp"
 #include "attacks.hpp"
@@ -132,16 +133,8 @@ struct PackedMove {
                 ((value >> 15) & 1u) != 0, ((value >> 16) & 1u) != 0};
     }
 };
-struct TTEntry {
-    std::uint64_t key = 0;
-    std::int16_t score = 0;
-    std::uint8_t depth = 0;
-    std::uint8_t flag = TT_EXACT;
-    PackedMove best_move{};
-};
-static_assert(sizeof(TTEntry) == 16, "TT entry must remain compact");
-std::vector<TTEntry> transposition_table;
-std::size_t tt_mask = 0;
+using TTEntry = shadowbot::tt::Record;
+shadowbot::tt::Table transposition_table;
 
 // Move-ordering heuristics. Scores are kept separate from sb::Move so the
 // library's compact move representation is never overloaded.
@@ -650,11 +643,10 @@ inline void age_history() {
 std::size_t hash_mb = 64;
 void resize_hash(std::size_t mb) {
     hash_mb = std::clamp<std::size_t>(mb, 1, 1024);
-    const std::size_t requested = (hash_mb * 1024ULL * 1024ULL) / sizeof(TTEntry);
+    const std::size_t requested = (hash_mb * 1024ULL * 1024ULL) / sizeof(shadowbot::tt::Slot);
     std::size_t count = 1;
     while ((count << 1) <= requested) count <<= 1;
-    transposition_table.assign(count, TTEntry{});
-    tt_mask = count - 1;
+    transposition_table.resize(count);
 }
 inline int score_to_tt(int score, int ply) {
     if (score > MATE - MAX_PLY) return score + ply;
@@ -666,21 +658,15 @@ inline int score_from_tt(int score, int ply) {
     if (score < -MATE + MAX_PLY) return score + ply;
     return score;
 }
-inline TTEntry* tt_entry(std::uint64_t key) {
-    return !use_transposition_table || transposition_table.empty() ? nullptr : &transposition_table[key & tt_mask];
+inline bool tt_probe(std::uint64_t key, TTEntry& out) {
+    return use_transposition_table && transposition_table.probe(key, out);
 }
 void tt_store(std::uint64_t key, int depth, int score, int ply, std::uint8_t flag, sb::Move move) {
     if (!use_transposition_table) return;
-    TTEntry* e = tt_entry(key);
-    if (!e) return;
-    if (e->key == key && depth < e->depth && flag != TT_EXACT) return;
-    if (e->key != key || depth >= e->depth || flag == TT_EXACT) {
-        e->key = key;
-        e->score = static_cast<std::int16_t>(std::clamp(score_to_tt(score, ply), -32767, 32767));
-        e->depth = static_cast<std::uint8_t>(std::clamp(depth, 0, 255));
-        e->flag = flag;
-        e->best_move = move;
-    }
+    const auto packed = static_cast<std::uint32_t>(PackedMove(move).value & 0x00ffffffu);
+    transposition_table.store(key,
+        static_cast<std::int16_t>(std::clamp(score_to_tt(score, ply), -32767, 32767)),
+        static_cast<std::uint8_t>(std::clamp(depth, 0, 255)), flag, packed);
 }
 std::vector<std::uint64_t> hash_history;
 inline thread_local std::array<sb::StateInfo, MAX_PLY + 8> native_move_states{};
@@ -1051,16 +1037,16 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
 
     const int alpha_original = alpha;
     const std::uint64_t key = b.hash();
-    TTEntry* entry = tt_entry(key);
-    const bool tt_hit = entry && entry->key == key;
+    TTEntry entry{};
+    const bool tt_hit = tt_probe(key, entry);
     sb::Move tt_move{};
     if (tt_hit) {
-        tt_move = entry->best_move;
-        if (excluded_move == sb::Move::NO_MOVE && !pv_node && entry->depth >= depth) {
-            const int tt_score = score_from_tt(entry->score, ply);
-            if (entry->flag == TT_EXACT ||
-                (entry->flag == TT_ALPHA && tt_score <= alpha) ||
-                (entry->flag == TT_BETA && tt_score >= beta))
+        tt_move = static_cast<sb::Move>(PackedMove{entry.move});
+        if (excluded_move == sb::Move::NO_MOVE && !pv_node && entry.depth >= depth) {
+            const int tt_score = score_from_tt(entry.score, ply);
+            if (entry.flag == TT_EXACT ||
+                (entry.flag == TT_ALPHA && tt_score <= alpha) ||
+                (entry.flag == TT_BETA && tt_score >= beta))
                 return tt_score;
         }
     }
@@ -1529,6 +1515,7 @@ void go(const std::string& command) {
     }
 
     nodes=0; stopped=false; syzygy_wdl_probe_count=0;
+    transposition_table.new_generation();
     root_side = board.sideToMove();
     static_eval_valid.fill(false);
     if(legal.size()==1) {
@@ -1583,9 +1570,9 @@ void go(const std::string& command) {
             int a = alpha;
             int best = -INF;
             const std::uint64_t root_key = board.hash();
-            TTEntry* root_entry = tt_entry(root_key);
-            const bool has_root_tt = root_entry && root_entry->key == root_key;
-            const sb::Move root_tt_move = has_root_tt ? static_cast<sb::Move>(root_entry->best_move) : sb::Move::NO_MOVE;
+            TTEntry root_entry{};
+            const bool has_root_tt = tt_probe(root_key, root_entry);
+            const sb::Move root_tt_move = has_root_tt ? static_cast<sb::Move>(PackedMove{root_entry.move}) : sb::Move::NO_MOVE;
             std::array<int, 256> root_cached_scores{};
             std::array<bool, 256> root_score_ready{};
             for (sb::MoveList::size_type move_index = 0; move_index < legal.size(); ++move_index) {
