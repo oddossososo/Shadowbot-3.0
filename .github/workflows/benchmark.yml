@@ -1,6 +1,13 @@
 name: Shadowbot Calibrated Elo Benchmark
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/benchmark.yml"
+      - "tools/estimate_elo.py"
+      - "src/**"
+      - "training/artifacts/**"
   workflow_dispatch:
     inputs:
       games_per_level:
@@ -31,8 +38,8 @@ jobs:
 
       - name: Validate benchmark settings
         env:
-          GAMES: ${{ inputs.games_per_level }}
-          TC: ${{ inputs.time_control }}
+          GAMES: ${{ inputs.games_per_level || '60' }}
+          TC: ${{ inputs.time_control || '10+0.1' }}
         run: |
           set -euo pipefail
           [[ "$GAMES" =~ ^[0-9]+$ ]]
@@ -47,6 +54,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y cmake g++ git stockfish qt6-base-dev qt6-svg-dev
+          python -m pip install --disable-pip-version-check python-chess
 
       - name: Build Cute Chess CLI from source
         run: |
@@ -118,6 +126,12 @@ jobs:
             -games 2 -rounds "$((games_per_level / 2))" -repeat -concurrency 2 \
             -pgnout benchmark-results/shadowbot-vs-stockfish-2600.pgn \
             | tee benchmark-results/stockfish-2600.txt
+
+      - name: Calculate calibrated Shadowbot Elo estimate
+        if: always()
+        run: |
+          set -euo pipefail
+          python tools/estimate_elo.py --results benchmark-results | tee benchmark-results/elo-estimate.txt
 
       - name: Upload benchmark PGNs and reports
         if: always()
