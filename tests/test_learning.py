@@ -48,7 +48,9 @@ class LearningMemoryTests(unittest.TestCase):
                 "e2e4": {"w": 5, "d": 0, "l": 0}
             },
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq -": {
-                "e7e5": {"w": 2, "d": 0, "l": 0}
+                # Five completed games meet the loader threshold; Black POV is
+                # inverted to White POV by _load_outcome_targets.
+                "e7e5": {"w": 5, "d": 0, "l": 0}
             },
             "8/8/8/8/8/8/4P3/4K2k w - -": {
                 "e2e3": {"w": 2, "d": 0, "l": 0}

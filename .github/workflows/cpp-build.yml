@@ -1,7 +1,7 @@
 name: Shadowbot 3.0 C++ Build
 on:
   push:
-    branches: [main]
+    branches: [main, milestone-1-bitboards]
   pull_request:
 permissions:
   contents: read
@@ -33,7 +33,9 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Run perft, tactical, evaluation-weight and search benchmarks
         run: python tests/test_search.py --engine build/shadowbot
+      - name: Run extended perft suite (EP, castling, pins and promotions)
+        run: python tests/test_perft_extended.py --engine build/shadowbot
       - name: Run depth versus time benchmark
         run: python tests/depth_time_test.py --engine build/shadowbot --max-depth 20 --timeout 60
       - name: Run optimized three-second depth benchmark
-        run: python tests/three_second_depth_test.py --engine build/shadowbot --movetime-ms 3000 --hash-mb 256
+        run: python tests/three_second_depth_test.py --engine build/shadowbot
