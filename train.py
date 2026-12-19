@@ -73,48 +73,39 @@ def clean_stats(stats: object) -> dict[str, int]:
 
 def choose_ucb_move(engine: chess.engine.SimpleEngine, board: chess.Board,
                     memory: dict, deadline: float) -> chess.Move | None:
-    """Choose among the engine's strongest candidates using position-local UCB1."""
-    legal_count = board.legal_moves.count()
-    if legal_count == 0:
-        return None
-    multipv = min(5, legal_count)
+    """Use the engine's best move as fallback and UCB1 over known legal moves."""
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return None
     limit = chess.engine.Limit(time=min(MOVE_TIME_SECONDS, max(0.005, remaining / 4)))
     try:
-        analyses = engine.analyse(board, limit, multipv=multipv)
+        engine_move = engine.play(board, limit).move
     except (chess.engine.EngineError, chess.engine.EngineTerminatedError):
         return None
-    if isinstance(analyses, dict):
-        analyses = [analyses]
-
-    key = position_key(board)
-    position = memory.get(key, {})
-    if not isinstance(position, dict):
-        position = {}
-    total = sum(sum(clean_stats(s).values()) for s in position.values())
-    candidates = []
-    for info in analyses:
-        move = info.get(" pv", info.get("pv", [None]))[0]
-        if move is None or move not in board.legal_moves:
-            continue
-        stats = clean_stats(position.get(move.uci()))
-        visits = stats["w"] + stats["d"] + stats["l"]
-        # Side-to-move perspective is used for every stored move.
-        reward = (stats["w"] + 0.5 * stats["d"]) / visits if visits else 0.5
-        exploration = UCB_C * math.sqrt(math.log(max(1, total)) / visits) if visits else float("inf")
-        score = info.get("score")
-        engine_cp = score.pov(board.turn).score(mate_score=100000) if score else 0
-        candidates.append((move, reward + exploration, engine_cp or 0))
-
-    if not candidates:
+    legal = list(board.legal_moves)
+    if not legal:
         return None
     if random.random() < EPSILON:
-        return random.choice(candidates)[0]
-    # UCB1 first; engine evaluation breaks ties and guides wholly unseen positions.
-    candidates.sort(key=lambda item: (item[1], item[2]), reverse=True)
-    return candidates[0][0]
+        return random.choice(legal)
+
+    position = memory.get(position_key(board), {})
+    if not isinstance(position, dict):
+        position = {}
+    total = sum(sum(clean_stats(stats).values()) for stats in position.values())
+    candidates = []
+    for move in legal:
+        stats = clean_stats(position.get(move.uci()))
+        visits = stats["w"] + stats["d"] + stats["l"]
+        if visits == 0:
+            continue
+        reward = (stats["w"] + 0.5 * stats["d"]) / visits
+        ucb = reward + UCB_C * math.sqrt(math.log(max(2, total)) / visits)
+        # Prefer the engine move when UCB scores are exactly tied.
+        candidates.append((ucb, move == engine_move, move))
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return candidates[0][2]
+    return engine_move if engine_move in legal else random.choice(legal)
 
 
 def play_one(engine: chess.engine.SimpleEngine, memory: dict, deadline: float):
