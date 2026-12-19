@@ -3,7 +3,24 @@
 #include <string>
 #include <vector>
 namespace sb {
-struct Move {int from,to;PieceType promotion=NO_PIECE;bool ep=false,castle=false;};
+struct Move { int from=-1,to=-1; PieceType promotion=NO_PIECE; bool ep=false,castle=false; };
+struct MoveList {
+    Move moves[256]{};
+    int count=0;
+    void clear() noexcept { count=0; }
+    bool push_back(const Move& m) noexcept { if(count>=256) return false; moves[count++]=m; return true; }
+    int size() const noexcept { return count; }
+    bool empty() const noexcept { return count==0; }
+    Move& operator[](int i) noexcept { return moves[i]; }
+    const Move& operator[](int i) const noexcept { return moves[i]; }
+    Move* begin() noexcept { return moves; }
+    Move* end() noexcept { return moves+count; }
+    const Move* begin() const noexcept { return moves; }
+    const Move* end() const noexcept { return moves+count; }
+};
+void generate_legal(Position& p,MoveList& out);
+void generate_captures(Position& p,MoveList& out);
+void generate_quiets(Position& p,MoveList& out);
 void generate_legal(Position& p,std::vector<Move>& out);
 void generate_captures(Position& p,std::vector<Move>& out);
 void generate_quiets(Position& p,std::vector<Move>& out);
