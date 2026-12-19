@@ -18,6 +18,7 @@ jobs:
       # UPDATED: Parallel compilation improves build time; CMake applies O3/native/LTO/NDEBUG to the engine target.
       - name: Compile Release engine
         run: cmake --build build --config Release --parallel 2
+      # CTest executes the standalone bitboard perft and state-parity suite.
       - name: Run native Position unit tests
         run: ctest --test-dir build --output-on-failure
       - name: UCI smoke test
