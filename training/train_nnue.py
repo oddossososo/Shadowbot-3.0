@@ -53,7 +53,8 @@ def open_teachers():
 
 
 def collect(pgn_path, engines, depth, limit):
-    xs, ys = [], []
+    xs, ys, sample_weights = [], [], []
+    skipped_material = skipped_tactical = skipped_eval = 0
     with open(pgn_path, encoding="utf-8", errors="replace") as pgn:
         while len(xs) < limit:
             game = chess.pgn.read_game(pgn)
@@ -63,29 +64,55 @@ def collect(pgn_path, engines, depth, limit):
             nodes = list(game.mainline())
             if not nodes:
                 continue
-            stride = max(1, len(nodes) // 24)
+            result = game.headers.get("Result")
+            game_result_white = {"1-0": 1.0, "0-1": -1.0,
+                                 "1/2-1/2": 0.0}.get(result)
+            stride = max(1, len(nodes) // 32)
             for index, node in enumerate(nodes):
                 if index % stride == 0 and len(xs) < limit:
-                    scores = []
-                    for name, weight, engine in engines:
-                        info = engine.analyse(board, chess.engine.Limit(depth=depth))
-                        score = info["score"].pov(board.turn).score(mate_score=10000)
-                        if score is not None:
-                            scores.append((weight, float(np.clip(score, -1500, 1500))))
-                    if len(scores) == len(engines):
-                        total = sum(w for w, _ in scores)
-                        target = sum(w * score for w, score in scores) / total
-                        xs.append(features(board))
-                        ys.append(target)
+                    piece_count = len(board.piece_map())
+                    if not 14 <= piece_count <= 28:
+                        skipped_material += 1
+                    elif board.is_check() or board.is_capture(node.move) or board.gives_check(node.move):
+                        skipped_tactical += 1
+                    else:
+                        scores = []
+                        for name, weight, engine in engines:
+                            info = engine.analyse(board, chess.engine.Limit(depth=depth))
+                            score = info["score"].pov(board.turn).score(mate_score=10000)
+                            if score is not None:
+                                scores.append((weight, float(np.clip(score, -1500, 1500))))
+                        if len(scores) == len(engines):
+                            total = sum(w for w, _ in scores)
+                            consensus = sum(w * score for w, score in scores) / total
+                            if abs(consensus) > 800:
+                                skipped_eval += 1
+                            else:
+                                teacher_values = np.asarray([score for _, score in scores], dtype=np.float32)
+                                disagreement = float(np.std(teacher_values))
+                                # Consensus confidence lowers the influence of positions
+                                # where the three independent teachers strongly disagree.
+                                confidence = max(0.25, 1.0 / (1.0 + disagreement / 250.0))
+                                target = consensus
+                                if game_result_white is not None:
+                                    outcome_for_turn = game_result_white if board.turn == chess.WHITE else -game_result_white
+                                    outcome_cp = outcome_for_turn * 250.0
+                                    target = 0.85 * consensus + 0.15 * outcome_cp
+                                xs.append(features(board))
+                                ys.append(float(np.clip(target, -800, 800)))
+                                sample_weights.append(confidence)
                 board.push(node.move)
                 if len(xs) >= limit:
                     break
     if len(xs) < 32:
-        raise RuntimeError(f"Only collected {len(xs)} positions; provide more PGN games.")
-    return np.asarray(xs, dtype=np.float32), np.asarray(ys, dtype=np.float32)
+        raise RuntimeError(f"Only collected {len(xs)} balanced middlegame positions; provide more PGN games.")
+    print(f"Training filters: material={skipped_material}, tactical={skipped_tactical}, "
+          f"outside_eval={skipped_eval}; accepted={len(xs)}", flush=True)
+    return (np.asarray(xs, dtype=np.float32), np.asarray(ys, dtype=np.float32),
+            np.asarray(sample_weights, dtype=np.float32))
 
 
-def train(x, y, epochs, seed):
+def train(x, y, sample_weights, epochs, seed):
     rng = np.random.default_rng(seed)
     w1 = rng.normal(0, 0.025, (INPUTS, HIDDEN)).astype(np.float32)
     b1 = np.zeros(HIDDEN, dtype=np.float32)
@@ -101,13 +128,15 @@ def train(x, y, epochs, seed):
         for start in range(0, len(x), 128):
             ids = order[start:start + 128]
             xb, yb = x[ids], target[ids]
+            wb = sample_weights[ids]
+            wb = wb / max(1e-6, float(np.mean(wb)))
             z = xb @ w1 + b1
             h = np.maximum(z, 0.0)
             pred = h @ w2
             err = pred - yb
-            loss = float(np.mean(err * err))
+            loss = float(np.sum(wb * err * err) / np.sum(wb))
             losses.append(loss)
-            grad = (2.0 / len(ids)) * err
+            grad = (2.0 / np.sum(wb)) * wb * err
             gw2 = h.T @ grad
             gb2 = grad.sum()
             gh = grad[:, None] * w2[None, :]
@@ -153,9 +182,9 @@ def main():
     args = ap.parse_args()
     engines = open_teachers()
     try:
-        x, y = collect(args.pgn, engines, args.depth, args.positions)
-        print(f"Collected {len(x)} positions from all three teachers.", flush=True)
-        params = train(x, y, args.epochs, args.seed)
+        x, y, sample_weights = collect(args.pgn, engines, args.depth, args.positions)
+        print(f"Collected {len(x)} balanced positions from all three teachers.", flush=True)
+        params = train(x, y, sample_weights, args.epochs, args.seed)
         save_network(args.output, params)
         print(f"Saved trained NNUE: {args.output}", flush=True)
     finally:
