@@ -7,6 +7,7 @@ on:
       - "bot.py"
       - "tablebase.py"
       - "tests/test_tablebase.py"
+      - "tests/test_bot_challenges.py"
       - "learning.py"
       - "selfplay.py"
       - "train.py"
@@ -146,6 +147,8 @@ jobs:
         run: python -m py_compile bot.py tablebase.py learning.py train.py
       - name: Test online seven-piece tablebase selection and fallback
         run: python -m unittest discover -s tests -p 'test_tablebase.py' -v
+      - name: Test Lichess rated and casual challenge policy
+        run: python -m unittest discover -s tests -p 'test_bot_challenges.py' -v
       - name: Test experience memory confidence and FEN normalization
         run: python -m unittest discover -s tests -p 'test_learning.py' -v
       - name: Verify Fathom and Lichess tablebase endgames
