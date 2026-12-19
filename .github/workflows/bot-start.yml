@@ -68,7 +68,7 @@ jobs:
           SHADOWBOT_PAGES_MEMORY_URL: https://oddossososo.github.io/Shadowbot-3.0/memory/verified-move-results.json
           # UPDATED: Repository Variables can tune the experience-book safeguards.
           SHADOWBOT_LEARNING_BACKEND: ${{ vars.SHADOWBOT_LEARNING_BACKEND || 'json' }}
-          SHADOWBOT_LEARNING_MIN_GAMES: ${{ vars.SHADOWBOT_LEARNING_MIN_GAMES || '3' }}
+          SHADOWBOT_LEARNING_MIN_GAMES: ${{ vars.SHADOWBOT_LEARNING_MIN_GAMES || '5' }}
           SHADOWBOT_LEARNING_MIN_WIN_RATE: ${{ vars.SHADOWBOT_LEARNING_MIN_WIN_RATE || '0.45' }}
           SHADOWBOT_LEARNING_UCB_EXPLORATION: ${{ vars.SHADOWBOT_LEARNING_UCB_EXPLORATION || '0.08' }}
           SHADOWBOT_BOOK_VERIFY_DEPTH: ${{ vars.SHADOWBOT_BOOK_VERIFY_DEPTH || '4' }}
