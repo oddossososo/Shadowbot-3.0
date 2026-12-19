@@ -62,8 +62,8 @@ jobs:
           docker run --rm -v "$PWD:/workspace" -w /workspace --entrypoint bash shadowbot-teachers -lc '
             cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
             cmake --build build --parallel 2
-            cutechess-cli               -engine cmd=build/shadowbot name=Shadowbot               -engine cmd=/opt/teachers/stockfish/src/stockfish name=Stockfish-2200 option.UCI_LimitStrength=true option.UCI_Elo=2200               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2               -pgnout training/artifacts/sbnnue2-vs-sf2200.pgn
-            cutechess-cli               -engine cmd=build/shadowbot name=Shadowbot               -engine cmd=/opt/teachers/stockfish/src/stockfish name=Stockfish-2400 option.UCI_LimitStrength=true option.UCI_Elo=2400               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2               -pgnout training/artifacts/sbnnue2-vs-sf2400.pgn
+            cutechess-cli               -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile=training/artifacts/shadowbot-sbnnue2.nnue               -engine cmd=/opt/teachers/stockfish/src/stockfish name=Stockfish-2200 option.UCI_LimitStrength=true option.UCI_Elo=2200               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2               -pgnout training/artifacts/sbnnue2-vs-sf2200.pgn
+            cutechess-cli               -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile=training/artifacts/shadowbot-sbnnue2.nnue               -engine cmd=/opt/teachers/stockfish/src/stockfish name=Stockfish-2400 option.UCI_LimitStrength=true option.UCI_Elo=2400               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2               -pgnout training/artifacts/sbnnue2-vs-sf2400.pgn
           '
       - uses: actions/upload-artifact@v4
         with:
