@@ -10,6 +10,11 @@ on:
         description: HTTPS URL to a compatible Lc0 weights file
         required: true
         type: string
+      teacher_weights:
+        description: Consensus weights for all three teachers
+        required: false
+        default: "stockfish=0.50,lc0=0.30,reckless=0.20"
+        type: string
       max_positions:
         description: Maximum stratified positions
         required: false
@@ -40,15 +45,32 @@ jobs:
           test -s training/data/lc0-network.pb.gz
       - name: Build offline three-teacher image
         run: docker build -f Dockerfile.training -t shadowbot-teachers .
-      - name: Build stratified dataset and train SBNNUE2
+      - name: Build three-teacher consensus dataset and train SBNNUE2
         env:
           MAX_POSITIONS: ${{ inputs.max_positions }}
           TEACHER_DEPTH: ${{ inputs.teacher_depth }}
+          TEACHER_WEIGHTS: ${{ inputs.teacher_weights }}
         run: |
-          docker run --rm -e MAX_POSITIONS -e TEACHER_DEPTH -v "$PWD:/workspace" -w /workspace --entrypoint bash shadowbot-teachers -lc '
+          docker run --rm -e MAX_POSITIONS -e TEACHER_DEPTH -e TEACHER_WEIGHTS -v "$PWD:/workspace" -w /workspace --entrypoint bash shadowbot-teachers -lc '
+            set -euo pipefail
             export LC0_WEIGHTS_PATH=/workspace/training/data/lc0-network.pb.gz
-            python /opt/teachers/build_teacher_dataset.py               --pgn /workspace/training/data/overnight.pgn               --output /workspace/training/data/teacher-dataset.jsonl               --depth "$TEACHER_DEPTH" --max-positions "$MAX_POSITIONS"
-            python /opt/teachers/train_nnue.py               --dataset /workspace/training/data/teacher-dataset.jsonl               --output /workspace/training/artifacts/shadowbot-sbnnue2.nnue               --epochs 24 --wdl-lambda 0.25
+            echo "Teacher weights: $TEACHER_WEIGHTS"
+            for engine in "$STOCKFISH_ENGINE_PATH" "$LC0_ENGINE_PATH" "$RECKLESS_ENGINE_PATH"; do
+              test -x "$engine" || { echo "Missing teacher executable: $engine" >&2; exit 1; }
+            done
+            python /opt/teachers/build_teacher_dataset.py \
+              --pgn /workspace/training/data/overnight.pgn \
+              --output /workspace/training/data/teacher-dataset.jsonl \
+              --stockfish "$STOCKFISH_ENGINE_PATH" \
+              --lc0 "$LC0_ENGINE_PATH" \
+              --reckless "$RECKLESS_ENGINE_PATH" \
+              --weights "$TEACHER_WEIGHTS" \
+              --depth "$TEACHER_DEPTH" \
+              --max-positions "$MAX_POSITIONS"
+            python /opt/teachers/train_nnue.py \
+              --dataset /workspace/training/data/teacher-dataset.jsonl \
+              --output /workspace/training/artifacts/shadowbot-sbnnue2.nnue \
+              --epochs 24 --wdl-lambda 0.25
           '
       - name: Build engine and validate SBNNUE2 with C++ loader
         run: |
@@ -62,8 +84,16 @@ jobs:
           docker run --rm -v "$PWD:/workspace" -w /workspace --entrypoint bash shadowbot-teachers -lc '
             cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
             cmake --build build --parallel 2
-            cutechess-cli               -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile=training/artifacts/shadowbot-sbnnue2.nnue               -engine cmd=/opt/teachers/stockfish/src/stockfish name=Stockfish-2200 option.UCI_LimitStrength=true option.UCI_Elo=2200               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2               -pgnout training/artifacts/sbnnue2-vs-sf2200.pgn
-            cutechess-cli               -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile=training/artifacts/shadowbot-sbnnue2.nnue               -engine cmd=/opt/teachers/stockfish/src/stockfish name=Stockfish-2400 option.UCI_LimitStrength=true option.UCI_Elo=2400               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2               -pgnout training/artifacts/sbnnue2-vs-sf2400.pgn
+            cutechess-cli \
+              -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile=training/artifacts/shadowbot-sbnnue2.nnue \
+              -engine cmd=/opt/teachers/stockfish/src/stockfish name=Stockfish-2200 option.UCI_LimitStrength=true option.UCI_Elo=2200 \
+              -each tc=10+0.1 -rounds 10 -repeat -concurrency 2 \
+              -pgnout training/artifacts/sbnnue2-vs-sf2200.pgn
+            cutechess-cli \
+              -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile=training/artifacts/shadowbot-sbnnue2.nnue \
+              -engine cmd=/opt/teachers/stockfish/src/stockfish name=Stockfish-2400 option.UCI_LimitStrength=true option.UCI_Elo=2400 \
+              -each tc=10+0.1 -rounds 10 -repeat -concurrency 2 \
+              -pgnout training/artifacts/sbnnue2-vs-sf2400.pgn
           '
       - uses: actions/upload-artifact@v4
         with:
