@@ -1377,11 +1377,11 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
         }
     }
 
-    // Recovery pass: if every normally searched move failed low, selectively
-    // re-search up to two deferred candidates at full depth. This preserves
-    // tactical safety without paying for the entire pruned tail.
+    // Recovery pass: at depths 1-2, if every normally searched move failed
+    // low, selectively re-search up to two deferred candidates. At depth 3,
+    // pruning is final: deferred low-interest moves are not searched again.
     if (!stopped && !beta_cutoff && best_score <= alpha_original &&
-        depth >= 2 && low_priority_count > 0) {
+        depth >= 2 && depth < 3 && low_priority_count > 0) {
         const std::size_t revisit = std::min<std::size_t>(2, low_priority_count);
         for (std::size_t i = 0; i < revisit && !stopped; ++i) {
             const sb::Move move = low_priority_moves[i];
