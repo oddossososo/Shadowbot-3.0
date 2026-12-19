@@ -82,7 +82,10 @@ if(NOT EMSCRIPTEN AND NOT EXISTS "${SHADOWBOT_BOOK_PATH}")
 endif()
 if(EMSCRIPTEN)
     target_compile_definitions(shadowbot PRIVATE SHADOWBOT_DEFAULT_BOOK_PATH="")
+    # Enable WebAssembly SIMD in supported browsers to accelerate the browser build.
+    target_compile_options(shadowbot PRIVATE -msimd128)
     target_link_options(shadowbot PRIVATE
+        "-msimd128"
         "-sALLOW_MEMORY_GROWTH=1"
         "-sENVIRONMENT=worker"
         "-sEXIT_RUNTIME=1"
