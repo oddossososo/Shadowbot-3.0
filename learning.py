@@ -572,13 +572,72 @@ def _solve_linear_system(matrix, vector):
     return [a[i][size] for i in range(size)]
 
 
+def _load_outcome_targets(outcomes_path, min_games=5):
+    """Aggregate the public move-results W/D/L memory into cautious position targets.
+
+    Recorded outcomes are from the bot's point of view. The FEN side-to-move
+    identifies that perspective; targets are converted to White POV to match
+    teacher scores. Sparse records are ignored.
+    """
+    import chess
+
+    if not outcomes_path:
+        return {}
+    with open(outcomes_path, "r", encoding="utf-8") as stream:
+        raw = json.load(stream)
+    if not isinstance(raw, dict):
+        raise ValueError("Outcome memory must be a JSON object keyed by FEN")
+
+    targets = {}
+    for fen, move_map in raw.items():
+        if not isinstance(move_map, dict):
+            continue
+        try:
+            board = chess.Board(fen)
+            key = _position_key(fen)
+        except (ValueError, TypeError):
+            continue
+        wins = draws = losses = 0
+        for stats in move_map.values():
+            if not isinstance(stats, dict):
+                continue
+            try:
+                wins += max(0, int(stats.get("w", 0)))
+                draws += max(0, int(stats.get("d", 0)))
+                losses += max(0, int(stats.get("l", 0)))
+            except (TypeError, ValueError, OverflowError):
+                continue
+        games = wins + draws + losses
+        if games < min_games:
+            continue
+
+        # Laplace smoothing prevents tiny samples from becoming extreme labels.
+        expected_score = (wins + 0.5 * draws + 1.0) / (games + 2.0)
+        expected_score = min(0.95, max(0.05, expected_score))
+        outcome_cp = round(400.0 * math.log10(expected_score / (1.0 - expected_score)))
+        outcome_cp = max(-400, min(400, outcome_cp))
+        if board.turn == chess.BLACK:
+            outcome_cp = -outcome_cp
+        targets[key] = {
+            "outcome_cp_white": outcome_cp,
+            "outcome_games": games,
+            "outcome_confidence": min(1.0, games / 20.0),
+            "outcome_score_bot": expected_score,
+        }
+    return targets
+
+
 def train_teacher_weights(pgn_path, teacher_engine, depth=12, max_positions=1000,
-                          output_path="eval-weights.json", data_path="teacher-training.json"):
-    """Fit Shadowbot's tunable positional terms to offline UCI teacher scores."""
+                          output_path="eval-weights.json", data_path="teacher-training.json",
+                          outcomes_path=None, outcome_min_games=5, outcome_blend=0.15):
+    """Fit positional weights to teacher scores, gently regularized by real game outcomes."""
     import chess
     import chess.engine
     import chess.pgn
 
+    if not 0.0 <= outcome_blend <= 0.5:
+        raise ValueError("outcome_blend must be between 0 and 0.5")
+    outcome_targets = _load_outcome_targets(outcomes_path, outcome_min_games)
     examples = []
     engine = chess.engine.SimpleEngine.popen_uci(teacher_engine, timeout=60)
     try:
@@ -596,22 +655,29 @@ def train_teacher_weights(pgn_path, teacher_engine, depth=12, max_positions=1000
                         score = info["score"].pov(chess.WHITE).score(mate_score=10000)
                         if score is not None:
                             features = _teacher_features(board)
+                            outcome = outcome_targets.get(_position_key(board.fen()), {})
+                            confidence = float(outcome.get("outcome_confidence", 0.0))
+                            outcome_cp = outcome.get("outcome_cp_white")
+                            target_cp = int(score)
+                            if outcome_cp is not None:
+                                target_cp = round((1.0 - outcome_blend * confidence) * score
+                                                  + outcome_blend * confidence * outcome_cp)
                             examples.append({
                                 "fen": board.fen(),
                                 "teacher_cp_white": int(score),
+                                "outcome_cp_white": outcome_cp,
+                                "outcome_games": int(outcome.get("outcome_games", 0)),
+                                "outcome_confidence": confidence,
+                                "training_target_cp_white": int(target_cp),
                                 **features,
                             })
                     board.push(move)
     finally:
         engine.quit()
 
-    # A four-parameter fit on a tiny game sample is unstable. Refuse to
-    # publish weights until there is enough varied evidence to constrain it.
     if len(examples) < 100:
         raise ValueError(f"Need at least 100 analysed positions; got {len(examples)}")
 
-    # Scale each feature to unit RMS before ridge fitting. This makes the
-    # regularizer comparable across centipawn-sized and mobility-count terms.
     prior = [1.0, 1.0, 0.0, 1.0]
     dimensions = len(prior)
     feature_rows = [
@@ -629,16 +695,19 @@ def train_teacher_weights(pgn_path, teacher_engine, depth=12, max_positions=1000
     vector = [0.0] * dimensions
     for item, raw_x in zip(examples, feature_rows):
         x = [raw_x[i] / scales[i] for i in range(dimensions)]
-        target = float(item["teacher_cp_white"] - item["base"])
+        target = float(item["training_target_cp_white"] - item["base"])
+        # Outcome-backed positions receive a small capped increase in influence.
+        sample_weight = 1.0 + 0.5 * float(item["outcome_confidence"])
         for i in range(dimensions):
-            vector[i] += x[i] * target
+            vector[i] += sample_weight * x[i] * target
             for j in range(dimensions):
-                matrix[i][j] += x[i] * x[j]
+                matrix[i][j] += sample_weight * x[i] * x[j]
     for i in range(dimensions):
         matrix[i][i] += ridge
         vector[i] += ridge * prior[i] * scales[i]
     fitted_scaled = _solve_linear_system(matrix, vector)
     fitted = [fitted_scaled[i] / scales[i] for i in range(dimensions)]
+    outcome_positions = sum(1 for item in examples if item["outcome_games"] >= outcome_min_games)
     weights = {
         "pawn_structure": max(500, min(1500, round(fitted[0] * 1000))),
         "king_safety": max(500, min(1500, round(fitted[1] * 1000))),
@@ -646,15 +715,18 @@ def train_teacher_weights(pgn_path, teacher_engine, depth=12, max_positions=1000
         "knight_outpost": max(500, min(1500, round(fitted[3] * 1000))),
         "teacher": Path(teacher_engine).name,
         "positions": len(examples),
+        "outcome_positions": outcome_positions,
+        "outcome_min_games": outcome_min_games,
+        "outcome_blend": outcome_blend,
         "depth": depth,
         "format": 1,
     }
     Path(output_path).write_text(json.dumps(weights, indent=2) + "\n", encoding="utf-8")
     Path(data_path).write_text(json.dumps(examples, separators=(",", ":")) + "\n",
                                 encoding="utf-8")
-    LOG.info("Offline teacher fitted %d positions; weights=%s", len(examples), weights)
+    LOG.info("Offline teacher fitted %d positions (%d outcome-backed); weights=%s",
+             len(examples), outcome_positions, weights)
     return weights
-
 
 def _training_cli():
     import argparse
@@ -667,10 +739,14 @@ def _training_cli():
     train.add_argument("--max-positions", type=int, default=1000)
     train.add_argument("--output", default="eval-weights.json")
     train.add_argument("--data-output", default="teacher-training.json")
+    train.add_argument("--outcomes", help="move-results.json outcome-memory input")
+    train.add_argument("--outcome-min-games", type=int, default=5)
+    train.add_argument("--outcome-blend", type=float, default=0.15)
     args = parser.parse_args()
     if args.command == "train-teacher":
         weights = train_teacher_weights(args.pgn, args.teacher_engine, args.depth,
-                                        args.max_positions, args.output, args.data_output)
+                                        args.max_positions, args.output, args.data_output,
+                                        args.outcomes, args.outcome_min_games, args.outcome_blend)
         print(json.dumps(weights, indent=2))
 
 
