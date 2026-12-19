@@ -1,10 +1,14 @@
 name: Overnight SBNNUE2 training
 on:
+  # Weekly overnight run; dispatch manually any time for an immediate training cycle.
+  schedule:
+    - cron: "30 12 * * 0"
   workflow_dispatch:
     inputs:
       pgn_url:
-        description: HTTPS URL to a PGN training corpus
-        required: true
+        description: Optional HTTPS PGN corpus URL; leave blank to train from generated Shadowbot self-play
+        required: false
+        default: ""
         type: string
       lc0_weights_url:
         description: HTTPS URL to a compatible Lc0 weights file
@@ -45,12 +49,17 @@ jobs:
       - uses: actions/checkout@v5
       - name: Download PGN and optional Lc0 network
         env:
-          PGN_URL: ${{ inputs.pgn_url }}
-          LC0_WEIGHTS_URL: ${{ inputs.lc0_weights_url }}
+          PGN_URL: ${{ inputs.pgn_url || '' }}
+          LC0_WEIGHTS_URL: ${{ inputs.lc0_weights_url || '' }}
         run: |
           mkdir -p training/data training/artifacts
-          curl --fail --location --retry 3 "$PGN_URL" -o training/data/overnight.pgn
-          test -s training/data/overnight.pgn
+          : > training/data/overnight.pgn
+          if [ -n "$PGN_URL" ]; then
+            curl --fail --location --retry 3 "$PGN_URL" -o training/data/overnight.pgn
+            test -s training/data/overnight.pgn
+          else
+            echo "No external PGN supplied; using generated Shadowbot self-play games."
+          fi
           if [ -n "$LC0_WEIGHTS_URL" ]; then
             if ! curl --fail --location --retry 3 "$LC0_WEIGHTS_URL" -o training/data/lc0-network.pb.gz; then
               echo "Lc0 weights download failed; Triumviratus 9.0 will be used as fallback."
@@ -61,8 +70,8 @@ jobs:
           fi
       - name: Generate additional Shadowbot self-play games
         env:
-          SELFPLAY_GAMES: ${{ inputs.selfplay_games }}
-          SELFPLAY_DEPTH: ${{ inputs.selfplay_depth }}
+          SELFPLAY_GAMES: ${{ inputs.selfplay_games || '32' }}
+          SELFPLAY_DEPTH: ${{ inputs.selfplay_depth || '8' }}
         run: |
           set -euo pipefail
           [[ "$SELFPLAY_GAMES" =~ ^[0-9]+$ ]] && (( SELFPLAY_GAMES >= 2 && SELFPLAY_GAMES <= 200 ))
@@ -81,9 +90,9 @@ jobs:
         run: docker build -f Dockerfile.training -t shadowbot-teachers .
       - name: Build three-teacher consensus dataset and train SBNNUE2
         env:
-          MAX_POSITIONS: ${{ inputs.max_positions }}
-          TEACHER_DEPTH: ${{ inputs.teacher_depth }}
-          TEACHER_WEIGHTS: ${{ inputs.teacher_weights }}
+          MAX_POSITIONS: ${{ inputs.max_positions || '20000' }}
+          TEACHER_DEPTH: ${{ inputs.teacher_depth || '12' }}
+          TEACHER_WEIGHTS: ${{ inputs.teacher_weights || 'stockfish=0.50,lc0=0.30,reckless=0.20,triumviratus=0.30' }}
         run: |
           docker run --rm -e MAX_POSITIONS -e TEACHER_DEPTH -e TEACHER_WEIGHTS -v "$PWD:/workspace" -w /workspace --entrypoint bash shadowbot-teachers -lc '
             set -euo pipefail
