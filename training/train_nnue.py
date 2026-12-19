@@ -131,6 +131,10 @@ def train(train_data, valid_data, epochs, seed, batch_size):
         vh = v / (1.0 - beta2 ** t)
         param -= lr * mh / (np.sqrt(vh) + eps)
 
+    best_val = float("inf")
+    best_params = None
+    stale_epochs = 0
+    patience = 5
     for epoch in range(epochs):
         order = rng.permutation(len(x))
         losses = []
@@ -187,7 +191,20 @@ def train(train_data, valid_data, epochs, seed, batch_size):
         pred, _ = forward(vx, (fb, fw, hb, hw, fwout, outbias))
         val_mse = float(np.average((pred * 400.0 - vy) ** 2, weights=vsw))
         print(f"epoch {epoch+1}/{epochs} train_mse={np.mean(losses)*160000:.1f} validation_mse={val_mse:.1f}", flush=True)
-    return fb, fw, hb, hw, fwout, float(outbias * 400.0)
+        if val_mse < best_val:
+            best_val = val_mse
+            best_params = (fb.copy(), fw.copy(), hb.copy(), hw.copy(),
+                           fwout.copy(), float(outbias * 400.0))
+            stale_epochs = 0
+        else:
+            stale_epochs += 1
+            if stale_epochs >= patience:
+                print(f"Early stopping after {patience} epochs without validation improvement; "
+                      f"restoring best validation MSE {best_val:.1f}.", flush=True)
+                break
+    if best_params is None:
+        raise RuntimeError("Training completed without a valid checkpoint")
+    return best_params
 
 def export_network(path, params):
     fb, fw, hb, hw, fwout, outbias = params
