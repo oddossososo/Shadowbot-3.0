@@ -1,28 +1,93 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Shadowbot Learning Memory</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10151d">
+<title>Shadowbot Arena · V1–V10</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#10151d;--panel:#19222e;--muted:#9aa9ba;--accent:#82d4b4;--light:#e8edf2;--dark:#668477}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#243346 0,var(--bg) 55%);color:#f3f6fa;font:15px system-ui,sans-serif;min-height:100vh}
+header{max-width:1120px;margin:auto;padding:25px 22px 12px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(25px,4vw,38px);margin:0;letter-spacing:-1px}header p{color:var(--muted);margin:5px 0 0}.tag{border:1px solid #3b4c5e;border-radius:999px;padding:7px 12px;color:#b8c8d8;font-size:12px}
+main{max-width:1120px;margin:0 auto;padding:14px 22px 42px;display:grid;grid-template-columns:minmax(280px,620px) minmax(260px,1fr);gap:22px}
+.panel{background:linear-gradient(145deg,#1c2734,#151d28);border:1px solid #2d3a49;border-radius:18px;padding:17px;box-shadow:0 18px 50px #0003}
+.board-wrap{width:100%;max-width:590px;margin:auto}.board{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;border:5px solid #283747;border-radius:8px;overflow:hidden}
+.sq{border:0;border-radius:0;display:grid;place-items:center;font-size:clamp(24px,5.8vw,54px);cursor:pointer;position:relative;padding:0;line-height:1}.sq.light{background:#e6e9df}.sq.dark{background:#789486}.sq.selected{box-shadow:inset 0 0 0 5px #f3d36a}.sq.target:after{content:"";width:24%;height:24%;border-radius:50%;background:#1a293a66;position:absolute}.sq.capture:after{content:"";position:absolute;inset:5%;border:4px solid #1a293a88;border-radius:50%}.sq:focus-visible{outline:3px solid #f3d36a;outline-offset:-3px}
+.piece{filter:drop-shadow(0 2px 1px #0005);user-select:none}.coords{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;padding:7px 4px 0}
+.side{display:flex;flex-direction:column;gap:14px}.section-title{font-weight:700;font-size:16px;margin:0 0 12px}.versions{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}.version{background:#253242;color:#e8f0f7;border:1px solid #405267;border-radius:10px;padding:10px 3px;cursor:pointer;font-weight:700}.version[aria-pressed=true]{background:#244b43;border-color:var(--accent);color:#c9ffea}.version small{display:block;font-size:10px;color:#a8b8c7;font-weight:500;margin-top:3px}
+select,button.action{background:#263444;color:#f4f7fa;border:1px solid #405267;border-radius:10px;padding:10px 12px;font:inherit}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.action{cursor:pointer}.action.primary{background:#24634e;border-color:#36896d}.action:disabled{opacity:.45;cursor:not-allowed}
+.status{border-radius:12px;padding:12px;background:#202d3a;color:#c9d6e3;font-size:13px;line-height:1.5}.status.warn{border:1px solid #7a6436;color:#f2dba7}.status.ok{border:1px solid #326d59;color:#baf1d9}
+.moves{min-height:80px;max-height:220px;overflow:auto;background:#121a23;border-radius:10px;padding:10px;color:#d6e1eb;font:13px ui-monospace,monospace;line-height:1.8}.move-pair{display:grid;grid-template-columns:30px 1fr 1fr;gap:6px}.muted{color:var(--muted);font-size:12px;line-height:1.5}.turn{font-weight:700;color:var(--accent)}
+footer{max-width:1120px;margin:auto;padding:0 22px 28px;color:#8797a8;font-size:12px}
+@media(max-width:800px){main{grid-template-columns:1fr}.board-wrap{max-width:540px}.side{display:grid;grid-template-columns:1fr}}
+</style>
 </head>
 <body>
-  <h1>Shadowbot Learning Memory</h1>
-  <p>Public records of Shadowbot's outcome-based move statistics and offline Stockfish teacher training.</p>
-
-  <p><a href="./admin.html">🔒 Open Shadowbot Admin Panel</a></p>
-
-  <h2>Learning records</h2>
-  <ul>
-    <li><a href="./memory/move-results.json">Outcome-based move statistics (JSON)</a></li>
-    <!-- UPDATED: Internal source contains only engine-verified move results. -->
-    <li><a href="./memory/verified-move-results.json">Verified FEN-to-WDL experience book (JSON)</a></li>
-    <li><a href="./memory/selfplay-results.json">Idle self-play move statistics (JSON)</a></li>
-    <li><a href="./memory/eval-weights.json">Published evaluation weights (JSON)</a></li>
-    <li><a href="./memory/teacher-training.json">Latest teacher-training samples (JSON)</a></li>
-    <li><a href="./memory/teacher-training-history.json">Archived teacher-training history (JSON)</a></li>
-  </ul>
-
-  <p>The archived training runs are historical and contain 29 positions each. They are preserved for transparency, not represented as meeting the current 100-position training acceptance threshold. New successful training runs will publish their reports here automatically.</p>
-  <p>Outcome-based move statistics are populated only from actual completed bot games. This file remains empty until existing runtime data is recovered or new game results are published.</p>
-</body>
-</html>
+<header><div><h1>♟ Shadowbot Arena</h1><p>Play, compare and test ten Shadowbot strength profiles.</p></div><span class="tag">V1 → V10 · experimental</span></header>
+<main>
+<section class="panel">
+ <div class="board-wrap"><div id="board" class="board" role="group" aria-label="Chessboard"></div><div class="coords"><span id="turn" class="turn">White to move</span><span>Tap a piece, then a square</span></div></div>
+ <div class="actions" style="margin-top:16px"><button class="action primary" id="newGame">New game</button><button class="action" id="undo">Undo move</button><button class="action" id="flip">Flip board</button></div>
+ <p class="muted" id="gameStatus" aria-live="polite">Choose a version on the right. The board is ready for a local two-player game.</p>
+</section>
+<aside class="side">
+ <section class="panel"><h2 class="section-title">Choose Shadowbot version</h2><div id="versions" class="versions"></div><p id="versionInfo" class="muted"></p>
+ <label for="sideChoice" class="muted">Play as</label><br><select id="sideChoice"><option value="w">White</option><option value="b">Black</option></select>
+ </section>
+ <section class="panel"><h2 class="section-title">Engine connection</h2><div id="engineStatus" class="status warn">The browser engine build is not published yet. The version selector is ready, but engine games are disabled until the real Shadowbot WebAssembly build is connected.</div><div class="actions" style="margin-top:12px"><button class="action primary" id="playEngine" disabled>Play selected version</button></div><p class="muted">No substitute chess engine is used. This avoids presenting a different engine as Shadowbot.</p></section>
+ <section class="panel"><h2 class="section-title">Moves</h2><div id="moves" class="moves">No moves yet.</div></section>
+</aside>
+</main>
+<footer>Version Elo values are targets, not verified ratings. Real ratings require completed match testing with a fixed time control and enough games.</footer>
+<script>
+(function(){
+ if(typeof Chess!=="function"){document.getElementById("gameStatus").textContent="Chess rules library failed to load. Check your connection and refresh.";return;}
+ const profiles=[
+  {id:1,label:"~50 Elo",depth:1,ms:20,note:"Very early training profile"},
+  {id:2,label:"~200 Elo",depth:1,ms:60,note:"Basic move selection"},
+  {id:3,label:"~400 Elo",depth:2,ms:100,note:"Shallow search profile"},
+  {id:4,label:"~600 Elo",depth:2,ms:180,note:"Developing search profile"},
+  {id:5,label:"~800 Elo",depth:3,ms:250,note:"Intermediate search profile"},
+  {id:6,label:"~1000 Elo",depth:4,ms:350,note:"Stronger search profile"},
+  {id:7,label:"~1200 Elo",depth:5,ms:500,note:"Advanced search profile"},
+  {id:8,label:"~1500 Elo",depth:7,ms:700,note:"High-strength profile"},
+  {id:9,label:"~1800 Elo",depth:9,ms:1000,note:"Near-full search profile"},
+  {id:10,label:"Current",depth:18,ms:2000,note:"Current Shadowbot configuration"}
+ ];
+ const symbols={wp:"♙",wn:"♘",wb:"♗",wr:"♖",wq:"♕",wk:"♔",bp:"♟",bn:"♞",bb:"♝",br:"♜",bq:"♛",bk:"♚"};
+ let game=new Chess(),selected=null,flipped=false,version=10;
+ const board=document.getElementById("board"),moves=document.getElementById("moves");
+ function squareName(file,rank){return "abcdefgh"[file]+(rank+1);}
+ function render(){
+  board.innerHTML="";
+  for(let row=0;row<8;row++)for(let col=0;col<8;col++){
+   const file=flipped?7-col:col,rank=flipped?row:7-row,sq=squareName(file,rank),piece=game.get(sq);
+   const b=document.createElement("button");b.className="sq "+((file+rank)%2?"dark":"light");b.type="button";b.dataset.square=sq;b.setAttribute("aria-label",sq+(piece?", "+(piece.color==="w"?"white ":"black ")+piece.type:" empty"));
+   if(selected===sq)b.classList.add("selected");
+   if(selected&&game.moves({square:selected,verbose:true}).some(m=>m.to===sq))b.classList.add(piece?"capture":"target");
+   if(piece){const span=document.createElement("span");span.className="piece";span.textContent=symbols[piece.color+piece.type];span.style.color=piece.color==="w"?"#fff":"#17212a";span.style.webkitTextStroke=piece.color==="w"?"1px #364451":"1px #e0e7e2";b.appendChild(span);}
+   b.addEventListener("click",()=>tap(sq));board.appendChild(b);
+  }
+  document.getElementById("turn").textContent=game.turn()==="w"?"White to move":"Black to move";
+  document.getElementById("gameStatus").textContent=game.isCheckmate()?"Checkmate — "+(game.turn()==="w"?"Black":"White")+" wins.":game.isDraw()?"Game drawn.":game.in_check()?"Check!":"Game in progress.";
+  const hist=game.history();if(!hist.length)moves.textContent="No moves yet.";else{moves.innerHTML="";for(let i=0;i<hist.length;i+=2){const p=document.createElement("div");p.className="move-pair";for(const t of [String(i/2+1)+".",hist[i],hist[i+1]||""]){const s=document.createElement("span");s.textContent=t;p.appendChild(s);}moves.appendChild(p);}moves.scrollTop=moves.scrollHeight;}
+ }
+ function tap(sq){
+  if(selected){const move=game.move({from:selected,to:sq,promotion:"q"});if(move){selected=null;render();return;} }
+  const p=game.get(sq);selected=p&&p.color===game.turn()?sq:null;render();
+ }
+ function renderVersions(){
+  const root=document.getElementById("versions");root.innerHTML="";
+  profiles.forEach(p=>{const b=document.createElement("button");b.className="version";b.type="button";b.setAttribute("aria-pressed",String(version===p.id));b.innerHTML="V"+p.id+"<small>"+p.label+"</small>";b.addEventListener("click",()=>{version=p.id;renderVersions();});root.appendChild(b);});
+  const p=profiles[version-1];document.getElementById("versionInfo").textContent="V"+p.id+" · "+p.note+" · target search depth "+p.depth+" · "+p.ms+" ms per move. Elo is not yet calibrated.";
+ }
+ document.getElementById("newGame").onclick=()=>{game=new Chess();selected=null;render();};
+ document.getElementById("undo").onclick=()=>{game.undo();selected=null;render();};
+ document.getElementById("flip").onclick=()=>{flipped=!flipped;render();};
+ document.getElementById("playEngine").onclick=()=>{};
+ renderVersions();render();
+})();
+</script>
+</body></html>
