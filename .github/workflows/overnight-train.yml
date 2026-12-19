@@ -11,9 +11,9 @@ on:
         required: true
         type: string
       teacher_weights:
-        description: Consensus weights for all three teachers
+        description: Consensus weights; Triumviratus is used only if Lc0 fails
         required: false
-        default: "stockfish=0.50,lc0=0.30,reckless=0.20"
+        default: "stockfish=0.50,lc0=0.30,reckless=0.20,triumviratus=0.30"
         type: string
       max_positions:
         description: Maximum stratified positions
@@ -33,16 +33,22 @@ jobs:
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v5
-      - name: Download PGN and Lc0 network
+      - name: Download PGN and optional Lc0 network
         env:
           PGN_URL: ${{ inputs.pgn_url }}
           LC0_WEIGHTS_URL: ${{ inputs.lc0_weights_url }}
         run: |
           mkdir -p training/data training/artifacts
           curl --fail --location --retry 3 "$PGN_URL" -o training/data/overnight.pgn
-          curl --fail --location --retry 3 "$LC0_WEIGHTS_URL" -o training/data/lc0-network.pb.gz
           test -s training/data/overnight.pgn
-          test -s training/data/lc0-network.pb.gz
+          if [ -n "$LC0_WEIGHTS_URL" ]; then
+            if ! curl --fail --location --retry 3 "$LC0_WEIGHTS_URL" -o training/data/lc0-network.pb.gz; then
+              echo "Lc0 weights download failed; Triumviratus 9.0 will be used as fallback."
+              rm -f training/data/lc0-network.pb.gz
+            fi
+          else
+            echo "No Lc0 weights URL supplied; Triumviratus 9.0 will be used as fallback."
+          fi
       - name: Build offline three-teacher image
         run: docker build -f Dockerfile.training -t shadowbot-teachers .
       - name: Build three-teacher consensus dataset and train SBNNUE2
@@ -55,7 +61,7 @@ jobs:
             set -euo pipefail
             export LC0_WEIGHTS_PATH=/workspace/training/data/lc0-network.pb.gz
             echo "Teacher weights: $TEACHER_WEIGHTS"
-            for engine in "$STOCKFISH_ENGINE_PATH" "$LC0_ENGINE_PATH" "$RECKLESS_ENGINE_PATH"; do
+            for engine in "$STOCKFISH_ENGINE_PATH" "$RECKLESS_ENGINE_PATH" "$TRIUMVIRATUS_ENGINE_PATH"; do
               test -x "$engine" || { echo "Missing teacher executable: $engine" >&2; exit 1; }
             done
             python /opt/teachers/build_teacher_dataset.py \
