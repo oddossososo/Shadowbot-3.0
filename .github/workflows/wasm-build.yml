@@ -36,5 +36,20 @@ jobs:
             echo "WebAssembly output is already current."
           else
             git commit -m "Build Shadowbot WebAssembly browser engine"
-            git push
+            # Another workflow or manual commit may update main while WASM compiles.
+            # Rebase the generated-assets commit onto the latest main before publishing.
+            for attempt in 1 2 3; do
+              git fetch origin main
+              if git rebase -X theirs origin/main; then
+                if git push origin HEAD:main; then
+                  exit 0
+                fi
+              else
+                git rebase --abort || true
+              fi
+              echo "Publish attempt ${attempt} failed; retrying."
+              sleep 2
+            done
+            echo "Could not publish WASM assets after 3 attempts."
+            exit 1
           fi
