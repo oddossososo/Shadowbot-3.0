@@ -32,5 +32,18 @@ struct Position {
  void make_null_move(); void unmake_null_move();
 };
 inline bool is_square_attacked(const Position& p,Square s,Color by){ return p.attacked(s,by); }
-struct StateInfo { Position previous; };
+struct StateInfo {
+ Square from_sq=-1;
+ Square to_sq=-1;
+ Piece moved_piece=EMPTY;
+ Piece captured=EMPTY;
+ bool ep=false;
+ bool castle=false;
+ unsigned castling=0;
+ Square ep_sq=-1;
+ int halfmove=0;
+ std::uint64_t key=0;
+ std::uint64_t pawn_key=0;
+ std::uint64_t nonpawn_key=0;
+};
 }

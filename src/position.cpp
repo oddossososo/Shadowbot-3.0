@@ -35,41 +35,56 @@ bool Position::set_fen(const std::string& fenstr){init_z();*this=Position{};std:
  key=0;pawn_key=0;nonpawn_key=0;for(int s=0;s<64;s++)if(board[s]){auto p=board[s];key^=Z[p][s];if(type_of(p)==PAWN)pawn_key^=Z[p][s];else nonpawn_key^=Z[p][s];}key^=C[castling];if(ep>=0)key^=E[file_of(ep)];if(side==BLACK)key^=TURN;return true;}
 std::string Position::fen()const{std::string x;for(int r=7;r>=0;r--){int empty=0;for(int f=0;f<8;f++){Piece p=board[make_square(f,r)];if(!p){empty++;continue;}if(empty){x+=char('0'+empty);empty=0;}char c=" PNBRQK"[1+type_of(p)];if(color_of(p)==BLACK)c=char(c-'A'+'a');x+=c;}if(empty)x+=char('0'+empty);if(r)x+='/';}x+=side==WHITE?" w ":" b ";x+=castling?std::string{}:"-";if(castling){if(castling&1)x+='K';if(castling&2)x+='Q';if(castling&4)x+='k';if(castling&8)x+='q';}x+=' ';x+=ep<0?"-":square_name(ep);x+=' ';x+=std::to_string(halfmove)+" "+std::to_string(fullmove);return x;}
 bool Position::make_move(int from,int to,PieceType promo,StateInfo& st,bool epcap,bool castle){
+ init_z();
  if(from<0||from>=64||to<0||to>=64)return false;
- init_z();st.previous=*this;Piece moving=board[from];if(!moving)return false;
+ Piece moving=board[from];
+ if(!moving)return false;
  const Color us=side;
- // Remove the old state components before changing rule metadata. Piece
- // components are toggled by put()/remove(), so no board scan is needed.
+ const Square captured_sq=epcap?to+(us==WHITE?-8:8):to;
+ const Piece captured_piece=(captured_sq>=0&&captured_sq<64)?board[captured_sq]:EMPTY;
+ if(captured_piece&&type_of(captured_piece)==KING)return false;
+ st.from_sq=from;st.to_sq=to;st.moved_piece=moving;st.captured=captured_piece;
+ st.ep=epcap;st.castle=castle;st.castling=castling;st.ep_sq=ep;st.halfmove=halfmove;
+ st.key=key;st.pawn_key=pawn_key;st.nonpawn_key=nonpawn_key;
  key^=C[castling];if(ep>=0)key^=E[file_of(ep)];if(side==BLACK)key^=TURN;
- Piece captured=epcap?remove(to+(us==WHITE?-8:8)):remove(to);
+ if(captured_piece)remove(captured_sq);
  remove(from);
- if(captured&&type_of(captured)==KING){*this=st.previous;return false;}
- Piece placed=(promo!=NO_PIECE&&type_of(moving)==PAWN)?make_piece(us,promo):moving;
+ const Piece placed=(promo!=NO_PIECE&&type_of(moving)==PAWN)?make_piece(us,promo):moving;
  put(to,placed);
  if(castle){if(to>from){Piece rook=remove(from+3);put(from+1,rook);}else{Piece rook=remove(from-4);put(from-1,rook);}}
- if(type_of(moving)==KING) castling &= us==WHITE ? 12u : 3u;
- // A rook right is lost only when its original rook moves or is captured.
- if(moving==WR&&from==0)castling&=~2u;
- if(moving==WR&&from==7)castling&=~1u;
- if(moving==BR&&from==56)castling&=~8u;
- if(moving==BR&&from==63)castling&=~4u;
- if(captured==WR&&((epcap?to+(us==WHITE?-8:8):to)==0))castling&=~2u;
- if(captured==WR&&((epcap?to+(us==WHITE?-8:8):to)==7))castling&=~1u;
- if(captured==BR&&((epcap?to+(us==WHITE?-8:8):to)==56))castling&=~8u;
- if(captured==BR&&((epcap?to+(us==WHITE?-8:8):to)==63))castling&=~4u;
+ if(type_of(moving)==KING)castling &= us==WHITE ? 12u : 3u;
+ if(moving==WR&&from==0)castling&=~2u;if(moving==WR&&from==7)castling&=~1u;
+ if(moving==BR&&from==56)castling&=~8u;if(moving==BR&&from==63)castling&=~4u;
+ if(captured_piece==WR&&captured_sq==0)castling&=~2u;if(captured_piece==WR&&captured_sq==7)castling&=~1u;
+ if(captured_piece==BR&&captured_sq==56)castling&=~8u;if(captured_piece==BR&&captured_sq==63)castling&=~4u;
  ep=-1;if(type_of(moving)==PAWN&&abs(to-from)==16)ep=(to+from)/2;
- halfmove=(type_of(moving)==PAWN||captured)?0:halfmove+1;if(us==BLACK)fullmove++;
- side=~side;
+ halfmove=(type_of(moving)==PAWN||captured_piece)?0:halfmove+1;
+ if(us==BLACK)fullmove++;side=~side;
  key^=C[castling];if(ep>=0)key^=E[file_of(ep)];if(side==BLACK)key^=TURN;
  return true;
 }
-void Position::unmake_move(const StateInfo& st){*this=st.previous;}
-void Position::make_null(StateInfo& st){
- init_z();st.previous=*this;
- if(ep>=0)key^=E[file_of(ep)];
- ep=-1;side=~side;key^=TURN;
+void Position::unmake_move(const StateInfo& st){
+ remove(st.to_sq);
+ if(st.castle){if(st.to_sq>st.from_sq){Piece rook=remove(st.from_sq+1);put(st.from_sq+3,rook);}else{Piece rook=remove(st.from_sq-1);put(st.from_sq-4,rook);}}
+ put(st.from_sq,st.moved_piece);
+ const Color mover=~side;
+ const Square captured_sq=st.ep?st.to_sq+(mover==WHITE?-8:8):st.to_sq;
+ if(st.captured)put(captured_sq,st.captured);
+ side=mover;castling=st.castling;ep=st.ep_sq;halfmove=st.halfmove;
+ if(mover==BLACK&&fullmove>1)--fullmove;
+ key=st.key;pawn_key=st.pawn_key;nonpawn_key=st.nonpawn_key;
 }
-void Position::unmake_null(const StateInfo& st){*this=st.previous;}
+void Position::make_null(StateInfo& st){
+ init_z();
+ st.from_sq=-1;st.to_sq=-1;st.moved_piece=EMPTY;st.captured=EMPTY;
+ st.ep=false;st.castle=false;st.castling=castling;st.ep_sq=ep;st.halfmove=halfmove;
+ st.key=key;st.pawn_key=pawn_key;st.nonpawn_key=nonpawn_key;
+ if(ep>=0)key^=E[file_of(ep)];ep=-1;side=~side;key^=TURN;
+}
+void Position::unmake_null(const StateInfo& st){
+ side=~side;castling=st.castling;ep=st.ep_sq;halfmove=st.halfmove;
+ key=st.key;pawn_key=st.pawn_key;nonpawn_key=st.nonpawn_key;
+}
 bool Position::isInsufficientMaterial()const{return insufficient_material(*this);}
 bool Position::is_capture(const Move& m)const{return m.ep || (m.to>=0&&m.to<64&&board[m.to]!=EMPTY);}
 namespace { thread_local std::array<StateInfo,128> null_stack{}; thread_local int null_top=0; }
