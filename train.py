@@ -152,7 +152,7 @@ def play_one(engine: chess.engine.SimpleEngine, memory: dict, deadline: float):
     else:
         result_for_white = "w" if outcome.winner == chess.WHITE else "l"
 
-    increments: dict[tuple[str, str], str] = {}
+    increments: dict[tuple[str, str], dict[str, int]] = {}
     depths: dict[str, int] = {}
     for key, uci, mover, ply in recorded:
         if result_for_white == "d":
@@ -163,7 +163,8 @@ def play_one(engine: chess.engine.SimpleEngine, memory: dict, deadline: float):
             result = "w"
         else:
             result = "l"
-        increments[(key, uci)] = result
+        counts = increments.setdefault((key, uci), {"w": 0, "d": 0, "l": 0})
+        counts[result] += 1
         depths[key] = max(depths.get(key, 0), ply)
     return increments, depths, len(board.move_stack), board.result(claim_draw=True)
 
@@ -193,9 +194,10 @@ def merge_results(memory: dict, completed_games: list[dict]) -> tuple[dict, int]
             merged[key] = clean_moves
 
     for game in completed_games:
-        for (key, uci), result in game["increments"].items():
+        for (key, uci), counts in game["increments"].items():
             stats = merged.setdefault(key, {}).setdefault(uci, {"w": 0, "d": 0, "l": 0})
-            stats[result] += 1
+            for result in ("w", "d", "l"):
+                stats[result] += counts[result]
 
     # Prune newly-observed deep single-visit records after increments have merged.
     for key, ply in new_depths.items():
@@ -224,6 +226,7 @@ def main() -> int:
     memory = read_memory(RAW_PATH)
     deadline = time.monotonic() + TIME_BUDGET_SECONDS
     completed = []
+    selection_memory = json.loads(json.dumps(memory))
     games = 0
     engine = chess.engine.SimpleEngine.popen_uci(str(ENGINE_PATH), timeout=10)
     try:
@@ -249,6 +252,11 @@ def main() -> int:
                 "plies": plies,
                 "result": result,
             })
+            # Make earlier games in this same batch available to UCB1.
+            for (key, uci), counts in increments.items():
+                stats = selection_memory.setdefault(key, {}).setdefault(uci, {"w": 0, "d": 0, "l": 0})
+                for outcome in ("w", "d", "l"):
+                    stats[outcome] += counts[outcome]
             games += 1
     finally:
         try:
