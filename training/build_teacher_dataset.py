@@ -17,7 +17,7 @@ import chess
 import chess.engine
 import chess.pgn
 
-DEFAULT_WEIGHTS = {"stockfish": 0.50, "lc0": 0.30, "reckless": 0.20}
+DEFAULT_WEIGHTS = {"stockfish": 0.50, "lc0": 0.30, "reckless": 0.20, "triumviratus": 0.30}
 
 
 def parse_weights(raw: str) -> dict[str, float]:
@@ -28,7 +28,7 @@ def parse_weights(raw: str) -> dict[str, float]:
             raise ValueError(f"Invalid teacher weight: {item!r}; use name=value")
         values[name.strip().lower()] = float(value)
     if not {"stockfish", "reckless"}.issubset(values) or set(values) - set(DEFAULT_WEIGHTS):
-        raise ValueError("Weights must include stockfish and reckless; lc0 is optional")
+        raise ValueError("Weights must include stockfish and reckless; lc0 and triumviratus are optional")
     if any(v < 0 for v in values.values()) or sum(values.values()) <= 0:
         raise ValueError("Teacher weights must be non-negative and have a positive sum")
     total = sum(values.values())
@@ -94,10 +94,30 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
     if not engines.get("lc0") or not Path(engines["lc0"]).is_file():
         engines.pop("lc0", None)
         weights.pop("lc0", None)
+        engines.pop("triumviratus", None) if not engines.get("triumviratus") else None
     active_weights = {k: weights[k] for k in engines if weights.get(k, 0) > 0}
     total = sum(active_weights.values())
     active_weights = {k: v / total for k, v in active_weights.items()}
     opened = {}
+    triumviratus_path = engines.get("triumviratus", "")
+
+    def activate_triumviratus() -> bool:
+        """Start Triumviratus only as the fallback when Lc0 is unavailable."""
+        if "triumviratus" in opened:
+            return True
+        if not triumviratus_path or not Path(triumviratus_path).is_file():
+            print("WARNING: Triumviratus fallback binary is unavailable.")
+            return False
+        try:
+            opened["triumviratus"] = chess.engine.SimpleEngine.popen_uci(
+                triumviratus_path, timeout=90
+            )
+            print("Using Triumviratus 9.0 as the Lc0 fallback teacher.")
+            return True
+        except Exception as exc:
+            print("WARNING: Triumviratus fallback failed to start: " + str(exc))
+            return False
+
     rows_by_fen = {}
     strata_counts = {"complex_endgame": 0, "closed_pawn_middlegame": 0, "dynamic_king_attack": 0}
     skipped_tactical = skipped_strata = skipped_blowout = 0
@@ -124,6 +144,10 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                 active_weights.pop(name, None)
         total = sum(active_weights.values())
         active_weights = {k: v / total for k, v in active_weights.items()}
+        if "lc0" not in opened:
+            if activate_triumviratus():
+                active_weights["triumviratus"] = weights.get("triumviratus", 0.30)
+            active_weights.pop("lc0", None)
         if not {"stockfish", "reckless"}.issubset(opened):
             raise RuntimeError("Stockfish and Reckless must both start successfully")
         with pgn_path.open("r", encoding="utf-8", errors="replace") as pgn:
@@ -166,11 +190,13 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                             except Exception as exc:
                                 if name != "lc0":
                                     raise
-                                print("WARNING: Lc0 analysis failed (" + str(exc) + "); falling back to Stockfish + Reckless.")
+                                print("WARNING: Lc0 analysis failed (" + str(exc) + "); trying Triumviratus 9.0 fallback.")
                                 try: engine.quit()
                                 except Exception: pass
                                 opened.pop(name, None)
                                 active_weights.pop(name, None)
+                                if activate_triumviratus():
+                                    active_weights["triumviratus"] = weights.get("triumviratus", 0.30)
                                 failed_optional = True
                                 break
                         if failed_optional:
@@ -234,7 +260,7 @@ def main() -> None:
         parser.error("--validation-percent must be between 10 and 40")
     if args.depth < 1 or args.max_positions < 100:
         parser.error("--depth must be positive and --max-positions at least 100")
-    engines = {"stockfish": args.stockfish, "lc0": args.lc0, "reckless": args.reckless}
+    engines = {"stockfish": args.stockfish, "lc0": args.lc0, "reckless": args.reckless, "triumviratus": os.getenv("TRIUMVIRATUS_ENGINE_PATH", "")}
     summary = build_dataset(args.pgn, args.output, engines, args.depth,
                             args.max_positions, parse_weights(args.weights),
                             args.validation_percent)
