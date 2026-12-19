@@ -17,5 +17,6 @@ struct Position {
  void unmake_move(const StateInfo& st);
  void make_null(StateInfo& st); void unmake_null(const StateInfo& st);
 };
+inline bool is_square_attacked(const Position& p,Square s,Color by){ return p.attacked(s,by); }
 struct StateInfo { Position previous; };
 }
