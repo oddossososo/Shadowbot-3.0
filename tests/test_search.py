@@ -126,7 +126,7 @@ def contempt_tests(engine):
         "setoption name Contempt value 35",
         f"position fen {fen}", "go depth 1", "quit",
     ])
-    scores = re.findall(r"^info depth \\d+ score cp (-?\\d+)", output, re.MULTILINE)
+    scores = re.findall(r"^info depth \d+ score cp (-?\d+)", output, re.MULTILINE)
     if not scores or int(scores[-1]) != -35:
         raise AssertionError(f"root-relative contempt expected -35 cp on a forced draw:\\n{output}")
     print("PASS root-relative draw contempt: -35 cp")
@@ -138,8 +138,8 @@ def movetime_benchmark(engine):
         "setoption name SyzygyPath value <empty>",
         "position startpos", "go movetime 1000", "quit",
     ], timeout=10)
-    depths = [int(x) for x in re.findall(r"^info depth (\\d+)", output, re.MULTILINE)]
-    totals = re.findall(r"^info nodes (\\d+) time (\\d+) nps (\\d+)", output, re.MULTILINE)
+    depths = [int(x) for x in re.findall(r"^info depth (\d+)", output, re.MULTILINE)]
+    totals = re.findall(r"^info nodes (\d+) time (\d+) nps (\d+)", output, re.MULTILINE)
     if not depths or not totals:
         raise AssertionError(f"movetime benchmark did not report depth/NPS:\\n{output}")
     nodes, elapsed_ms, nps = map(int, totals[-1])
