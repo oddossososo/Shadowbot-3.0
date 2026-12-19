@@ -10,7 +10,9 @@ int main(){sb::init_attacks();std::vector<Case> cases={
 {"rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",3,62379ULL}};
 for(auto c:cases){
  sb::Position p;if(!p.set_fen(c.fen)){std::cerr<<"FEN parse failed\\n";return 2;}
- auto got=sb::perft(p,c.depth);std::cout<<"perft depth "<<c.depth<<" nodes "<<got<<" expected "<<c.nodes<<"\\n";if(got!=c.nodes)return 1;
+ auto got=sb::perft(p,c.depth);
+  if(c.depth==3){sb::Position d;if(!d.set_fen(c.fen))return 30;std::vector<sb::Move> root_moves;sb::generate_legal(d,root_moves);std::cout<<"diagnostic root="<<root_moves.size()<<" perft2="<<sb::perft(d,2)<<"\\n";for(const auto& m:root_moves){sb::StateInfo st;d.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle);auto n=sb::perft(d,2);std::cout<<sb::move_to_uci(m)<<":"<<n<<" ";d.unmake_move(st);}std::cout<<"\\n";}
+  std::cout<<"perft depth "<<c.depth<<" nodes "<<got<<" expected "<<c.nodes<<"\\n";if(got!=c.nodes)return 1;
  }
  // Staged legal generation must be a disjoint partition of the complete list.
  for(const auto& c:cases){
