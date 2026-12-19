@@ -164,7 +164,7 @@ def run_shadowbot(board,state):
      hash_budget_mb=stockfish_hash_mb()
      hash_mb=max(16,min(hash_budget_mb,int(HASH_OVERRIDE))) if HASH_OVERRIDE else hash_budget_mb
      # UPDATED: Use an explicit override when set; otherwise use the container-aware physical-core estimate.
-     threads=max(1,int(THREADS_OVERRIDE)) if THREADS_OVERRIDE else physical_core_count()
+     threads=max(1,min(64,int(THREADS_OVERRIDE))) if THREADS_OVERRIDE else min(64,physical_core_count())
      options={"Hash":hash_mb,"Threads":threads,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
               "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":7,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True,
               "BookDepth":BOOK_DEPTH}

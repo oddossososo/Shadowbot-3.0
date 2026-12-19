@@ -1,195 +1,234 @@
 #!/usr/bin/env python3
-"""Train Shadowbot's compact NNUE from Stockfish, Lc0 and Reckless UCI teachers.
+"""Train the original SBNNUE2 10-bucket 7680x256x32x1 network.
 
-Usage:
-  python train_nnue.py games.pgn --output shadowbot.nnue
-Set STOCKFISH_ENGINE_PATH, LC0_ENGINE_PATH, RECKLESS_ENGINE_PATH.
-For Lc0 also set LC0_WEIGHTS_PATH to a compatible network file.
+Input is the stratified JSONL emitted by build_teacher_dataset.py. Scores are
+teacher consensus blended with game WDL in probability space.
 """
-import argparse
-import os
-import random
-import struct
-import sys
-
-import chess
-import chess.engine
-import chess.pgn
+from __future__ import annotations
+import argparse, json, math, struct
+from pathlib import Path
 import numpy as np
+import chess
 
-INPUTS, HIDDEN = 768, 32
-TEACHERS = (
-    ("stockfish", "STOCKFISH_ENGINE_PATH", 0.50),
-    ("lc0", "LC0_ENGINE_PATH", 0.30),
-    ("reckless", "RECKLESS_ENGINE_PATH", 0.20),
-)
+INPUTS, BUCKETS, FEATURES, ACC, HIDDEN = 768, 10, 7680, 256, 32
+PIECES = 32
 
 
-def features(board):
-    x = np.zeros(INPUTS, dtype=np.float32)
-    white_view = board.turn == chess.WHITE
-    for sq, piece in board.piece_map().items():
-        own = piece.color == board.turn
-        oriented = sq if white_view else (sq ^ 56)
-        idx = ((0 if own else 6) + piece.piece_type - 1) * 64 + oriented
-        x[idx] = 1.0
-    return x
+def king_bucket(board, color):
+    sq = board.king(color)
+    if sq is None:
+        return 0
+    rank, file = chess.square_rank(sq), chess.square_file(sq)
+    edge_file = min(file, 7 - file)
+    return min(4, rank * 5 // 8) * 2 + int(edge_file >= 2)
 
 
-def open_teachers():
-    engines = []
-    for name, env, weight in TEACHERS:
-        path = os.environ.get(env)
-        if not path:
-            raise RuntimeError(f"Missing {env}: configure the {name} UCI executable.")
-        engine = chess.engine.SimpleEngine.popen_uci(path)
-        if name == "lc0":
-            weights = os.environ.get("LC0_WEIGHTS_PATH")
-            if weights:
-                engine.configure({"WeightsFile": weights})
-        engines.append((name, weight, engine))
-        print(f"Teacher ready: {name} ({weight:.0%})", flush=True)
-    return engines
+def feature_indices(board):
+    # Perspective order matches C++: side-to-move accumulator, then opponent.
+    out = np.full((2, PIECES), -1, dtype=np.int32)
+    perspectives = (board.turn, not board.turn)
+    for view, perspective in enumerate(perspectives):
+        bucket = king_bucket(board, perspective)
+        king = board.king(perspective)
+        mirror = king is not None and chess.square_file(king) >= 4
+        slot = 0
+        for sq, piece in board.piece_map().items():
+            file = chess.square_file(sq)
+            if mirror:
+                file = 7 - file
+            rank = chess.square_rank(sq)
+            relative = 0 if piece.color == perspective else 6
+            idx = bucket * INPUTS + (relative + piece.piece_type - 1) * 64 + rank * 8 + file
+            out[view, slot] = idx
+            slot += 1
+    return out
 
 
-def collect(pgn_path, engines, depth, limit):
-    xs, ys, sample_weights = [], [], []
-    skipped_material = skipped_tactical = skipped_eval = 0
-    with open(pgn_path, encoding="utf-8", errors="replace") as pgn:
-        while len(xs) < limit:
-            game = chess.pgn.read_game(pgn)
-            if game is None:
-                break
-            board = game.board()
-            nodes = list(game.mainline())
-            if not nodes:
-                continue
-            result = game.headers.get("Result")
-            game_result_white = {"1-0": 1.0, "0-1": -1.0,
-                                 "1/2-1/2": 0.0}.get(result)
-            stride = max(1, len(nodes) // 32)
-            for index, node in enumerate(nodes):
-                if index % stride == 0 and len(xs) < limit:
-                    piece_count = len(board.piece_map())
-                    if not 14 <= piece_count <= 28:
-                        skipped_material += 1
-                    elif board.is_check() or board.is_capture(node.move) or board.gives_check(node.move):
-                        skipped_tactical += 1
-                    else:
-                        scores = []
-                        for name, weight, engine in engines:
-                            info = engine.analyse(board, chess.engine.Limit(depth=depth))
-                            score = info["score"].pov(board.turn).score(mate_score=10000)
-                            if score is not None:
-                                scores.append((weight, float(np.clip(score, -1500, 1500))))
-                        if len(scores) == len(engines):
-                            total = sum(w for w, _ in scores)
-                            consensus = sum(w * score for w, score in scores) / total
-                            if abs(consensus) > 800:
-                                skipped_eval += 1
-                            else:
-                                teacher_values = np.asarray([score for _, score in scores], dtype=np.float32)
-                                disagreement = float(np.std(teacher_values))
-                                # Consensus confidence lowers the influence of positions
-                                # where the three independent teachers strongly disagree.
-                                confidence = max(0.25, 1.0 / (1.0 + disagreement / 250.0))
-                                target = consensus
-                                if game_result_white is not None:
-                                    outcome_for_turn = game_result_white if board.turn == chess.WHITE else -game_result_white
-                                    outcome_cp = outcome_for_turn * 250.0
-                                    target = 0.85 * consensus + 0.15 * outcome_cp
-                                xs.append(features(board))
-                                ys.append(float(np.clip(target, -800, 800)))
-                                sample_weights.append(confidence)
-                board.push(node.move)
-                if len(xs) >= limit:
-                    break
-    if len(xs) < 32:
-        raise RuntimeError(f"Only collected {len(xs)} balanced middlegame positions; provide more PGN games.")
-    print(f"Training filters: material={skipped_material}, tactical={skipped_tactical}, "
-          f"outside_eval={skipped_eval}; accepted={len(xs)}", flush=True)
-    return (np.asarray(xs, dtype=np.float32), np.asarray(ys, dtype=np.float32),
-            np.asarray(sample_weights, dtype=np.float32))
+def blended_target(row, board, wdl_lambda):
+    stm_cp = float(row["consensus_cp"]) * (1 if board.turn == chess.WHITE else -1)
+    p_teacher = 1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, stm_cp / 400.0))))
+    result = row.get("result")
+    if result is None:
+        p_wdl = 0.5
+    else:
+        stm_result = float(result) * (1 if board.turn == chess.WHITE else -1)
+        p_wdl = (stm_result + 1.0) / 2.0
+    p = wdl_lambda * p_wdl + (1.0 - wdl_lambda) * p_teacher
+    p = min(0.9975, max(0.0025, p))
+    return 400.0 * math.log(p / (1.0 - p))
 
 
-def train(x, y, sample_weights, epochs, seed):
+def load_rows(path, wdl_lambda):
+    train, valid = [], []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        board = chess.Board(row["fen"])
+        idx = feature_indices(board)
+        target = blended_target(row, board, wdl_lambda)
+        tags = set(row.get("strata", []))
+        weight = 1.0
+        if "closed_pawn_middlegame" in tags: weight *= 1.35
+        if "dynamic_king_attack" in tags: weight *= 1.35
+        if "complex_endgame" in tags: weight *= 1.20
+        item = (idx, target, weight)
+        (valid if row.get("split") == "validation" else train).append(item)
+    if len(train) < 32 or len(valid) < 8:
+        raise ValueError(f"Need >=32 train and >=8 validation positions; got {len(train)}/{len(valid)}")
+    def arrays(rows):
+        return (np.stack([x[0] for x in rows]),
+                np.asarray([x[1] for x in rows], dtype=np.float32),
+                np.asarray([x[2] for x in rows], dtype=np.float32))
+    return arrays(train), arrays(valid)
+
+
+def forward(indices, params):
+    fb, fw, hb, hw, fwout, outbias = params
+    batch = len(indices)
+    accs = []
+    for view in range(2):
+        acc = np.broadcast_to(fb, (batch, ACC)).copy()
+        for slot in range(PIECES):
+            ids = indices[:, view, slot]
+            mask = ids >= 0
+            if np.any(mask):
+                acc[mask] += fw[ids[mask]]
+        accs.append(np.clip(acc, 0, 127))
+    x = np.concatenate(accs, axis=1)
+    z = (x @ hw + hb) / 64.0
+    h = np.clip(np.maximum(z, 0.0), 0, 127)
+    pred = (h @ fwout) / 256.0 + outbias
+    return pred, (x, z, h)
+
+
+def train(train_data, valid_data, epochs, seed, batch_size):
     rng = np.random.default_rng(seed)
-    w1 = rng.normal(0, 0.025, (INPUTS, HIDDEN)).astype(np.float32)
-    b1 = np.zeros(HIDDEN, dtype=np.float32)
-    w2 = rng.normal(0, 0.02, HIDDEN).astype(np.float32)
-    b2 = np.float32(y.mean())
-    # Normalize targets to keep stable gradients, then restore centipawns.
-    scale = max(100.0, float(np.std(y)))
-    target = (y - b2) / scale
-    lr = 0.008
+    (x, y, sw), (vx, vy, vsw) = train_data, valid_data
+    y_norm, vy_norm = y / 400.0, vy / 400.0
+    fb = np.full(ACC, 10.0, dtype=np.float32)
+    fw = rng.normal(0.0, 0.25, (FEATURES, ACC)).astype(np.float32)
+    hb = np.zeros(HIDDEN, dtype=np.float32)
+    hw = rng.normal(0.0, 2.0, (ACC * 2, HIDDEN)).astype(np.float32)
+    fwout = rng.normal(0.0, 2.0, HIDDEN).astype(np.float32)
+    outbias = np.float32(np.average(y_norm, weights=sw))
+
+    # Sparse-row Adam for the 7680x256 feature table; dense Adam for the small
+    # hidden/output layers. Only active feature rows are updated per minibatch.
+    m_fb, v_fb = np.zeros_like(fb), np.zeros_like(fb)
+    m_fw, v_fw = np.zeros_like(fw), np.zeros_like(fw)
+    m_hb, v_hb = np.zeros_like(hb), np.zeros_like(hb)
+    m_hw, v_hw = np.zeros_like(hw), np.zeros_like(hw)
+    m_out, v_out = np.zeros_like(fwout), np.zeros_like(fwout)
+    m_bias = np.float32(0.0); v_bias = np.float32(0.0)
+    step = 0
+    beta1, beta2, eps = 0.9, 0.999, 1e-8
+
+    def adam(param, m, v, grad, lr, t):
+        m *= beta1
+        m += (1.0 - beta1) * grad
+        v *= beta2
+        v += (1.0 - beta2) * grad * grad
+        mh = m / (1.0 - beta1 ** t)
+        vh = v / (1.0 - beta2 ** t)
+        param -= lr * mh / (np.sqrt(vh) + eps)
+
     for epoch in range(epochs):
         order = rng.permutation(len(x))
         losses = []
-        for start in range(0, len(x), 128):
-            ids = order[start:start + 128]
-            xb, yb = x[ids], target[ids]
-            wb = sample_weights[ids]
-            wb = wb / max(1e-6, float(np.mean(wb)))
-            z = xb @ w1 + b1
-            h = np.maximum(z, 0.0)
-            pred = h @ w2
+        for start in range(0, len(order), batch_size):
+            ids = order[start:start + batch_size]
+            xb, yb, wb = x[ids], y_norm[ids], sw[ids]
+            wb = wb / max(1e-6, float(wb.mean()))
+            pred, (features, z, h) = forward(xb, (fb, fw, hb, hw, fwout, outbias))
             err = pred - yb
-            loss = float(np.sum(wb * err * err) / np.sum(wb))
-            losses.append(loss)
-            grad = (2.0 / np.sum(wb)) * wb * err
-            gw2 = h.T @ grad
-            gb2 = grad.sum()
-            gh = grad[:, None] * w2[None, :]
-            gz = gh * (z > 0)
-            gw1 = xb.T @ gz
-            gb1 = gz.sum(axis=0)
-            w2 -= lr * gw2
-            b2n = gb2
-            w1 -= lr * gw1
-            b1 -= lr * gb1
-            # The output bias is kept in centipawns below; train only the
-            # normalized network's residual bias as a scalar correction.
-            b2 -= lr * scale * float(b2n) * 0.0
-        print(f"epoch {epoch + 1}/{epochs} mse={np.mean(losses):.5f}", flush=True)
-    # Restore centipawn scale in the output layer.
-    w2 *= scale
-    output_bias = int(round(float(np.mean(y) - np.mean(np.maximum(x @ w1 + b1, 0) @ w2))))
-    return w1, b1, w2, output_bias
+            losses.append(float(np.sum(wb * err * err) / np.sum(wb)))
+            d = (2.0 / np.sum(wb)) * wb * err
+            g_out = float(d.sum())
+            g_fwout = (h.T @ d) / 256.0
+            g_h = d[:, None] * fwout[None, :] / 256.0
+            g_z = g_h * ((z > 0.0) & (z < 127.0)) / 64.0
+            g_hw = features.T @ g_z
+            g_hb = g_z.sum(axis=0)
+            g_features = g_z @ hw.T
+            g_acc = g_features[:, :ACC] + g_features[:, ACC:]
 
+            active = xb[xb >= 0]
+            unique = np.unique(active)
+            if unique.size:
+                lookup = {int(v): i for i, v in enumerate(unique)}
+                g_rows = np.zeros((len(unique), ACC), dtype=np.float32)
+                for view in range(2):
+                    for slot in range(PIECES):
+                        fids = xb[:, view, slot]
+                        mask = fids >= 0
+                        if np.any(mask):
+                            row_ids = np.fromiter((lookup[int(v)] for v in fids[mask]),
+                                                  dtype=np.int32, count=int(mask.sum()))
+                            np.add.at(g_rows, row_ids, g_acc[mask])
+                m_fw[unique] = beta1 * m_fw[unique] + (1-beta1) * g_rows
+                v_fw[unique] = beta2 * v_fw[unique] + (1-beta2) * g_rows * g_rows
+            step += 1
+            mhat = m_fw[unique] / (1-beta1**step) if unique.size else None
+            vhat = v_fw[unique] / (1-beta2**step) if unique.size else None
+            if unique.size:
+                fw[unique] -= 0.02 * mhat / (np.sqrt(vhat) + eps)
+            adam(fb, m_fb, v_fb, g_acc.sum(axis=0), 0.02, step)
+            adam(hw, m_hw, v_hw, g_hw, 0.003, step)
+            adam(hb, m_hb, v_hb, g_hb, 0.003, step)
+            adam(fwout, m_out, v_out, g_fwout, 0.01, step)
+            mb = beta1 * m_bias + (1-beta1) * g_out
+            vb = beta2 * v_bias + (1-beta2) * g_out * g_out
+            m_bias, v_bias = np.float32(mb), np.float32(vb)
+            outbias -= np.float32(0.01 * (m_bias/(1-beta1**step)) /
+                                  (math.sqrt(float(v_bias/(1-beta2**step))) + eps))
+            np.clip(fw, -16, 16, out=fw)
+            np.clip(fb, -128, 127, out=fb)
+            np.clip(hw, -127, 127, out=hw)
+            np.clip(fwout, -80, 80, out=fwout)
+        pred, _ = forward(vx, (fb, fw, hb, hw, fwout, outbias))
+        val_mse = float(np.average((pred * 400.0 - vy) ** 2, weights=vsw))
+        print(f"epoch {epoch+1}/{epochs} train_mse={np.mean(losses)*160000:.1f} validation_mse={val_mse:.1f}", flush=True)
+    return fb, fw, hb, hw, fwout, float(outbias * 400.0)
 
-def save_network(path, params):
-    w1, b1, w2, output_bias = params
-    # Runtime uses 8-bit clipped ReLU activations and fixed-point weights.
-    q_w1 = np.clip(np.rint(w1 * 256), -32768, 32767).astype("<i2")
-    q_b1 = np.clip(np.rint(b1), -128, 127).astype("<i2")
-    q_w2 = np.clip(np.rint(w2 * 256), -32768, 32767).astype("<i2")
-    with open(path, "wb") as f:
-        f.write(b"SBNNUE1\0")
-        f.write(struct.pack("<IIi", INPUTS, HIDDEN, output_bias))
-        f.write(q_b1.tobytes())
-        f.write(q_w1.tobytes(order="C"))
-        f.write(q_w2.tobytes())
+def export_network(path, params):
+    fb, fw, hb, hw, fwout, outbias = params
+    q_fb = np.clip(np.rint(fb), -32768, 32767).astype("<i2")
+    q_fw = np.clip(np.rint(fw), -32768, 32767).astype("<i2")
+    q_hb = np.clip(np.rint(hb), -2147483648, 2147483647).astype("<i4")
+    q_hw = np.clip(np.rint(hw), -128, 127).astype("i1")
+    q_final = np.clip(np.rint(fwout * 400.0), -32768, 32767).astype("<i2")
+    output_bias = int(np.clip(round(outbias), -2147483648, 2147483647))
+    final_bias = 0
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as f:
+        f.write(b"SBNNUE2\0")
+        f.write(struct.pack("<IIIIi", FEATURES, ACC, HIDDEN, 1, output_bias))
+        f.write(q_fb.tobytes())
+        f.write(q_fw.tobytes(order="C"))
+        f.write(q_hb.tobytes())
+        f.write(q_hw.tobytes(order="C"))
+        f.write(struct.pack("<i", final_bias))
+        f.write(q_final.tobytes())
+    expected = 8 + 20 + ACC*2 + FEATURES*ACC*2 + HIDDEN*4 + ACC*2*HIDDEN + 4 + HIDDEN*2
+    if path.stat().st_size != expected:
+        raise RuntimeError(f"SBNNUE2 size mismatch: {path.stat().st_size} != {expected}")
+    print(f"Exported SBNNUE2: {path} ({path.stat().st_size:,} bytes)", flush=True)
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("pgn")
-    ap.add_argument("--output", default="shadowbot.nnue")
-    ap.add_argument("--depth", type=int, default=8)
-    ap.add_argument("--positions", type=int, default=20000)
-    ap.add_argument("--epochs", type=int, default=30)
+    ap.add_argument("--dataset", required=True)
+    ap.add_argument("--output", default="training/artifacts/shadowbot-sbnnue2.nnue")
+    ap.add_argument("--epochs", type=int, default=20)
+    ap.add_argument("--batch-size", type=int, default=128)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--wdl-lambda", type=float, default=0.25)
     args = ap.parse_args()
-    engines = open_teachers()
-    try:
-        x, y, sample_weights = collect(args.pgn, engines, args.depth, args.positions)
-        print(f"Collected {len(x)} balanced positions from all three teachers.", flush=True)
-        params = train(x, y, sample_weights, args.epochs, args.seed)
-        save_network(args.output, params)
-        print(f"Saved trained NNUE: {args.output}", flush=True)
-    finally:
-        for _, _, engine in engines:
-            engine.quit()
+    if not 0.0 <= args.wdl_lambda <= 1.0: ap.error("--wdl-lambda must be in [0,1]")
+    train_data, valid_data = load_rows(args.dataset, args.wdl_lambda)
+    print(f"Loaded stratified dataset: train={len(train_data[0])}, validation={len(valid_data[0])}", flush=True)
+    params = train(train_data, valid_data, args.epochs, args.seed, args.batch_size)
+    export_network(args.output, params)
 
 
 if __name__ == "__main__":
