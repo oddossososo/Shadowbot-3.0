@@ -37,6 +37,12 @@ public:
         mask_ = count - 1;
         generation_.store(0, std::memory_order_relaxed);
     }
+    void clear() noexcept {
+        for (std::size_t i = 0; i < count_; ++i) {
+            slots_[i].data.store(0, std::memory_order_seq_cst);
+            slots_[i].key_xor_data.store(0, std::memory_order_seq_cst);
+        }
+    }
     std::size_t size() const noexcept { return count_; }
     void new_generation() noexcept {
         generation_.fetch_add(1, std::memory_order_relaxed);

@@ -1195,10 +1195,10 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
     int singular_extension = 0;
     if (excluded_move == sb::Move::NO_MOVE && tt_hit &&
         tt_move != sb::Move::NO_MOVE && depth >= 8 &&
-        entry->depth >= depth - 3 &&
-        (entry->flag == TT_BETA || entry->flag == TT_EXACT) &&
-        !in_check && std::abs(score_from_tt(entry->score, ply)) < MATE - MAX_PLY) {
-        const int tt_score = score_from_tt(entry->score, ply);
+        entry.depth >= depth - 3 &&
+        (entry.flag == TT_BETA || entry.flag == TT_EXACT) &&
+        !in_check && std::abs(score_from_tt(entry.score, ply)) < MATE - MAX_PLY) {
+        const int tt_score = score_from_tt(entry.score, ply);
         const int singular_beta = tt_score - 2 * depth;
         const int verification = search(b, depth / 2, singular_beta - 1,
                                         singular_beta, ply, false, tt_move);
@@ -1847,7 +1847,7 @@ int main() {
             shadowbot::board = [](){ sb::Position p; p.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"); return p; }();
             shadowbot::hash_history.clear();
             shadowbot::hash_history.push_back(shadowbot::board.hash());
-            std::fill(shadowbot::transposition_table.begin(), shadowbot::transposition_table.end(), shadowbot::TTEntry{});
+            shadowbot::transposition_table.clear();
             shadowbot::killer_moves = {};
             shadowbot::counter_moves = {};
             shadowbot::history_scores = {};
