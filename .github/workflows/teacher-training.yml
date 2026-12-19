@@ -105,7 +105,7 @@ jobs:
             if curl --fail --silent --show-error --location --retry 2 --retry-delay 2 \
               --user-agent "Shadowbot-3.0-teacher-training (+https://github.com/oddossososo/Shadowbot-3.0)" \
               --header "Accept: application/x-chess-pgn" \
-              "https://lichess.org/api/games/user/${LICHESS_USER}?max=100&rated=true&moves=true&tags=true&clocks=false&evals=false" \
+              "https://lichess.org/api/games/user/${LICHESS_USER}?max=100&moves=true&tags=true&clocks=false&evals=false" \
               --output teacher-games-new.pgn; then
               echo "Lichess API game export succeeded."
             else
@@ -115,7 +115,7 @@ jobs:
               if curl --fail --silent --show-error --location --retry 2 --retry-delay 2 \
                 --user-agent "Shadowbot-3.0-teacher-training (+https://github.com/oddossososo/Shadowbot-3.0)" \
                 --header "Accept: application/x-chess-pgn" \
-                "https://lichess.org/games/export/${LICHESS_USER}?rated=1&clocks=false&evals=false" \
+                "https://lichess.org/games/export/${LICHESS_USER}?clocks=false&evals=false" \
                 --output teacher-games-new.pgn; then
                 echo "Lichess public PGN export fallback succeeded."
               else
