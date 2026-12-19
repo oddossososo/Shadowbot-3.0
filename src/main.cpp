@@ -949,7 +949,8 @@ int quiescence(sb::Position& b, int alpha, int beta, int ply) {
     return alpha;
 }
 
-int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_node) {
+int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_node,
+           sb::Move excluded_move = sb::Move::NO_MOVE) {
     ++nodes;
     if (time_up()) return evaluate(b);
     if (b.halfMoveClock() >= 100 || sb::insufficient_material(b) || is_repetition(b)) return draw_score(b);
@@ -971,7 +972,7 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
     sb::Move tt_move{};
     if (tt_hit) {
         tt_move = entry->best_move;
-        if (!pv_node && entry->depth >= depth) {
+        if (excluded_move == sb::Move::NO_MOVE && !pv_node && entry->depth >= depth) {
             const int tt_score = score_from_tt(entry->score, ply);
             if (entry->flag == TT_EXACT ||
                 (entry->flag == TT_ALPHA && tt_score <= alpha) ||
@@ -1014,9 +1015,10 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
                 piece.type() == sb::PieceType::KING) continue;
             non_pawn_material += VALUES[static_cast<int>(piece.type())];
         }
-        if (non_pawn_material > 0) {
-            // R=2 normally, R=3 in deeper nodes. Do not null-prune pawn-only
-            // endings; they are especially vulnerable to zugzwang.
+        // Require meaningful non-pawn material: a lone minor piece can still
+        // produce zugzwang, especially when pawns are locked. Keep NMP out of
+        // those endings instead of treating every non-pawn piece as sufficient.
+        if (non_pawn_material >= 2 * VALUES[2]) {
             const int reduction = std::min(5, 2 + depth / 4);
             b.make_null_move();
             const int null_score = -search(b, depth - 1 - reduction,
@@ -1026,7 +1028,7 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
             if (null_score >= beta) {
                 // A null fail-high is only a lower bound. Return beta rather than
                 // a speculative mate score, and verify deeper cutoffs.
-                if (depth < 6) return beta;
+                if (depth < 4) return beta;
                 const int verify = search(b, depth - 1 - reduction,
                                           beta - 1, beta, ply, false);
                 if (stopped) return 0;
@@ -1110,6 +1112,28 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
     sb::generate_legal(b, moves);
     if (moves.empty()) return in_check ? -MATE + ply : draw_score(b);
 
+    // Singular extension: verify that a sufficiently deep TT move is clearly
+    // better than every alternative by searching the same node with that move
+    // excluded. Exclusion searches neither consume nor overwrite this node's TT
+    // bound, preventing the candidate from proving itself via its own hash hit.
+    int singular_extension = 0;
+    if (excluded_move == sb::Move::NO_MOVE && tt_hit &&
+        tt_move != sb::Move::NO_MOVE && depth >= 8 &&
+        entry->depth >= depth - 3 &&
+        (entry->flag == TT_BETA || entry->flag == TT_EXACT) &&
+        !in_check && std::abs(score_from_tt(entry->score, ply)) < MATE - MAX_PLY) {
+        const int tt_score = score_from_tt(entry->score, ply);
+        const int singular_beta = tt_score - 2 * depth;
+        const int verification = search(b, depth / 2, singular_beta - 1,
+                                        singular_beta, ply, false, tt_move);
+        if (stopped) return 0;
+        if (verification < singular_beta) {
+            singular_extension = 1;
+            if (verification < singular_beta - 2 * depth)
+                singular_extension = 2;
+        }
+    }
+
     // Order lazily inside the loop: if alpha-beta cuts off early, the
     // unsearched tail is never sorted.
     int best_score = -INF;
@@ -1128,6 +1152,7 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
         order_next_move(moves, move_index, b, ply, tt_move, tt_hit,
                         cached_move_scores, move_score_ready);
         const sb::Move move = moves[move_index];
+        if (move == excluded_move) continue;
         const bool quiet = !b.is_capture(move) && !is_promotion(move);
 
         // Late-move pruning: after good moves have been searched, skip a few
@@ -1219,9 +1244,9 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
         // two checks at nearly every node caused a large tree expansion and
         // reduced completed-depth efficiency. Retain selective recapture and
         // passed-pawn extensions, which are already bounded by move ordering.
-        const int extension =
-            ((recapture && depth >= 3 && move_count < 4) ||
-             passed_pawn_push) ? 1 : 0;
+        const int extension = singular_extension +
+            (((recapture && depth >= 3 && move_count < 4) ||
+              passed_pawn_push) ? 1 : 0);
         const int child_depth = depth - 1 + extension;
         if (move_count == 0) {
             score = -search(b, child_depth, -beta, -alpha, ply + 1, pv_node);
@@ -1297,9 +1322,11 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
         }
     }
 
-    const std::uint8_t bound = best_score <= alpha_original ? TT_ALPHA :
-                               best_score >= beta ? TT_BETA : TT_EXACT;
-    tt_store(key, depth, best_score, ply, bound, best_move);
+    if (excluded_move == sb::Move::NO_MOVE) {
+        const std::uint8_t bound = best_score <= alpha_original ? TT_ALPHA :
+                                   best_score >= beta ? TT_BETA : TT_EXACT;
+        tt_store(key, depth, best_score, ply, bound, best_move);
+    }
     return best_score;
 }
 
