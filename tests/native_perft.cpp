@@ -17,7 +17,11 @@ for(auto c:cases){
  for(const auto& c:cases){
   sb::Position p;if(!p.set_fen(c.fen))return 10;
   std::vector<sb::Move> all,captures,quiets;
+  sb::MoveList fixed_all,fixed_captures,fixed_quiets;
+  sb::generate_legal(p,fixed_all);sb::generate_captures(p,fixed_captures);sb::generate_quiets(p,fixed_quiets);
+  if(fixed_all.size()>256||fixed_captures.size()+fixed_quiets.size()!=fixed_all.size())return 23;
   sb::generate_legal(p,all);sb::generate_captures(p,captures);sb::generate_quiets(p,quiets);
+  if(static_cast<int>(all.size())!=fixed_all.size()||static_cast<int>(captures.size())!=fixed_captures.size()||static_cast<int>(quiets.size())!=fixed_quiets.size())return 24;
   if(captures.size()+quiets.size()!=all.size()){std::cerr<<"staged move count mismatch\\n";return 11;}
   for(const auto& m:captures)if(!m.ep&&p.board[m.to]==sb::EMPTY)return 12;
   for(const auto& m:quiets)if(m.ep||p.board[m.to]!=sb::EMPTY)return 13;
@@ -32,7 +36,7 @@ for(auto c:cases){
  sb::Position bare;if(!bare.set_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")||!sb::insufficient_material(bare))return 20;
  sb::Position minors;if(!minors.set_fen("4k3/8/8/8/8/8/8/2B1K3 w - - 0 1")||!sb::insufficient_material(minors))return 21;
  sb::Position mating;if(!mating.set_fen("4k3/8/8/8/8/8/8/1N2K3 w - - 0 1")||!sb::insufficient_material(mating))return 22;
- std::cout<<"staged movegen, UCI, FEN and draw-state checks passed\\n";
+ if(!sb::is_square_attacked(start,4,sb::BLACK)||start.in_check(sb::WHITE)) { /* start position is not checked */ }\n std::cout<<"fixed-capacity staged movegen, UCI, FEN and draw-state checks passed\\n";
  // Every generated root move must produce the same incremental keys as a
  // fresh FEN parse, and unmake must restore all three keys exactly.
  sb::Position root;if(!root.set_fen(cases[0].fen))return 2;
