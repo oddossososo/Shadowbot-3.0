@@ -154,6 +154,46 @@ thread_local std::array<std::array<std::int16_t, CONTINUATION_HISTORY_SIZE>, 2> 
 thread_local std::array<std::array<std::int16_t, CONTINUATION_HISTORY_SIZE>, 2> continuation_history_2{};
 thread_local std::array<std::array<std::array<std::array<std::int16_t, 64>, 6>, 6>, 2> capture_history{};
 thread_local std::array<sb::Move, MAX_PLY> previous_moves{};
+// Pawn-structure cache: direct-mapped, thread-local and collision-checked.
+constexpr std::size_t PAWN_CACHE_SIZE = 1u << 14;
+struct PawnCacheEntry { std::uint64_t key = 0; std::int16_t score = 0; bool valid = false; };
+thread_local std::array<PawnCacheEntry, PAWN_CACHE_SIZE> pawn_structure_cache{};
+thread_local std::array<std::uint64_t, PAWN_CACHE_SIZE> correction_keys{};
+thread_local std::array<std::int16_t, PAWN_CACHE_SIZE> correction_values{};
+thread_local std::array<bool, PAWN_CACHE_SIZE> correction_valid{};
+
+inline std::uint64_t pawn_hash(const sb::Position& b) {
+    std::uint64_t x = b.pieces(sb::PieceType::PAWN, sb::Color::WHITE) ^
+        (b.pieces(sb::PieceType::PAWN, sb::Color::BLACK) * 0x9e3779b97f4a7c15ULL);
+    x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ULL;
+    x ^= x >> 27; x *= 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+
+inline int correction_for(const sb::Position& b) {
+    const auto key = pawn_hash(b) ^ (b.sideToMove() == sb::Color::WHITE
+        ? 0x243f6a8885a308d3ULL : 0x13198a2e03707344ULL);
+    const auto index = static_cast<std::size_t>(key) & (PAWN_CACHE_SIZE - 1);
+    return correction_valid[index] && correction_keys[index] == key
+        ? correction_values[index] : 0;
+}
+
+inline void update_correction(const sb::Position& b, int residual, int depth) {
+    const auto key = pawn_hash(b) ^ (b.sideToMove() == sb::Color::WHITE
+        ? 0x243f6a8885a308d3ULL : 0x13198a2e03707344ULL);
+    const auto index = static_cast<std::size_t>(key) & (PAWN_CACHE_SIZE - 1);
+    if (!correction_valid[index] || correction_keys[index] != key) {
+        correction_keys[index] = key;
+        correction_values[index] = 0;
+        correction_valid[index] = true;
+    }
+    const int bonus = std::clamp(residual * std::min(depth, 8) / 16, -64, 64);
+    const int current = correction_values[index];
+    correction_values[index] = static_cast<std::int16_t>(
+        std::clamp(current + bonus - current * std::abs(bonus) / 1024, -1024, 1024));
+}
+
+
 
 // Precompute late-move reductions once. This avoids repeated floating-point
 // logarithms inside the hottest part of the search tree.
@@ -780,72 +820,83 @@ int evaluate(const sb::Position& b) {
         }
     }
 
-    // Pawn structure: doubled, isolated and passed pawns.
-    for (int side = 0; side < 2; ++side) {
-        const int sign = side == 0 ? 1 : -1;
-        for (int file = 0; file < 8; ++file) {
-            if (pawn_files[side][file] > 1)
-                pawn_structure_score -= sign * 12 * (pawn_files[side][file] - 1);
-        }
-        for (int i = 0; i < 64; ++i) {
-            const sb::PieceView p = b.at(sb::Square(i));
-            if (p == sb::EMPTY || static_cast<int>(p.type()) != 0)
-                continue;
-            if ((p.color() == sb::Color::WHITE ? 0 : 1) != side) continue;
-            const int file = i % 8, rank = i / 8;
-            const int rr = side == 0 ? rank : 7 - rank;
-            const bool left_neighbor = file > 0 && pawn_files[side][file - 1] > 0;
-            const bool right_neighbor = file < 7 && pawn_files[side][file + 1] > 0;
-            if (!left_neighbor && !right_neighbor) pawn_structure_score -= sign * 10;
-
-            bool passed = true;
-            for (int enemy_file = std::max(0, file - 1);
-                 enemy_file <= std::min(7, file + 1) && passed; ++enemy_file) {
-                for (int enemy_rank = 0; enemy_rank < 8; ++enemy_rank) {
-                    const sb::PieceView enemy = b.at(sb::Square(enemy_file + enemy_rank * 8));
-                    if (enemy != sb::EMPTY &&
-                        static_cast<int>(enemy.type()) == 0 &&
-                        (enemy.color() == sb::Color::WHITE ? 0 : 1) != side) {
-                        const int enemy_rr = side == 0 ? enemy_rank : 7 - enemy_rank;
-                        if (enemy_rr > rr) { passed = false; break; }
+    // Cache the expensive pawn-only term by the two pawn bitboards.
+    const std::uint64_t pkey = pawn_hash(b);
+    const std::size_t pindex = static_cast<std::size_t>(pkey) & (PAWN_CACHE_SIZE - 1);
+    const PawnCacheEntry& cached_pawns = pawn_structure_cache[pindex];
+    if (cached_pawns.valid && cached_pawns.key == pkey) {
+        pawn_structure_score = cached_pawns.score;
+    } else {
+        for (int side = 0; side < 2; ++side) {
+            const int sign = side == 0 ? 1 : -1;
+            for (int file = 0; file < 8; ++file) {
+                if (pawn_files[side][file] > 1)
+                    pawn_structure_score -= sign * 12 * (pawn_files[side][file] - 1);
+            }
+            for (int i = 0; i < 64; ++i) {
+                const sb::PieceView p = b.at(sb::Square(i));
+                if (p == sb::EMPTY || static_cast<int>(p.type()) != 0)
+                    continue;
+                if ((p.color() == sb::Color::WHITE ? 0 : 1) != side) continue;
+                const int file = i % 8, rank = i / 8;
+                const int rr = side == 0 ? rank : 7 - rank;
+                const bool left_neighbor = file > 0 && pawn_files[side][file - 1] > 0;
+                const bool right_neighbor = file < 7 && pawn_files[side][file + 1] > 0;
+                if (!left_neighbor && !right_neighbor) pawn_structure_score -= sign * 10;
+    
+                bool passed = true;
+                for (int enemy_file = std::max(0, file - 1);
+                     enemy_file <= std::min(7, file + 1) && passed; ++enemy_file) {
+                    for (int enemy_rank = 0; enemy_rank < 8; ++enemy_rank) {
+                        const sb::PieceView enemy = b.at(sb::Square(enemy_file + enemy_rank * 8));
+                        if (enemy != sb::EMPTY &&
+                            static_cast<int>(enemy.type()) == 0 &&
+                            (enemy.color() == sb::Color::WHITE ? 0 : 1) != side) {
+                            const int enemy_rr = side == 0 ? enemy_rank : 7 - enemy_rank;
+                            if (enemy_rr > rr) { passed = false; break; }
+                        }
                     }
                 }
-            }
-            if (passed) {
-                // UPDATED: Passed pawns gain extra value when supported or
-                // connected, while a physically blocked passer is discounted.
-                int passer_bonus = 12 + rr * rr * 3;
-                const sb::Color own = side == 0 ? sb::Color::WHITE : sb::Color::BLACK;
-                const sb::Color enemy = ~own;
-                const sb::Square pawn_square(i);
-                const bool protected_pawn =
-                    !((sb::attacks::pawn(~own, pawn_square) &
-                      b.pieces(sb::PieceType::PAWN, own)))!=0;
-                if (protected_pawn) passer_bonus += 10;
-                bool connected = false;
-                for (int df = -1; df <= 1; df += 2) {
-                    const int adjacent_file = file + df;
-                    if (adjacent_file < 0 || adjacent_file > 7) continue;
-                    for (int dr = -1; dr <= 1; ++dr) {
-                        const int adjacent_rank = rank + dr;
-                        if (adjacent_rank < 0 || adjacent_rank > 7) continue;
-                        const sb::PieceView neighbor =
-                            b.at(sb::Square(adjacent_file + adjacent_rank * 8));
-                        if (neighbor != sb::EMPTY &&
-                            neighbor.type() == sb::PieceType::PAWN &&
-                            neighbor.color() == own) connected = true;
+                if (passed) {
+                    // UPDATED: Passed pawns gain extra value when supported or
+                    // connected, while a physically blocked passer is discounted.
+                    int passer_bonus = 12 + rr * rr * 3;
+                    const sb::Color own = side == 0 ? sb::Color::WHITE : sb::Color::BLACK;
+                    const sb::Color enemy = ~own;
+                    const sb::Square pawn_square(i);
+                    const bool protected_pawn =
+                        !((sb::attacks::pawn(~own, pawn_square) &
+                          b.pieces(sb::PieceType::PAWN, own)))!=0;
+                    if (protected_pawn) passer_bonus += 10;
+                    bool connected = false;
+                    for (int df = -1; df <= 1; df += 2) {
+                        const int adjacent_file = file + df;
+                        if (adjacent_file < 0 || adjacent_file > 7) continue;
+                        for (int dr = -1; dr <= 1; ++dr) {
+                            const int adjacent_rank = rank + dr;
+                            if (adjacent_rank < 0 || adjacent_rank > 7) continue;
+                            const sb::PieceView neighbor =
+                                b.at(sb::Square(adjacent_file + adjacent_rank * 8));
+                            if (neighbor != sb::EMPTY &&
+                                neighbor.type() == sb::PieceType::PAWN &&
+                                neighbor.color() == own) connected = true;
+                        }
                     }
+                    if (connected) passer_bonus += 12;
+                    const int next_rank = rank + (side == 0 ? 1 : -1);
+                    if (next_rank >= 0 && next_rank < 8) {
+                        const sb::PieceView blocker = b.at(sb::Square(file + next_rank * 8));
+                        if (blocker != sb::EMPTY && blocker.color() == enemy)
+                            passer_bonus = std::max(0, passer_bonus - 15);
+                    }
+                    pawn_structure_score += sign * passer_bonus;
                 }
-                if (connected) passer_bonus += 12;
-                const int next_rank = rank + (side == 0 ? 1 : -1);
-                if (next_rank >= 0 && next_rank < 8) {
-                    const sb::PieceView blocker = b.at(sb::Square(file + next_rank * 8));
-                    if (blocker != sb::EMPTY && blocker.color() == enemy)
-                        passer_bonus = std::max(0, passer_bonus - 15);
-                }
-                pawn_structure_score += sign * passer_bonus;
             }
         }
+    
+    
+        pawn_structure_cache[pindex] = {pkey,
+            static_cast<std::int16_t>(std::clamp(pawn_structure_score, -32768, 32767)), true};
     }
 
     // Bishop pair and rooks on open or semi-open files.
@@ -1062,7 +1113,8 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
     if (depth <= 0) return quiescence(b, alpha, beta, ply);
 
     // Static evaluation is reused by pruning and move ordering.
-    const int static_eval = evaluate(b);
+    const int raw_static_eval = evaluate(b);
+    const int static_eval = raw_static_eval + correction_for(b);
     const bool improving = ply >= 2 && static_eval_valid[ply - 2] &&
                            static_eval > static_eval_history[ply - 2];
     if (ply < MAX_PLY) {
@@ -1398,6 +1450,13 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
                 break;
             }
         }
+    }
+
+    // Correction history learns persistent evaluation bias from completed
+    // non-PV searches; keep updates small and bounded to avoid oscillation.
+    if (!stopped && !pv_node && !in_check && depth >= 3 &&
+        best_score > -MATE + MAX_PLY && best_score < MATE - MAX_PLY) {
+        update_correction(b, best_score - static_eval, depth);
     }
 
     if (excluded_move == sb::Move::NO_MOVE) {
