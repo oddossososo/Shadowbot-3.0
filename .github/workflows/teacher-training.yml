@@ -52,6 +52,16 @@ jobs:
           ref: ${{ github.ref_name }}
           fetch-depth: 0
 
+      - name: Start or refresh the live bot alongside training
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "Dispatching the separate live-bot workflow before the long training loop."
+          gh workflow run bot-start.yml --ref main
+          echo "Live-bot startup dispatched; teacher training will continue independently."
+
       - name: Install Stockfish and Python
         run: |
           sudo apt-get update
