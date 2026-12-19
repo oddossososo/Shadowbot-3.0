@@ -70,6 +70,7 @@ def load_rows(path, wdl_lambda):
         if "closed_pawn_middlegame" in tags: weight *= 1.35
         if "dynamic_king_attack" in tags: weight *= 1.35
         if "complex_endgame" in tags: weight *= 1.20
+        if "tactical" in tags: weight *= 1.25
         item = (idx, target, weight)
         (valid if row.get("split") == "validation" else train).append(item)
     if len(train) < 32 or len(valid) < 8:
