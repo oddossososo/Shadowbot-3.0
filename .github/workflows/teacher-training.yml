@@ -61,7 +61,7 @@ jobs:
 
       - name: Train for five hours and fifty minutes while live bot runs separately
         env:
-          LICHESS_USER: OfficalShadowbot
+          LICHESS_USER: OfficalShadowBot
         run: |
           set -euo pipefail
           START=$SECONDS
@@ -79,20 +79,39 @@ jobs:
               "https://lichess.org/api/games/user/${LICHESS_USER}?max=100&moves=true&tags=true&clocks=false&evals=false" \
               --output teacher-games-new.pgn; then
               mv teacher-games-new.pgn teacher-games.pgn
-            elif [[ ! -s teacher-games.pgn ]]; then
-              echo "Account export unavailable; bootstrapping from the supplied completed game."
-              curl --fail --location --retry 3 --retry-delay 2 \
-                --header "Accept: application/x-chess-pgn" \
-                "https://lichess.org/game/export/WyVSAEAC" \
-                --output teacher-games.pgn
             else
-              echo "Lichess export temporarily unavailable; retaining the last downloaded dataset."
+              STATUS=$?
+              rm -f teacher-games-new.pgn
+              echo "::error::Lichess game export failed for '${LICHESS_USER}' (curl exit ${STATUS}). Check the exact public Lichess username. No sample game will be substituted."
+              exit 1
             fi
 
-            test -s teacher-games.pgn
+            if [[ ! -s teacher-games.pgn ]]; then
+              echo "Lichess returned no completed games yet; waiting for the next poll."
+              sleep 300
+              continue
+            fi
+
             GAME_COUNT="$(grep -F -c '[Result ' teacher-games.pgn || true)"
             echo "Available completed games: $GAME_COUNT"
-            test "$GAME_COUNT" -gt 0
+            POSITION_COUNT="$(python - <<'PY'
+          import chess.pgn
+          count = 0
+          with open("teacher-games.pgn", encoding="utf-8", errors="replace") as pgn:
+              while True:
+                  game = chess.pgn.read_game(pgn)
+                  if game is None:
+                      break
+                  count += sum(1 for _ in game.mainline_moves())
+          print(count)
+          PY
+          )"
+            echo "Available mainline positions: $POSITION_COUNT"
+            if (( POSITION_COUNT < 100 )); then
+              echo "Not enough real game positions yet (need 100); waiting for more completed games."
+              sleep 300
+              continue
+            fi
             CURRENT_HASH="$(sha256sum teacher-games.pgn | cut -d' ' -f1)"
 
             if [[ "$CURRENT_HASH" != "$LAST_HASH" ]]; then
