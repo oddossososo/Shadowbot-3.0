@@ -194,14 +194,14 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                                     raise ValueError("teacher returned no centipawn score")
                                 teacher_scores[name] = {"cp": int(score), "depth": depth}
                             except Exception as exc:
-                                if name != "lc0":
+                                if name not in {"lc0", "triumviratus"}:
                                     raise
-                                print("WARNING: Lc0 analysis failed (" + str(exc) + "); trying Triumviratus 9.0 fallback.")
+                                print("WARNING: " + name + " analysis failed (" + str(exc) + ").")
                                 try: engine.quit()
                                 except Exception: pass
                                 opened.pop(name, None)
                                 active_weights.pop(name, None)
-                                if activate_triumviratus():
+                                if name == "lc0" and activate_triumviratus():
                                     active_weights["triumviratus"] = weights.get("triumviratus", 0.30)
                                 failed_optional = True
                                 break
