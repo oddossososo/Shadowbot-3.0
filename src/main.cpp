@@ -485,11 +485,10 @@ inline int move_order_score(const sb::Position& b, const sb::Move& move,
     }
     if (b.is_capture(move)) {
         int victim = 100;
-        if (move.typeOf() != sb::Move::ENPASSANT) {
-            const sb::PieceView captured = b.at(move.to);
-            if (captured != sb::EMPTY)
-                victim = VALUES[static_cast<int>(captured.type())];
-        }
+        const sb::PieceView captured = move.typeOf() == sb::Move::ENPASSANT
+            ? sb::PieceView(sb::EMPTY) : b.at(move.to);
+        if (captured != sb::EMPTY)
+            victim = VALUES[static_cast<int>(captured.type())];
         const sb::PieceView attacker = b.at(move.from);
         const int attacker_value = attacker == sb::EMPTY
             ? 100 : VALUES[static_cast<int>(attacker.type())];
