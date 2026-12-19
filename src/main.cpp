@@ -115,12 +115,12 @@ TbPosition to_tb_position(const sb::Position& b, bool apply_rule50) {
 }
 bool syzygy_can_probe(const sb::Position& b) {
  if(!syzygy_initialized||syzygy_probe_limit<=0||TB_LARGEST==0) return false;
- if(b.castling.hashIndex()!=0) return false;
+ if(b.castling!=0) return false;
  const unsigned count=__builtin_popcountll(b.occ()); return count<=static_cast<unsigned>(syzygy_probe_limit)&&count<=TB_LARGEST;
 }
 bool probe_syzygy_wdl(const sb::Position& b,int depth,int ply,int& score) {
  if(!syzygy_can_probe(b)||depth<syzygy_probe_depth) return false;
- if(b.halfMoveClock()!=0||b.castlingRights().hashIndex()!=0) return false;
+ if(b.halfmove!=0||b.castling!=0) return false;
  const auto p=to_tb_position(b,false);
  const unsigned r=tb_probe_wdl(p.white,p.black,p.kings,p.queens,p.rooks,p.bishops,p.knights,p.pawns,0,p.castling,p.ep,p.turn);
  if(r==TB_RESULT_FAILED) return false;
@@ -154,12 +154,32 @@ void set_syzygy_path(const std::string& path) {
 }
 
 enum : std::uint8_t { TT_EXACT = 0, TT_ALPHA = 1, TT_BETA = 2 };
+struct PackedMove {
+    std::uint32_t value = 0;
+    PackedMove() = default;
+    PackedMove(const sb::Move& m) { *this = m; }
+    PackedMove& operator=(const sb::Move& m) {
+        if (m.from < 0 || m.to < 0) { value = 0; return *this; }
+        value = 0x80000000u | (static_cast<std::uint32_t>(m.from) & 63u) |
+                ((static_cast<std::uint32_t>(m.to) & 63u) << 6) |
+                ((static_cast<std::uint32_t>(m.promotion) & 7u) << 12) |
+                (static_cast<std::uint32_t>(m.ep) << 15) |
+                (static_cast<std::uint32_t>(m.castle) << 16);
+        return *this;
+    }
+    operator sb::Move() const {
+        if (!(value & 0x80000000u)) return sb::Move::NO_MOVE;
+        return {static_cast<int>(value & 63u), static_cast<int>((value >> 6) & 63u),
+                static_cast<sb::PieceType>((value >> 12) & 7u),
+                ((value >> 15) & 1u) != 0, ((value >> 16) & 1u) != 0};
+    }
+};
 struct TTEntry {
     std::uint64_t key = 0;
     std::int16_t score = 0;
     std::uint8_t depth = 0;
     std::uint8_t flag = TT_EXACT;
-    sb::Move best_move{};
+    PackedMove best_move{};
 };
 static_assert(sizeof(TTEntry) == 16, "TT entry must remain compact");
 std::vector<TTEntry> transposition_table;
@@ -364,7 +384,7 @@ std::uint64_t polyglot_hash(const sb::Position& b) {
         key^=POLYGLOT_RANDOM[64*(type*2+color)+sq];
     }
     const auto rights=b.castlingRights();
-    using Side=sb::Position::CastlingRights::Side;
+    using Side=int;
     if(rights.has(sb::Color::WHITE,0)) key^=POLYGLOT_RANDOM[768];
     if(rights.has(sb::Color::WHITE,1)) key^=POLYGLOT_RANDOM[769];
     if(rights.has(sb::Color::BLACK,0)) key^=POLYGLOT_RANDOM[770];
@@ -1339,7 +1359,7 @@ void run_perft(const std::string& command) {
     }
     sb::Position copy = board;
     const auto start = std::chrono::steady_clock::now();
-    const std::uint64_t count = perft(copy, depth);
+    const std::uint64_t count = shadowbot::perft(copy, depth);
     const auto elapsed = std::max<std::int64_t>(1,
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - start).count());
