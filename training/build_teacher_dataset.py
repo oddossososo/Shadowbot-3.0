@@ -119,7 +119,7 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
             return False
 
     rows_by_fen = {}
-    strata_counts = {"complex_endgame": 0, "closed_pawn_middlegame": 0, "dynamic_king_attack": 0}
+    strata_counts = {"complex_endgame": 0, "closed_pawn_middlegame": 0, "dynamic_king_attack": 0, "tactical": 0}
     skipped_tactical = skipped_strata = skipped_blowout = 0
     games_seen = 0
     try:
@@ -173,11 +173,14 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                 for ply, move in enumerate(game.mainline_moves()):
                     if len(rows_by_fen) >= max_positions:
                         break
-                    if not board.is_valid() or board.is_game_over() or board.is_check() or board.is_capture(move) or board.gives_check(move):
-                        skipped_tactical += 1
+                    if not board.is_valid() or board.is_game_over():
                         board.push(move)
                         continue
                     tags = position_strata(board)
+                    # Keep forcing positions instead of filtering tactics out of
+                    # the NNUE corpus; teacher scores supervise these positions too.
+                    if board.is_check() or board.is_capture(move) or board.gives_check(move):
+                        tags.append("tactical")
                     if not tags:
                         skipped_strata += 1
                         board.push(move)
