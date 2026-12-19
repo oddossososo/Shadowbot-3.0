@@ -18,6 +18,7 @@ FEATURES = [
     "UseRazoring", "UseCaptureFutilityPruning", "UseHistoryPruning",
     "UseExtendedFutilityPruning", "UseMultiCutPruning",
 ]
+BASELINE_NPS = 1_900_000  # Step 1A reference, nodes per second
 POSITIONS = {
     "startpos": "position startpos",
     "middlegame": "position fen r3k2r/ppp2ppp/2n1bn2/2bpp3/8/2P1PN2/PP1NBPPP/R1BQ1RK1 w kq - 0 1",
@@ -64,7 +65,7 @@ def main():
         baseline_enabled = set(OPTIONS) - set(FEATURES)
         baseline = run(engine, position, baseline_enabled, f"{position_name}/existing-only")
         print(f"{baseline['label']}: depth={baseline['depth']} nodes={baseline['nodes']} "
-              f"nps={baseline['nps']} bestmove={baseline['bestmove']}")
+              f"nps={baseline['nps']} vs_1.9M={baseline['nps'] / BASELINE_NPS * 100:.1f}% bestmove={baseline['bestmove']}")
 
         # Isolate each feature while retaining iterative deepening for a
         # comparable fixed-time search and a completed depth result.
@@ -81,7 +82,7 @@ def main():
         delta = full["depth"] - baseline["depth"]
         pct = (full["nps"] / baseline["nps"] - 1) * 100 if baseline["nps"] else 0
         print(f"{full['label']}: depth={full['depth']} nodes={full['nodes']} "
-              f"nps={full['nps']} depth_delta={delta:+d} "
+              f"nps={full['nps']} vs_1.9M={full['nps'] / BASELINE_NPS * 100:.1f}% depth_delta={delta:+d} "
               f"nps_delta={pct:+.1f}% bestmove={full['bestmove']} "
               f"activity=[{full['activity']}]")
         if delta < 0 and pct < -5:
@@ -90,6 +91,8 @@ def main():
             print(f"IMPROVEMENT: combined features faster on {position_name}")
         else:
             print(f"NO_CLEAR_SPEED_WIN: combined features similar on {position_name}")
+        baseline_pct = (full["nps"] / BASELINE_NPS - 1) * 100
+        print(f"BASELINE_COMPARISON {position_name}: reference={BASELINE_NPS} nps={full['nps']} delta={baseline_pct:+.1f}%")
 
 if __name__ == "__main__":
     main()
