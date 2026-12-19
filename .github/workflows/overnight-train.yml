@@ -68,6 +68,7 @@ jobs:
           [[ "$SELFPLAY_GAMES" =~ ^[0-9]+$ ]] && (( SELFPLAY_GAMES >= 2 && SELFPLAY_GAMES <= 200 ))
           [[ "$SELFPLAY_DEPTH" =~ ^[0-9]+$ ]] && (( SELFPLAY_DEPTH >= 1 && SELFPLAY_DEPTH <= 20 ))
           python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m py_compile training/generate_selfplay.py training/build_teacher_dataset.py training/train_nnue.py
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release --parallel 2
           python training/generate_selfplay.py \
