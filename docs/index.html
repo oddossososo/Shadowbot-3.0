@@ -41,6 +41,7 @@ label.muted{display:inline-block;margin-top:1px;font-weight:750;color:#c0cfdd}
 .status{border-radius:13px;padding:14px 15px;background:#142333;color:#c9d8e5;font-size:13px;line-height:1.65;border:1px solid #30465a}.status.warn{border-color:#77633c;background:linear-gradient(145deg,#302919,#211f1a);color:#f0dcae}.status.ok{border-color:#39745e;background:#142b25;color:#c6f5df}
 .moves{min-height:88px;max-height:260px;overflow:auto;background:#0c1621;border:1px solid #26394b;border-radius:12px;padding:12px;color:#d9e5ee;font:13px/1.9 ui-monospace,SFMono-Regular,Consolas,monospace;scrollbar-width:thin;scrollbar-color:#40566b #0c1621}
 .move-pair{display:grid;grid-template-columns:34px 1fr 1fr;gap:8px;padding:2px 5px;border-radius:6px}.move-pair:nth-child(odd){background:#ffffff06}.move-pair span:first-child{color:#7890a5}
+.coord-rank,.coord-file{position:absolute;font-size:10px;font-weight:800;line-height:1;z-index:2;pointer-events:none;color:#243a35}.coord-rank{top:4px;left:5px}.coord-file{right:5px;bottom:4px}.sq.dark .coord-rank,.sq.dark .coord-file{color:#edf4e9}
 footer{max-width:1240px;margin:auto;padding:0 28px 32px;color:#8195a8;font-size:12px}::selection{background:#4a9d7c66;color:#fff}
 ::-webkit-scrollbar{width:9px}::-webkit-scrollbar-track{background:#101a25;border-radius:10px}::-webkit-scrollbar-thumb{background:#40566b;border:2px solid #101a25;border-radius:10px}
 @media(min-width:1100px){.panel{padding:22px}.side .panel{padding:19px}}
@@ -53,7 +54,7 @@ footer{max-width:1240px;margin:auto;padding:0 28px 32px;color:#8195a8;font-size:
 <header><div><h1>♟ Shadowbot Arena</h1><p>Play, compare and test ten Shadowbot strength profiles.</p></div><span class="tag">V1 → V10 · experimental</span></header>
 <main>
 <section class="panel">
- <div class="board-wrap"><div id="board" class="board" role="group" aria-label="Chessboard"></div><div class="coords"><span id="turn" class="turn">White to move</span><span>Tap a piece, then a square</span></div></div>
+ <div class="board-wrap"><div id="board" class="board" role="group" aria-label="Chessboard"></div><div class="coords"><span id="turn" class="turn">White to move</span><span>Drag a piece or tap a piece, then a square</span></div></div>
  <div class="actions" style="margin-top:16px"><button class="action primary" id="newGame">New game</button><button class="action" id="undo">Undo move</button><button class="action" id="flip">Flip board</button></div>
  <p class="muted" id="gameStatus" aria-live="polite">Choose a version on the right. The board is ready for a local two-player game.</p>
 </section>
@@ -61,7 +62,7 @@ footer{max-width:1240px;margin:auto;padding:0 28px 32px;color:#8195a8;font-size:
  <section class="panel"><h2 class="section-title">Choose Shadowbot version</h2><div id="versions" class="versions"></div><p id="versionInfo" class="muted"></p>
  <label for="sideChoice" class="muted">Play as</label><br><select id="sideChoice"><option value="w">White</option><option value="b">Black</option></select>
  </section>
- <section class="panel"><h2 class="section-title">Engine connection</h2><div id="engineStatus" class="status warn">The browser engine build is not published yet. The version selector is ready, but engine games are disabled until the real Shadowbot WebAssembly build is connected.</div><div class="actions" style="margin-top:12px"><button class="action primary" id="playEngine" disabled>Play selected version</button></div><p class="muted">No substitute chess engine is used. This avoids presenting a different engine as Shadowbot.</p></section>
+ <section class="panel"><h2 class="section-title">Engine connection</h2><div id="engineStatus" class="status warn">Checking for the real Shadowbot WebAssembly engine…</div><div class="actions" style="margin-top:12px"><button class="action primary" id="playEngine" disabled>Play selected version</button></div><p class="muted">No substitute chess engine is used. This avoids presenting a different engine as Shadowbot.</p></section>
  <section class="panel"><h2 class="section-title">Moves</h2><div id="moves" class="moves">No moves yet.</div></section>
 </aside>
 </main>
@@ -83,6 +84,7 @@ footer{max-width:1240px;margin:auto;padding:0 28px 32px;color:#8195a8;font-size:
  ];
  const symbols={wp:"♙",wn:"♘",wb:"♗",wr:"♖",wq:"♕",wk:"♔",bp:"♟",bn:"♞",bb:"♝",br:"♜",bq:"♛",bk:"♚"};
  let game=new Chess(),selected=null,flipped=false,version=10;
+ let engineEnabled=false,engineBusy=false,engineWorker=null,humanSide="w";
  const board=document.getElementById("board"),moves=document.getElementById("moves");
  function squareName(file,rank){return "abcdefgh"[file]+(rank+1);}
  function render(){
@@ -93,25 +95,69 @@ footer{max-width:1240px;margin:auto;padding:0 28px 32px;color:#8195a8;font-size:
    if(selected===sq)b.classList.add("selected");
    if(selected&&game.moves({square:selected,verbose:true}).some(m=>m.to===sq))b.classList.add(piece?"capture":"target");
    if(piece){const span=document.createElement("span");span.className="piece";span.textContent=symbols[piece.color+piece.type];span.style.color=piece.color==="w"?"#fff":"#17212a";span.style.webkitTextStroke=piece.color==="w"?"1px #364451":"1px #e0e7e2";b.appendChild(span);}
+   if(file===0){const rankLabel=document.createElement("span");rankLabel.className="coord-rank";rankLabel.textContent=rank+1;b.appendChild(rankLabel);}
+   if(rank===0){const fileLabel=document.createElement("span");fileLabel.className="coord-file";fileLabel.textContent="abcdefgh"[file];b.appendChild(fileLabel);}
+   b.draggable=!!piece&&piece.color===game.turn()&&(!engineEnabled||game.turn()===humanSide)&&!engineBusy;
+   b.addEventListener("dragstart",e=>{if(!b.draggable){e.preventDefault();return;}selected=sq;e.dataTransfer.setData("text/plain",sq);e.dataTransfer.effectAllowed="move";});
+   b.addEventListener("dragover",e=>e.preventDefault());
+   b.addEventListener("drop",e=>{e.preventDefault();const from=e.dataTransfer.getData("text/plain")||selected;if(from)makeMove(from,sq);});
    b.addEventListener("click",()=>tap(sq));board.appendChild(b);
   }
   document.getElementById("turn").textContent=game.turn()==="w"?"White to move":"Black to move";
   document.getElementById("gameStatus").textContent=game.isCheckmate()?"Checkmate — "+(game.turn()==="w"?"Black":"White")+" wins.":game.isDraw()?"Game drawn.":game.in_check()?"Check!":"Game in progress.";
   const hist=game.history();if(!hist.length)moves.textContent="No moves yet.";else{moves.innerHTML="";for(let i=0;i<hist.length;i+=2){const p=document.createElement("div");p.className="move-pair";for(const t of [String(i/2+1)+".",hist[i],hist[i+1]||""]){const s=document.createElement("span");s.textContent=t;p.appendChild(s);}moves.appendChild(p);}moves.scrollTop=moves.scrollHeight;}
  }
+ function makeMove(from,to){
+  if(engineBusy||(engineEnabled&&game.turn()!==humanSide))return;
+  const move=game.move({from,to,promotion:"q"});
+  if(move){selected=null;render();if(engineEnabled)maybeEngineMove();return true;}
+  const p=game.get(to);selected=p&&p.color===game.turn()?to:from;render();return false;
+ }
  function tap(sq){
-  if(selected){const move=game.move({from:selected,to:sq,promotion:"q"});if(move){selected=null;render();return;} }
+  if(engineBusy||(engineEnabled&&game.turn()!==humanSide))return;
+  if(selected&&makeMove(selected,sq))return;
   const p=game.get(sq);selected=p&&p.color===game.turn()?sq:null;render();
+ }
+ function maybeEngineMove(){
+  if(!engineEnabled||engineBusy||game.isGameOver()||game.turn()===humanSide)return;
+  const profile=profiles[version-1],fen=game.fen();
+  engineBusy=true;render();
+  const status=document.getElementById("engineStatus");
+  status.className="status";status.textContent="Shadowbot V"+version+" is thinking…";
+  const url="./engine/engine-worker.js?fen="+encodeURIComponent(fen)+"&depth="+profile.depth;
+  try{
+   engineWorker=new Worker(url);
+   engineWorker.onmessage=e=>{
+    const data=e.data||{};
+    if(data.type==="error"){finishEngine("Engine error: "+data.message,true);return;}
+    if(data.type==="bestmove"){
+     const uci=data.move||"";
+     if(!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)){finishEngine("Shadowbot returned no legal move.",true);return;}
+     const result=game.move({from:uci.slice(0,2),to:uci.slice(2,4),promotion:uci[4]||"q"});
+     if(!result){finishEngine("Safety check blocked an illegal Shadowbot move: "+uci,true);return;}
+     finishEngine("WebAssembly engine connected · Shadowbot V"+version+" moved "+result.san+".",false);
+     render();
+    }
+   };
+   engineWorker.onerror=e=>finishEngine("WebAssembly worker failed to load: "+(e.message||"unknown error"),true);
+  }catch(e){finishEngine("Could not start Shadowbot WebAssembly: "+e.message,true);}
+ }
+ function finishEngine(message,isError){
+  engineBusy=false;if(engineWorker){engineWorker.terminate();engineWorker=null;}
+  const status=document.getElementById("engineStatus");status.className="status "+(isError?"warn":"ok");status.textContent=message;
+  render();
  }
  function renderVersions(){
   const root=document.getElementById("versions");root.innerHTML="";
   profiles.forEach(p=>{const b=document.createElement("button");b.className="version";b.type="button";b.setAttribute("aria-pressed",String(version===p.id));b.innerHTML="V"+p.id+"<small>"+p.label+"</small>";b.addEventListener("click",()=>{version=p.id;renderVersions();});root.appendChild(b);});
   const p=profiles[version-1];document.getElementById("versionInfo").textContent="V"+p.id+" · "+p.note+" · target search depth "+p.depth+" · "+p.ms+" ms per move. Elo is not yet calibrated.";
  }
- document.getElementById("newGame").onclick=()=>{game=new Chess();selected=null;render();};
- document.getElementById("undo").onclick=()=>{game.undo();selected=null;render();};
+ document.getElementById("newGame").onclick=()=>{if(engineWorker)engineWorker.terminate();engineBusy=false;game=new Chess();selected=null;render();if(engineEnabled&&document.getElementById("playEngine").disabled)maybeEngineMove();};
+ document.getElementById("undo").onclick=()=>{if(engineWorker)engineWorker.terminate();engineBusy=false;game.undo();if(engineEnabled&&game.history().length)game.undo();selected=null;render();if(engineEnabled)maybeEngineMove();};
  document.getElementById("flip").onclick=()=>{flipped=!flipped;render();};
- document.getElementById("playEngine").onclick=()=>{};
+ document.getElementById("playEngine").onclick=()=>{if(!engineEnabled)return;humanSide=document.getElementById("sideChoice").value;document.getElementById("playEngine").disabled=true;document.getElementById("playEngine").textContent="Engine game active";document.getElementById("sideChoice").disabled=true;maybeEngineMove();};
+ document.getElementById("sideChoice").addEventListener("change",e=>{humanSide=e.target.value;if(engineEnabled)maybeEngineMove();});
+ fetch("./engine/shadowbot.wasm",{method:"HEAD"}).then(r=>{if(!r.ok)throw new Error("WASM not published");engineEnabled=true;document.getElementById("engineStatus").className="status ok";document.getElementById("engineStatus").textContent="Shadowbot WebAssembly is available. Choose your side, then start an engine game.";document.getElementById("playEngine").disabled=false;}).catch(()=>{document.getElementById("engineStatus").className="status warn";document.getElementById("engineStatus").textContent="Shadowbot WebAssembly is building. Legal local chess is ready; engine play unlocks when the real C++ build is published.";});
  renderVersions();render();
 })();
 </script>
