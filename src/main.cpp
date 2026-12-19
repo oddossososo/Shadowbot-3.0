@@ -1336,18 +1336,6 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
     return best_score;
 }
 
-std::uint64_t perft(sb::Position& b, int depth) {
-    if (depth <= 0) return 1;
-    sb::MoveList moves;
-    sb::generate_legal(b, moves);
-    std::uint64_t total = 0;
-    for (const auto& move : moves) {
-        sb::StateInfo state; b.make_move(move.from,move.to,move.promotion,state,move.ep,move.castle);
-        total += shadowbot::perft(b, depth - 1);
-        b.unmake_move(state);
-    }
-    return total;
-}
 void run_perft(const std::string& command) {
     std::istringstream input(command);
     std::string token;
@@ -1359,7 +1347,7 @@ void run_perft(const std::string& command) {
     }
     sb::Position copy = board;
     const auto start = std::chrono::steady_clock::now();
-    const std::uint64_t count = shadowbot::perft(copy, depth);
+    const std::uint64_t count = sb::perft(copy, depth);
     const auto elapsed = std::max<std::int64_t>(1,
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - start).count());
