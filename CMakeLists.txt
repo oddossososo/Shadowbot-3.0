@@ -42,6 +42,10 @@ add_executable(nnue_incremental_test tests/nnue_incremental.cpp src/nnue.cpp src
 target_include_directories(nnue_incremental_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(nnue_incremental_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>)
 add_test(NAME nnue_incremental COMMAND nnue_incremental_test)
+add_executable(tt_stress_test tests/tt_stress.cpp)
+target_include_directories(tt_stress_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(tt_stress_test PRIVATE Threads::Threads)
+add_test(NAME tt_stress COMMAND tt_stress_test)
 target_include_directories(shadowbot PRIVATE ${chess_library_SOURCE_DIR}/include)
 target_link_libraries(shadowbot PRIVATE fathom)
 # Keep the default binary portable across GitHub-hosted x86_64 and ARM runners.

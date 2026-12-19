@@ -114,6 +114,7 @@ enum : std::uint8_t { TT_EXACT = 0, TT_ALPHA = 1, TT_BETA = 2 };
 struct PackedMove {
     std::uint32_t value = 0;
     PackedMove() = default;
+    explicit PackedMove(std::uint32_t raw) : value(raw) {}
     PackedMove(const sb::Move& m) { *this = m; }
     PackedMove& operator=(const sb::Move& m) {
         if (m.from < 0 || m.to < 0) { value = 0; return *this; }
