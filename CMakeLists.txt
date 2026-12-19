@@ -16,8 +16,10 @@ if(NOT fathom_POPULATED)
 endif()
 add_library(fathom STATIC ${fathom_SOURCE_DIR}/src/tbprobe.c)
 target_include_directories(fathom PUBLIC ${fathom_SOURCE_DIR}/src)
-find_package(Threads REQUIRED)
-target_link_libraries(fathom PUBLIC Threads::Threads)
+if(NOT EMSCRIPTEN)
+ find_package(Threads REQUIRED)
+ target_link_libraries(fathom PUBLIC Threads::Threads)
+endif()
 FetchContent_GetProperties(chess_library)
 if(NOT chess_library_POPULATED)
  FetchContent_Populate(chess_library)
@@ -44,7 +46,9 @@ target_compile_options(nnue_incremental_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Cla
 add_test(NAME nnue_incremental COMMAND nnue_incremental_test)
 add_executable(tt_stress_test tests/tt_stress.cpp)
 target_include_directories(tt_stress_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(tt_stress_test PRIVATE Threads::Threads)
+if(NOT EMSCRIPTEN)
+ target_link_libraries(tt_stress_test PRIVATE Threads::Threads)
+endif()
 add_test(NAME tt_stress COMMAND tt_stress_test)
 target_include_directories(shadowbot PRIVATE ${chess_library_SOURCE_DIR}/include)
 target_link_libraries(shadowbot PRIVATE fathom)
@@ -64,7 +68,7 @@ target_link_options(shadowbot PRIVATE
 )
 enable_testing()
 set(SHADOWBOT_BOOK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/book.bin")
-if(NOT EXISTS "${SHADOWBOT_BOOK_PATH}")
+if(NOT EMSCRIPTEN AND NOT EXISTS "${SHADOWBOT_BOOK_PATH}")
     file(DOWNLOAD
         "https://raw.githubusercontent.com/michaeldv/donna_opening_books/master/gm2001.bin"
         "${SHADOWBOT_BOOK_PATH}"
@@ -76,4 +80,15 @@ if(NOT EXISTS "${SHADOWBOT_BOOK_PATH}")
         message(WARNING "Could not download default Polyglot book: ${SHADOWBOT_BOOK_DOWNLOAD_STATUS}")
     endif()
 endif()
-target_compile_definitions(shadowbot PRIVATE SHADOWBOT_DEFAULT_BOOK_PATH="${SHADOWBOT_BOOK_PATH}")
+if(EMSCRIPTEN)
+    target_compile_definitions(shadowbot PRIVATE SHADOWBOT_DEFAULT_BOOK_PATH="")
+    target_link_options(shadowbot PRIVATE
+        "-sALLOW_MEMORY_GROWTH=1"
+        "-sENVIRONMENT=worker"
+        "-sEXIT_RUNTIME=1"
+        "-sSTACK_SIZE=8388608"
+    )
+    set_target_properties(shadowbot PROPERTIES SUFFIX ".js")
+else()
+    target_compile_definitions(shadowbot PRIVATE SHADOWBOT_DEFAULT_BOOK_PATH="${SHADOWBOT_BOOK_PATH}")
+endif()
