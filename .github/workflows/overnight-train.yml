@@ -1,5 +1,10 @@
 name: Overnight SBNNUE2 training
 on:
+  # Start the first automated cycle when this pipeline is installed or changed.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/overnight-train.yml"
   # Weekly overnight run; dispatch manually any time for an immediate training cycle.
   schedule:
     - cron: "30 12 * * 0"
