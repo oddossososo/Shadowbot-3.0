@@ -8,7 +8,7 @@ on:
         type: string
       lc0_weights_url:
         description: HTTPS URL to a compatible Lc0 weights file
-        required: true
+        required: false
         type: string
       teacher_weights:
         description: Consensus weights; Triumviratus is used only if Lc0 fails
