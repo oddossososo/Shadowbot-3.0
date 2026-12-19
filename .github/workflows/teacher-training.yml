@@ -74,13 +74,15 @@ jobs:
 
           while (( SECONDS - START < WINDOW )); do
             echo "Checking Lichess account: ${LICHESS_USER}"
-            if ! curl --fail --silent --show-error --location --retry 2 --retry-delay 2 \
+            if curl --fail --silent --show-error --location --retry 2 --retry-delay 2 \
               --header "User-Agent: Shadowbot-3.0-teacher-training (https://github.com/oddossososo/Shadowbot-3.0)" \
               --header "Accept: application/json" \
               "https://lichess.org/api/user/${LICHESS_USER}" \
               --output lichess-account.json; then
+              echo "Lichess account check passed."
+            else
               STATUS=$?
-              echo "::error::Could not verify Lichess account '${LICHESS_USER}'. Check the username and Lichess API availability."
+              echo "::error::Could not verify Lichess account '${LICHESS_USER}' (curl exit ${STATUS}). Check the username and Lichess API availability."
               exit 1
             fi
             echo "Lichess account check passed."
