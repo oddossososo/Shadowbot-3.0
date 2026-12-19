@@ -58,6 +58,31 @@ def atomic_write_jsonl(path: Path, rows: list[dict]) -> None:
             pass
 
 
+def position_strata(board: chess.Board) -> list[str]:
+    pieces = len(board.piece_map())
+    tags = []
+    if 8 <= pieces <= 20:
+        tags.append("complex_endgame")
+    white = board.pieces(chess.PAWN, chess.WHITE)
+    black = board.pieces(chess.PAWN, chess.BLACK)
+    locked = 0
+    for sq in white:
+        if sq + 8 in black:
+            locked += 1
+    for sq in black:
+        if sq - 8 in white:
+            locked += 1
+    if pieces >= 20 and len(white) + len(black) >= 8 and locked >= 3:
+        tags.append("closed_pawn_middlegame")
+    king = board.king(not board.turn)
+    if king is not None:
+        zone = chess.BB_KING_ATTACKS[king] | chess.BB_SQUARES[king]
+        pressure = sum(len(board.attackers(board.turn, sq)) for sq in chess.scan_forward(zone))
+        if pressure >= 5:
+            tags.append("dynamic_king_attack")
+    return tags
+
+
 def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                   depth: int, max_positions: int, weights: dict[str, float],
                   validation_percent: int) -> dict:
@@ -66,13 +91,19 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
     missing = [f"{name}={path}" for name, path in engines.items() if not Path(path).is_file()]
     if missing:
         raise FileNotFoundError("Teacher executable(s) missing: " + ", ".join(missing))
-
     opened = {}
     rows_by_fen = {}
+    strata_counts = {"complex_endgame": 0, "closed_pawn_middlegame": 0, "dynamic_king_attack": 0}
+    skipped_tactical = skipped_strata = skipped_blowout = 0
     games_seen = 0
     try:
         for name, path in engines.items():
-            opened[name] = chess.engine.SimpleEngine.popen_uci(path, timeout=60)
+            opened[name] = chess.engine.SimpleEngine.popen_uci(path, timeout=90)
+            if name == "lc0":
+                lc0_weights = os.environ.get("LC0_WEIGHTS_PATH", "")
+                if not lc0_weights or not Path(lc0_weights).is_file():
+                    raise FileNotFoundError("LC0_WEIGHTS_PATH must point to a compatible Lc0 network")
+                opened[name].configure({"WeightsFile": lc0_weights})
         with pgn_path.open("r", encoding="utf-8", errors="replace") as pgn:
             while len(rows_by_fen) < max_positions:
                 game = chess.pgn.read_game(pgn)
@@ -90,31 +121,38 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                 for ply, move in enumerate(game.mainline_moves()):
                     if len(rows_by_fen) >= max_positions:
                         break
-                    if board.is_valid() and not board.is_game_over():
-                        fen = board.fen()
-                        if fen not in rows_by_fen:
-                            teacher_scores = {}
-                            for name, engine in opened.items():
-                                info = engine.analyse(board, chess.engine.Limit(depth=depth))
-                                score = info["score"].pov(chess.WHITE).score(mate_score=10000)
-                                if score is None:
-                                    break
-                                teacher_scores[name] = {"cp": int(score), "depth": depth}
-                            if len(teacher_scores) == 3:
-                                consensus = round(sum(weights[n] * teacher_scores[n]["cp"]
-                                                      for n in weights))
+                    if not board.is_valid() or board.is_game_over() or board.is_check() or board.is_capture(move) or board.gives_check(move):
+                        skipped_tactical += 1
+                        board.push(move)
+                        continue
+                    tags = position_strata(board)
+                    if not tags:
+                        skipped_strata += 1
+                        board.push(move)
+                        continue
+                    fen = board.fen()
+                    if fen not in rows_by_fen:
+                        teacher_scores = {}
+                        for name, engine in opened.items():
+                            info = engine.analyse(board, chess.engine.Limit(depth=depth))
+                            score = info["score"].pov(chess.WHITE).score(mate_score=10000)
+                            if score is None:
+                                break
+                            teacher_scores[name] = {"cp": int(score), "depth": depth}
+                        if len(teacher_scores) == 3:
+                            consensus = round(sum(weights[n] * teacher_scores[n]["cp"] for n in weights))
+                            if abs(consensus) > 900:
+                                skipped_blowout += 1
+                            else:
                                 rows_by_fen[fen] = {
-                                    "format": 2,
-                                    "fen": fen,
-                                    "teachers": teacher_scores,
-                                    "teacher_weights": weights,
-                                    "consensus_cp": consensus,
-                                    "result": result_value,
-                                    "source": "pgn",
+                                    "format": 3, "fen": fen, "teachers": teacher_scores,
+                                    "teacher_weights": weights, "consensus_cp": consensus,
+                                    "result": result_value, "source": "pgn",
                                     "game_id": hashlib.sha256(game_key.encode()).hexdigest()[:16],
-                                    "ply": ply,
-                                    "split": split,
+                                    "ply": ply, "split": split, "strata": tags,
                                 }
+                                for tag in tags:
+                                    strata_counts[tag] += 1
                     board.push(move)
     finally:
         for engine in opened.values():
@@ -122,31 +160,25 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                 engine.quit()
             except Exception:
                 pass
-
     rows = list(rows_by_fen.values())
     if len(rows) < 100:
-        raise ValueError(f"Only {len(rows)} unique positions collected; at least 100 are required. No dataset written.")
+        raise ValueError(f"Only {len(rows)} stratified positions collected; at least 100 are required.")
     train_count = sum(row["split"] == "train" for row in rows)
     validation_count = len(rows) - train_count
     if not train_count or not validation_count:
         raise ValueError("Dataset needs both training and validation games; add more PGNs.")
     atomic_write_jsonl(output, rows)
     summary = {
-        "format": 2,
-        "dataset": str(output),
-        "positions": len(rows),
-        "games_seen": games_seen,
-        "train_positions": train_count,
-        "validation_positions": validation_count,
-        "teachers": list(engines),
-        "weights": weights,
-        "depth": depth,
-        "deduplicated_by": "full_fen",
+        "format": 3, "dataset": str(output), "positions": len(rows),
+        "games_seen": games_seen, "train_positions": train_count,
+        "validation_positions": validation_count, "teachers": list(engines),
+        "weights": weights, "depth": depth, "deduplicated_by": "full_fen",
+        "strata": strata_counts, "skipped_tactical": skipped_tactical,
+        "skipped_unstratified": skipped_strata, "skipped_blowouts": skipped_blowout,
     }
     output.with_suffix(output.suffix + ".summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary
-
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)

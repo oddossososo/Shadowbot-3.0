@@ -22,7 +22,7 @@ FetchContent_GetProperties(chess_library)
 if(NOT chess_library_POPULATED)
  FetchContent_Populate(chess_library)
 endif()
-add_executable(shadowbot src/main.cpp src/bitboard.cpp src/attacks.cpp src/position.cpp src/movegen.cpp)
+add_executable(shadowbot src/main.cpp src/bitboard.cpp src/attacks.cpp src/position.cpp src/movegen.cpp src/nnue.cpp)
 # Standalone native bitboard core/perft validation; intentionally independent
 # of the legacy chess::Board engine until the Step 1B integration.
 add_executable(native_perft_test
@@ -38,6 +38,14 @@ target_compile_options(native_perft_test PRIVATE
     $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:-O3 -DNDEBUG>
 )
 add_test(NAME native_perft COMMAND native_perft_test)
+add_executable(nnue_incremental_test tests/nnue_incremental.cpp src/nnue.cpp src/bitboard.cpp src/attacks.cpp src/position.cpp src/movegen.cpp)
+target_include_directories(nnue_incremental_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(nnue_incremental_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>)
+add_test(NAME nnue_incremental COMMAND nnue_incremental_test)
+add_executable(tt_stress_test tests/tt_stress.cpp)
+target_include_directories(tt_stress_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(tt_stress_test PRIVATE Threads::Threads)
+add_test(NAME tt_stress COMMAND tt_stress_test)
 target_include_directories(shadowbot PRIVATE ${chess_library_SOURCE_DIR}/include)
 target_link_libraries(shadowbot PRIVATE fathom)
 # Keep the default binary portable across GitHub-hosted x86_64 and ARM runners.
