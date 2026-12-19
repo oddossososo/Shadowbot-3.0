@@ -118,6 +118,34 @@ def benchmark(engine):
     nps = nodes * 1000 // max(1, elapsed_ms)
     print(f"BENCH startpos depth=6 nodes={nodes} time_ms={elapsed_ms} nps={nps}")
 
+
+def contempt_tests(engine):
+    fen = "7k/8/8/8/8/8/8/K7 w - - 0 1"
+    output = run_engine(engine, [
+        "uci", "setoption name OwnBook value false",
+        "setoption name Contempt value 35",
+        f"position fen {fen}", "go depth 1", "quit",
+    ])
+    scores = re.findall(r"^info depth \\d+ score cp (-?\\d+)", output, re.MULTILINE)
+    if not scores or int(scores[-1]) != -35:
+        raise AssertionError(f"root-relative contempt expected -35 cp on a forced draw:\\n{output}")
+    print("PASS root-relative draw contempt: -35 cp")
+
+
+def movetime_benchmark(engine):
+    output = run_engine(engine, [
+        "uci", "setoption name OwnBook value false",
+        "setoption name SyzygyPath value <empty>",
+        "position startpos", "go movetime 1000", "quit",
+    ], timeout=10)
+    depths = [int(x) for x in re.findall(r"^info depth (\\d+)", output, re.MULTILINE)]
+    totals = re.findall(r"^info nodes (\\d+) time (\\d+) nps (\\d+)", output, re.MULTILINE)
+    if not depths or not totals:
+        raise AssertionError(f"movetime benchmark did not report depth/NPS:\\n{output}")
+    nodes, elapsed_ms, nps = map(int, totals[-1])
+    print(f"BENCH go movetime 1000 depth={max(depths)} nodes={nodes} "
+          f"time_ms={elapsed_ms} nps={nps}")
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--engine", required=True)
@@ -125,7 +153,9 @@ def main():
     perft_tests(args.engine)
     tactical_tests(args.engine)
     eval_weight_tests(args.engine)
+    contempt_tests(args.engine)
     benchmark(args.engine)
+    movetime_benchmark(args.engine)
 
 if __name__ == "__main__":
     main()
