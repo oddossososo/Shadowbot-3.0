@@ -25,10 +25,20 @@ endif()
 add_executable(shadowbot src/main.cpp)
 target_include_directories(shadowbot PRIVATE ${chess_library_SOURCE_DIR}/include)
 target_link_libraries(shadowbot PRIVATE fathom)
+# Keep the default binary portable across GitHub-hosted x86_64 and ARM runners.
+# ISA-specific kernels must use per-function target attributes and runtime
+# dispatch; never compile the whole engine for the build host's CPU.
+option(SHADOWBOT_NATIVE_OPTIMIZATIONS "Build for the local CPU (not portable)" OFF)
 target_compile_options(shadowbot PRIVATE
-    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -O3 -march=native -mtune=native -flto -DNDEBUG>
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+    $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:-O3 -DNDEBUG -flto>
 )
-target_link_options(shadowbot PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-flto>)
+if(SHADOWBOT_NATIVE_OPTIMIZATIONS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(shadowbot PRIVATE $<$<CONFIG:Release>:-march=native -mtune=native>)
+endif()
+target_link_options(shadowbot PRIVATE
+    $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:-flto>
+)
 enable_testing()
 set(SHADOWBOT_BOOK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/book.bin")
 if(NOT EXISTS "${SHADOWBOT_BOOK_PATH}")
