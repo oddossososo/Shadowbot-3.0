@@ -3,7 +3,7 @@
 namespace sb {
 namespace {
 enum class Stage { ALL, CAPTURES, QUIETS };
-void pseudo(Position& p,MoveList& out,Stage stage){
+void pseudo(Position& p,MoveList& out,Stage stage,bool side_in_check){
  const Color us=p.side,them=~us; const Bitboard own=p.occupied(us),enemy=p.occupied(them),occ=own|enemy;
  auto add=[&](const Move& m){ if(stage==Stage::ALL || (stage==Stage::CAPTURES&&(m.ep||p.board[m.to]!=EMPTY)) || (stage==Stage::QUIETS&&!m.ep&&p.board[m.to]==EMPTY)) out.push_back(m); };
  for(int s=0;s<64;s++){
@@ -24,7 +24,7 @@ void pseudo(Position& p,MoveList& out,Stage stage){
   while(dest){int q=pop_lsb(dest);add({s,q});}
  }
  const int k=p.king_square(us);
- if(stage!=Stage::CAPTURES&&k>=0&&!p.in_check(us)){
+ if(stage!=Stage::CAPTURES&&k>=0&&!side_in_check){
   if(us==WHITE&&k==4){
    if((p.castling&1)&&!p.board[5]&&!p.board[6]&&!p.attacked(5,them)&&!p.attacked(6,them)&&p.board[7]==WR)add({4,6,NO_PIECE,false,true});
    if((p.castling&2)&&!p.board[1]&&!p.board[2]&&!p.board[3]&&!p.attacked(3,them)&&!p.attacked(2,them)&&p.board[0]==WR)add({4,2,NO_PIECE,false,true});
@@ -34,9 +34,56 @@ void pseudo(Position& p,MoveList& out,Stage stage){
   }
  }
 }
+Bitboard pinned_pieces(const Position& p,Color us,Square king_sq){
+ if(king_sq<0)return 0;
+ const Color them=~us;
+ Bitboard pinned=0;
+ // Scan each ray from the king. A pin exists only when exactly one
+ // friendly piece separates the king from a compatible enemy slider.
+ constexpr int directions[8][2]={{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1}};
+ for(const auto& direction:directions){
+  const int df=direction[0],dr=direction[1];
+  int f=file_of(king_sq)+df,r=rank_of(king_sq)+dr;
+  Square candidate=-1;
+  while(f>=0&&f<8&&r>=0&&r<8){
+   const Square sq=make_square(f,r);
+   const Piece pc=p.board[sq];
+   if(pc){
+    if(candidate<0){
+     if(color_of(pc)!=us)break;
+     candidate=sq;
+    }else{
+     if(color_of(pc)==them){
+      const PieceType type=type_of(pc);
+      const bool diagonal=df!=0&&dr!=0;
+      if(type==QUEEN||(diagonal&&type==BISHOP)||(!diagonal&&type==ROOK))
+       pinned|=bit(candidate);
+     }
+     break;
+    }
+   }
+   f+=df;r+=dr;
+  }
+ }
+ return pinned;
+}
 void generate_stage(Position& p,MoveList& out,Stage stage){
- out.clear(); MoveList candidates; pseudo(p,candidates,stage);
- for(const Move& m:candidates){StateInfo st;if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;const bool legal=!p.in_check(~p.side);p.unmake_move(st);if(legal)out.push_back(m);}
+ out.clear();
+ const Color us=p.side;
+ const Square king_sq=p.king_square(us);
+ const bool side_in_check=p.in_check(us);
+ const Bitboard pinned=pinned_pieces(p,us,king_sq);
+ MoveList candidates;
+ pseudo(p,candidates,stage,side_in_check);
+ for(const Move& m:candidates){
+  const bool needs_full_check=side_in_check||m.from==king_sq||m.ep||(pinned&bit(m.from));
+  if(!needs_full_check){out.push_back(m);continue;}
+  StateInfo st;
+  if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
+  const bool legal=!p.in_check(~p.side);
+  p.unmake_move(st);
+  if(legal)out.push_back(m);
+ }
 }
 }
 void generate_legal(Position& p,MoveList& out){generate_stage(p,out,Stage::ALL);}
