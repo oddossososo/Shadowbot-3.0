@@ -14,6 +14,7 @@ struct Position {
  Bitboard us(Color c)const{return occupied(c);} Bitboard pieces(PieceType t)const{return piece_bb[WHITE][t]|piece_bb[BLACK][t];}
  Bitboard pieces(PieceType t,Color c)const{return piece_bb[c][t];} Bitboard pieces(PieceType a,PieceType b)const{return pieces(a)|pieces(b);} Bitboard occ()const{return occupied();}
  bool is_capture(const Move& m)const;
+ bool isCapture(const Move& m)const{return is_capture(m);}
  bool set_fen(const std::string& fen); std::string fen()const;
  PieceView at(Square s)const{return {s>=0&&s<64?board[s]:EMPTY};}
  Color sideToMove()const{return side;} int halfMoveClock()const{return halfmove;} std::uint64_t hash()const{return key;}
