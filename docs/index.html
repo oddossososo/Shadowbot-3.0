@@ -24,6 +24,8 @@ a.button.secondary{background:#203247;border-color:#425b72;color:#edf4fa}
 a.button:hover{filter:brightness(1.13)}
 .frame-wrap{width:100%;height:min(78vh,850px);min-height:620px;overflow:hidden;border:1px solid #42576b;border-radius:12px;background:#111}
 iframe{display:block;width:100%;height:100%;border:0;background:#111}
+.bestmove{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:13px 15px;border:1px solid #39745e;border-radius:12px;background:#142b25;color:#d7f8e7;font-size:14px;line-height:1.55}
+.key{display:inline-grid;place-items:center;min-width:34px;padding:3px 9px;border:1px solid #638c79;border-bottom-width:3px;border-radius:7px;background:#1c4034;color:#effff6;font-weight:900;font-size:15px}
 .note{margin:15px 2px 0;color:#a9bac9;font-size:13px;line-height:1.6}
 footer{padding:0 0 28px;color:#8297aa;font-size:12px}
 @media(max-width:600px){header{padding-top:24px}.frame-wrap{height:75vh;min-height:560px}.pill{font-size:10px}}
@@ -43,10 +45,11 @@ footer{padding:0 0 28px;color:#8297aa;font-size:12px}
     <a class="button secondary" href="https://oddossososo.github.io/Shadowbot-3.0/" target="_blank" rel="noopener noreferrer">Open web version ↗</a>
    </div>
   </div>
+  <div class="bestmove"><strong>Next best move</strong><span>Click inside the chessboard, then press</span><kbd class="key">Space</kbd><span>to make Lichess Stockfish play its best move. Press</span><kbd class="key">A</kbd><span>to show the best-move arrow without playing it.</span></div>
   <div class="frame-wrap">
    <iframe title="Interactive Lichess analysis chessboard" src="https://lichess.org/embed/analysis?theme=green&amp;bg=dark&amp;color=white" allow="fullscreen" loading="eager"></iframe>
   </div>
-  <p class="note">The embedded board supports moving pieces, analysis, Stockfish evaluation, opening explorer and tablebase. This is Lichess's analysis board; its built-in analysis is separate from Shadowbot's V1–V10 engine profiles.</p>
+  <p class="note">The embedded board includes Stockfish evaluation, opening explorer and tablebase. The Space shortcut plays the current best computer move; A toggles its arrow. These are Lichess analysis features, separate from Shadowbot's V1–V10 engine profiles.</p>
  </section>
 </main>
 <footer>Shadowbot Arena · Board embed provided by Lichess. <a href="https://lichess.org/developers" style="color:#9ecbb8">Lichess embed documentation</a>.</footer>
