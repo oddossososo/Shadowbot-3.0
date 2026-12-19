@@ -503,7 +503,8 @@ def should_accept_challenge(challenge):
     """Accept standard rated or casual games with a real-time clock of at least 60 seconds."""
     if not isinstance(challenge, dict):
         return False
-    variant = (challenge.get("variant") or {}).get("key")
+    variant_info = challenge.get("variant") or {}
+    variant = variant_info.get("key") if isinstance(variant_info, dict) else variant_info
     time_control = challenge.get("timeControl") or {}
     try:
         limit = int(time_control.get("limit") or 0)
