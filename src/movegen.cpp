@@ -5,7 +5,7 @@ namespace {
 enum class Stage { ALL, CAPTURES, QUIETS };
 void pseudo(Position& p,MoveList& out,Stage stage){
  const Color us=p.side,them=~us; const Bitboard own=p.occupied(us),enemy=p.occupied(them),occ=own|enemy;
- auto add=[&](const Move& m){ if(stage==Stage::ALL || (stage==Stage::CAPTURES&&(m.ep||p.board[m.to]!=EMPTY)) || (stage==Stage::QUIETS&&!m.ep&&p.board[m.to_sq]==EMPTY)) out.push_back(m); };
+ auto add=[&](const Move& m){ if(stage==Stage::ALL || (stage==Stage::CAPTURES&&(m.ep||p.board[m.to]!=EMPTY)) || (stage==Stage::QUIETS&&!m.ep&&p.board[m.to]==EMPTY)) out.push_back(m); };
  for(int s=0;s<64;s++){
   Piece pc=p.board[s]; if(!pc||color_of(pc)!=us)continue; PieceType t=type_of(pc);
   if(t==PAWN){
@@ -36,7 +36,7 @@ void pseudo(Position& p,MoveList& out,Stage stage){
 }
 void generate_stage(Position& p,MoveList& out,Stage stage){
  out.clear(); MoveList candidates; pseudo(p,candidates,stage);
- for(const Move& m:candidates){StateInfo st;if(!p.make_move(m.from,m.to_sq,m.promotion,st,m.ep,m.castle))continue;const bool legal=!p.in_check(~p.side);p.unmake_move(st);if(legal)out.push_back(m);}
+ for(const Move& m:candidates){StateInfo st;if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;const bool legal=!p.in_check(~p.side);p.unmake_move(st);if(legal)out.push_back(m);}
 }
 }
 void generate_legal(Position& p,MoveList& out){generate_stage(p,out,Stage::ALL);}
