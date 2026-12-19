@@ -37,5 +37,35 @@ class LearningMemoryTests(unittest.TestCase):
             self.assertIsNone(learning.suggest_move(board, [illegal]))
 
 
+    def test_outcome_memory_requires_five_games_and_converts_to_white_pov(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        # White to move: the bot's recorded wins should produce a positive White score.
+        memory = {
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -": {
+                "e2e4": {"w": 5, "d": 0, "l": 0}
+            },
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq -": {
+                "e7e5": {"w": 2, "d": 0, "l": 0}
+            },
+            "8/8/8/8/8/8/4P3/4K2k w - -": {
+                "e2e3": {"w": 2, "d": 0, "l": 0}
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "move-results.json"
+            path.write_text(json.dumps(memory), encoding="utf-8")
+            targets = learning._load_outcome_targets(path, min_games=5)
+
+        white_key = learning._position_key("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -")
+        black_key = learning._position_key("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq -")
+        self.assertGreater(targets[white_key]["outcome_cp_white"], 0)
+        self.assertLess(targets[black_key]["outcome_cp_white"], 0)
+        self.assertNotIn(learning._position_key("8/8/8/8/8/8/4P3/4K2k w - -"), targets)
+
+
+
 if __name__ == "__main__":
     unittest.main()
