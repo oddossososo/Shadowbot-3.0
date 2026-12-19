@@ -1,7 +1,7 @@
 name: Shadowbot 3.0 C++ Build
 on:
   push:
-    branches: [main, milestone-1-bitboards, milestone-1b-wire-search]
+    branches: [main, milestone-1-bitboards, milestone-1b-wire-search, milestone-2-deep-nnue]
   pull_request:
 permissions:
   contents: read

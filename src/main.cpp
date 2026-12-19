@@ -13,7 +13,8 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include "position.hpp"\n#include "nnue.hpp"
+#include "position.hpp"
+#include "nnue.hpp"
 #include "movegen.hpp"
 #include "attacks.hpp"
 #include "polyglot_random.h"
@@ -604,49 +605,13 @@ inline void make_move(sb::Position& b, sb::Move move) {
     if (native_move_top >= static_cast<int>(native_move_states.size()) - 1) return;
     const int parent = native_move_top;
     auto& state = native_move_states[parent];
-    if (nnue_network.loaded && nnue_network.format == nnue::Network::Format::Bucketed2) {
+    const bool use_nnue = nnue_network.loaded && nnue_network.format == nnue::Network::Format::Bucketed2;
+    if (use_nnue) {
         nnue_acc_stack[parent + 1] = nnue_acc_stack[parent];
-        std::array<int,4> squares{move.from, move.to, -1, -1};
-        const sb::PieceView moving = b.at(move.from);
-        if (move.ep) squares[2] = move.to + (b.sideToMove()==sb::WHITE ? -8 : 8);
-        if (move.castle) {
-            squares[2] = move.from + (move.to > move.from ? 3 : -4);
-            squares[3] = move.from + (move.to > move.from ? 1 : -1);
-        }
-        std::array<std::array<int,4>,2> old_features{};
-        for (auto& row : old_features) row.fill(-1);
-        std::array<sb::Piece,4> old_pieces{};
-        for (int i=0;i<4;++i) {
-            const int sq=squares[i];
-            if(sq>=0&&sq<64) {
-                old_pieces[i]=b.board[sq];
-                if(old_pieces[i]!=sb::EMPTY) {
-                    old_features[0][i]=nnue::feature_index(b,sq,sb::WHITE);
-                    old_features[1][i]=nnue::feature_index(b,sq,sb::BLACK);
-                }
-            }
-        }
-        const int old_white_bucket=nnue::king_bucket(b,sb::WHITE);
-        const int old_black_bucket=nnue::king_bucket(b,sb::BLACK);
+        const auto delta = nnue::prepare_move(b, move);
         if (!b.make_move(move.from, move.to, move.promotion, state, move.ep, move.castle)) return;
         ++native_move_top;
-        for(int p=0;p<2;++p) {
-            const sb::Color perspective=p==0?sb::WHITE:sb::BLACK;
-            const bool bucket_changed=(p==0?old_white_bucket!=nnue::king_bucket(b,sb::WHITE)
-                                            :old_black_bucket!=nnue::king_bucket(b,sb::BLACK));
-            if(bucket_changed) {
-                nnue::refresh_perspective(nnue_network,b,perspective,nnue_acc_stack[native_move_top]);
-                continue;
-            }
-            for(int i=0;i<4;++i) {
-                const int sq=squares[i]; if(sq<0||sq>=64) continue;
-                if(old_pieces[i]!=sb::EMPTY)
-                    nnue::update_piece(nnue_network,nnue_acc_stack[native_move_top],perspective,old_features[p][i],-1);
-                if(b.board[sq]!=sb::EMPTY)
-                    nnue::update_piece(nnue,nnue_acc_stack[native_move_top],perspective,
-                                       nnue::feature_index(b,sq,perspective),1);
-            }
-        }
+        nnue::apply_move(nnue_network, b, move, delta, nnue_acc_stack[native_move_top]);
     } else {
         if (!b.make_move(move.from, move.to, move.promotion, state, move.ep, move.castle)) return;
         ++native_move_top;
@@ -1358,6 +1323,7 @@ void run_perft(const std::string& command) {
 }
 
 void set_position(const std::string& command) {
+    native_move_top = 0;
     const auto moves_pos = command.find(" moves ");
     const std::string base = moves_pos == std::string::npos ? command : command.substr(0, moves_pos);
     if (base.find("startpos") != std::string::npos) {
@@ -1371,6 +1337,7 @@ void set_position(const std::string& command) {
     }
     hash_history.clear();
     hash_history.push_back(board.key);
+    if (nnue_network.loaded && nnue_network.format == nnue::Network::Format::Bucketed2) nnue::refresh(nnue_network, board, nnue_acc_stack[0]);
     if (moves_pos == std::string::npos) return;
     std::istringstream input(command.substr(moves_pos + 7));
     std::string uci_move;

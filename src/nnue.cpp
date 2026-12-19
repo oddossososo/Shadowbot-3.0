@@ -1,4 +1,5 @@
 #include "nnue.hpp"
+#include "movegen.hpp"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -38,6 +39,24 @@ bool load(Network& n,const std::string& path){
 }
 int king_bucket(const sb::Position& p,sb::Color c){int k=p.king_square(c);if(k<0)return 0;int f=std::min(sb::file_of(k),7-sb::file_of(k));int r=sb::rank_of(k);return std::min(4,r*5/8)*2+(f>=2);}
 int feature_index(const sb::Position& p,sb::Square s,sb::Color c){auto pc=p.at(s);if(pc==sb::EMPTY)return -1;int k=p.king_square(c),f=sb::file_of(s),r=sb::rank_of(s);if(k>=0&&sb::file_of(k)>=4)f=7-f;return king_bucket(p,c)*768+((pc.color()==c?0:6)+int(pc.type()))*64+r*8+f;}
+MoveDelta prepare_move(const sb::Position& p,const sb::Move& m){
+ MoveDelta d; d.squares={m.from,m.to,-1,-1}; d.old_features[0].fill(-1); d.old_features[1].fill(-1);
+ if(m.ep)d.squares[2]=m.to+(p.sideToMove()==sb::WHITE?-8:8);
+ if(m.castle){d.squares[2]=m.from+(m.to>m.from?3:-4);d.squares[3]=m.from+(m.to>m.from?1:-1);}
+ for(int i=0;i<4;++i){int sq=d.squares[i];if(sq<0||sq>=64)continue;d.old_pieces[i]=p.board[sq];if(d.old_pieces[i]!=sb::EMPTY){d.old_features[0][i]=feature_index(p,sq,sb::WHITE);d.old_features[1][i]=feature_index(p,sq,sb::BLACK);}}
+ d.old_bucket={king_bucket(p,sb::WHITE),king_bucket(p,sb::BLACK)};
+ d.old_mirror={p.king_square(sb::WHITE)>=0&&sb::file_of(p.king_square(sb::WHITE))>=4,p.king_square(sb::BLACK)>=0&&sb::file_of(p.king_square(sb::BLACK))>=4};
+ return d;
+}
+void apply_move(const Network& n,const sb::Position& p,const sb::Move&,const MoveDelta& d,Accumulator& a){
+ for(int side=0;side<2;++side){sb::Color c=side==0?sb::WHITE:sb::BLACK;int k=p.king_square(c);int mirror=k>=0&&sb::file_of(k)>=4;
+  if(d.old_bucket[side]!=king_bucket(p,c)||d.old_mirror[side]!=mirror){refresh_perspective(n,p,c,a);continue;}
+  for(int i=0;i<4;++i){int sq=d.squares[i];if(sq<0||sq>=64)continue;
+   if(d.old_pieces[i]!=sb::EMPTY)update_piece(n,a,c,d.old_features[side][i],-1);
+   if(p.board[sq]!=sb::EMPTY)update_piece(n,a,c,feature_index(p,sq,c),1);
+  }
+ }
+}
 void refresh_perspective(const Network& n,const sb::Position& p,sb::Color c,Accumulator& a){
  auto& dst=c==sb::WHITE?a.white:a.black; dst.fill(0);
  if(!n.loaded||n.format!=Network::Format::Bucketed2)return;

@@ -21,7 +21,11 @@ struct Network {
 bool load(Network&,const std::string&);
 int king_bucket(const sb::Position&,sb::Color);
 int feature_index(const sb::Position&,sb::Square,sb::Color);
-void refresh(const Network&,const sb::Position&,Accumulator&);\nvoid refresh_perspective(const Network&,const sb::Position&,sb::Color,Accumulator&);
+struct MoveDelta { std::array<int,4> squares{}; std::array<sb::Piece,4> old_pieces{}; std::array<std::array<int,4>,2> old_features{}; std::array<int,2> old_bucket{}; std::array<int,2> old_mirror{}; };
+MoveDelta prepare_move(const sb::Position&,const sb::Move&);
+void apply_move(const Network&,const sb::Position&,const sb::Move&,const MoveDelta&,Accumulator&);
+void refresh(const Network&,const sb::Position&,Accumulator&);
+void refresh_perspective(const Network&,const sb::Position&,sb::Color,Accumulator&);
 void update_piece(const Network&,Accumulator&,sb::Color,int,int);
 int evaluate(const Network&,const sb::Position&,const Accumulator* = nullptr);
 }

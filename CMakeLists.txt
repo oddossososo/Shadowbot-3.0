@@ -38,6 +38,10 @@ target_compile_options(native_perft_test PRIVATE
     $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:-O3 -DNDEBUG>
 )
 add_test(NAME native_perft COMMAND native_perft_test)
+add_executable(nnue_incremental_test tests/nnue_incremental.cpp src/nnue.cpp src/bitboard.cpp src/attacks.cpp src/position.cpp src/movegen.cpp)
+target_include_directories(nnue_incremental_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(nnue_incremental_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>)
+add_test(NAME nnue_incremental COMMAND nnue_incremental_test)
 target_include_directories(shadowbot PRIVATE ${chess_library_SOURCE_DIR}/include)
 target_link_libraries(shadowbot PRIVATE fathom)
 # Keep the default binary portable across GitHub-hosted x86_64 and ARM runners.
