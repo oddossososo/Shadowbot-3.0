@@ -84,14 +84,14 @@ footer{max-width:1240px;margin:auto;padding:0 28px 32px;color:#8195a8;font-size:
  ];
  const symbols={wp:"♙",wn:"♘",wb:"♗",wr:"♖",wq:"♕",wk:"♔",bp:"♟",bn:"♞",bb:"♝",br:"♜",bq:"♛",bk:"♚"};
  let game=new Chess(),selected=null,flipped=false,version=10;
- let engineEnabled=false,engineBusy=false,engineWorker=null,humanSide="w";
+ let engineAvailable=false,engineEnabled=false,engineBusy=false,engineWorker=null,humanSide="w";
  const board=document.getElementById("board"),moves=document.getElementById("moves");
  function squareName(file,rank){return "abcdefgh"[file]+(rank+1);}
  function render(){
   board.innerHTML="";
   for(let row=0;row<8;row++)for(let col=0;col<8;col++){
    const file=flipped?7-col:col,rank=flipped?row:7-row,sq=squareName(file,rank),piece=game.get(sq);
-   const b=document.createElement("button");b.className="sq "+((file+rank)%2?"dark":"light");b.type="button";b.dataset.square=sq;b.setAttribute("aria-label",sq+(piece?", "+(piece.color==="w"?"white ":"black ")+piece.type:" empty"));
+   const b=document.createElement("button");b.className="sq "+((file+rank)%2?"light":"dark");b.type="button";b.dataset.square=sq;b.setAttribute("aria-label",sq+(piece?", "+(piece.color==="w"?"white ":"black ")+piece.type:" empty"));
    if(selected===sq)b.classList.add("selected");
    if(selected&&game.moves({square:selected,verbose:true}).some(m=>m.to===sq))b.classList.add(piece?"capture":"target");
    if(piece){const span=document.createElement("span");span.className="piece";span.textContent=symbols[piece.color+piece.type];span.style.color=piece.color==="w"?"#fff":"#17212a";span.style.webkitTextStroke=piece.color==="w"?"1px #364451":"1px #e0e7e2";b.appendChild(span);}
@@ -104,7 +104,7 @@ footer{max-width:1240px;margin:auto;padding:0 28px 32px;color:#8195a8;font-size:
    b.addEventListener("click",()=>tap(sq));board.appendChild(b);
   }
   document.getElementById("turn").textContent=game.turn()==="w"?"White to move":"Black to move";
-  document.getElementById("gameStatus").textContent=game.isCheckmate()?"Checkmate — "+(game.turn()==="w"?"Black":"White")+" wins.":game.isDraw()?"Game drawn.":game.in_check()?"Check!":"Game in progress.";
+  document.getElementById("gameStatus").textContent=game.in_checkmate()?"Checkmate — "+(game.turn()==="w"?"Black":"White")+" wins.":game.in_draw()?"Game drawn.":game.in_check()?"Check!":"Game in progress.";
   const hist=game.history();if(!hist.length)moves.textContent="No moves yet.";else{moves.innerHTML="";for(let i=0;i<hist.length;i+=2){const p=document.createElement("div");p.className="move-pair";for(const t of [String(i/2+1)+".",hist[i],hist[i+1]||""]){const s=document.createElement("span");s.textContent=t;p.appendChild(s);}moves.appendChild(p);}moves.scrollTop=moves.scrollHeight;}
  }
  function makeMove(from,to){
@@ -119,12 +119,12 @@ footer{max-width:1240px;margin:auto;padding:0 28px 32px;color:#8195a8;font-size:
   const p=game.get(sq);selected=p&&p.color===game.turn()?sq:null;render();
  }
  function maybeEngineMove(){
-  if(!engineEnabled||engineBusy||game.isGameOver()||game.turn()===humanSide)return;
+  if(!engineEnabled||engineBusy||game.game_over()||game.turn()===humanSide)return;
   const profile=profiles[version-1],fen=game.fen();
   engineBusy=true;render();
   const status=document.getElementById("engineStatus");
   status.className="status";status.textContent="Shadowbot V"+version+" is thinking…";
-  const url="./engine/engine-worker.js?fen="+encodeURIComponent(fen)+"&depth="+profile.depth;
+  const url="./engine/engine-worker.js?fen="+encodeURIComponent(fen)+"&ms="+profile.ms;
   try{
    engineWorker=new Worker(url);
    engineWorker.onmessage=e=>{
@@ -155,9 +155,9 @@ footer{max-width:1240px;margin:auto;padding:0 28px 32px;color:#8195a8;font-size:
  document.getElementById("newGame").onclick=()=>{if(engineWorker)engineWorker.terminate();engineBusy=false;game=new Chess();selected=null;render();if(engineEnabled&&document.getElementById("playEngine").disabled)maybeEngineMove();};
  document.getElementById("undo").onclick=()=>{if(engineWorker)engineWorker.terminate();engineBusy=false;game.undo();if(engineEnabled&&game.history().length)game.undo();selected=null;render();if(engineEnabled)maybeEngineMove();};
  document.getElementById("flip").onclick=()=>{flipped=!flipped;render();};
- document.getElementById("playEngine").onclick=()=>{if(!engineEnabled)return;humanSide=document.getElementById("sideChoice").value;document.getElementById("playEngine").disabled=true;document.getElementById("playEngine").textContent="Engine game active";document.getElementById("sideChoice").disabled=true;maybeEngineMove();};
+ document.getElementById("playEngine").onclick=()=>{if(!engineAvailable)return;engineEnabled=true;humanSide=document.getElementById("sideChoice").value;document.getElementById("playEngine").disabled=true;document.getElementById("playEngine").textContent="Engine game active";document.getElementById("sideChoice").disabled=true;maybeEngineMove();};
  document.getElementById("sideChoice").addEventListener("change",e=>{humanSide=e.target.value;if(engineEnabled)maybeEngineMove();});
- fetch("./engine/shadowbot.wasm",{method:"HEAD"}).then(r=>{if(!r.ok)throw new Error("WASM not published");engineEnabled=true;document.getElementById("engineStatus").className="status ok";document.getElementById("engineStatus").textContent="Shadowbot WebAssembly is available. Choose your side, then start an engine game.";document.getElementById("playEngine").disabled=false;}).catch(()=>{document.getElementById("engineStatus").className="status warn";document.getElementById("engineStatus").textContent="Shadowbot WebAssembly is building. Legal local chess is ready; engine play unlocks when the real C++ build is published.";});
+ fetch("./engine/shadowbot.wasm",{method:"HEAD"}).then(r=>{if(!r.ok)throw new Error("WASM not published");engineAvailable=true;document.getElementById("engineStatus").className="status ok";document.getElementById("engineStatus").textContent="Shadowbot WebAssembly is available. Choose your side, then start an engine game.";document.getElementById("playEngine").disabled=false;}).catch(()=>{document.getElementById("engineStatus").className="status warn";document.getElementById("engineStatus").textContent="Shadowbot WebAssembly is building. Legal local chess is ready; engine play unlocks when the real C++ build is published.";});
  renderVersions();render();
 })();
 </script>
