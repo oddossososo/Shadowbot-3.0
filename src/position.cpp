@@ -60,3 +60,4 @@ void Position::make_null(StateInfo& st){
  ep=-1;side=~side;key^=TURN;
 }
 void Position::unmake_null(const StateInfo& st){*this=st.previous;}
+}
