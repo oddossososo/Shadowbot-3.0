@@ -35,19 +35,21 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
         with output.open("w", encoding="utf-8") as stream:
             for number in range(1, games + 1):
                 board = chess.Board()
+                game = chess.pgn.Game()
+                node = game
                 # A short random legal opening prefix broadens self-play positions
                 # without importing an external opening book or biased game results.
                 for _ in range(rng.randint(0, 8)):
                     if board.is_game_over():
                         break
-                    board.push(rng.choice(list(board.legal_moves)))
-                game = chess.pgn.Game()
+                    move = rng.choice(list(board.legal_moves))
+                    board.push(move)
+                    node = node.add_variation(move)
                 game.headers["Event"] = "Shadowbot self-play training"
                 game.headers["Site"] = "GitHub Actions"
                 game.headers["Round"] = str(number)
                 game.headers["White"] = "Shadowbot"
                 game.headers["Black"] = "Shadowbot"
-                node = game
                 for ply in range(max_plies):
                     if board.is_game_over(claim_draw=True):
                         break
