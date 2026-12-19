@@ -28,6 +28,13 @@ bool stopped = false;
 std::chrono::steady_clock::time_point hard_deadline, soft_deadline;
 bool use_deadline = false;
 int move_overhead_ms = 250;
+int contempt_cp = 35;
+chess::Color root_side = chess::Color::WHITE;
+std::array<int, MAX_PLY> static_eval_history{};
+std::array<bool, MAX_PLY> static_eval_valid{};
+inline int draw_score(const chess::Board& b) {
+    return b.sideToMove() == root_side ? -contempt_cp : contempt_cp;
+}
 bool own_book = true;
 int book_depth = 2;
 std::string syzygy_path;
@@ -118,7 +125,7 @@ bool probe_syzygy_wdl(const chess::Board& b,int depth,int ply,int& score) {
  ++syzygy_wdl_probe_count;
  switch(r) { case TB_WIN: score=MATE-ply-1; return true; case TB_LOSS: score=-MATE+ply+1; return true;
  case TB_CURSED_WIN: score=syzygy_50_move_rule?0:MATE-ply-1; return true;
- case TB_BLESSED_LOSS: score=syzygy_50_move_rule?0:-MATE+ply+1; return true; case TB_DRAW: score=0; return true; default:return false; }
+ case TB_BLESSED_LOSS: score=syzygy_50_move_rule?0:-MATE+ply+1; return true; case TB_DRAW: score=draw_score(b); return true; default:return false; }
 }
 bool probe_syzygy_root(const chess::Board& b,const chess::Movelist& legal,chess::Move& best) {
  if(!syzygy_can_probe(b)) return false;
@@ -900,7 +907,7 @@ inline bool time_up(bool force_check=false) {
 
 int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     ++nodes;
-    if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return 0;
+    if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return draw_score(b);
     if (time_up()) return evaluate(b);
     int tb_score=0;
     if (probe_syzygy_wdl(b,0,ply,tb_score)) return tb_score;
@@ -983,6 +990,13 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
 
     // Static evaluation is reused by pruning and move ordering.
     const int static_eval = evaluate(b);
+    const bool improving = ply >= 2 && static_eval_valid[ply - 2] &&
+                           static_eval > static_eval_history[ply - 2];
+    if (ply < MAX_PLY) {
+        static_eval_history[ply] = static_eval;
+        static_eval_valid[ply] = true;
+    }
+    const bool cut_node = !pv_node && (beta - alpha == 1);
     // UPDATED: Shallow razoring, verified by quiescence before returning.
     if (use_razoring && !pv_node && !in_check && depth <= 2 && static_eval + 180 * depth <= alpha) {
         ++razoring_attempts;
@@ -1099,7 +1113,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
 
     chess::Movelist moves;
     chess::movegen::legalmoves(moves, b);
-    if (moves.empty()) return in_check ? -MATE + ply : 0;
+    if (moves.empty()) return in_check ? -MATE + ply : draw_score(b);
 
     // Order lazily inside the loop: if alpha-beta cuts off early, the
     // unsearched tail is never sorted.
@@ -1230,8 +1244,13 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
                 // Logarithmic LMR grows with both depth and move number,
                 // then history adjusts how aggressively the move is reduced.
                 reduction = precomputed_lmr_reduction(depth, move_count);
+                // Improving nodes are less aggressively reduced; cut nodes
+                // search late quiet moves more selectively. Tactical moves
+                // remain unreduced and alpha raises still trigger full-depth re-search.
+                if (improving) reduction = std::max(0, reduction - 1);
+                if (cut_node) reduction = std::min(3, reduction + 1);
                 if (history > 400) reduction = 0;
-                else if (history < -300) reduction = std::min(2, reduction + 1);
+                else if (history < -300) reduction = std::min(3, reduction + 1);
                 reduction = std::min(reduction, std::max(0, child_depth - 1));
             }
             score = -search(b, child_depth - reduction,
@@ -1409,6 +1428,8 @@ void go(const std::string& command) {
     }
 
     nodes=0; stopped=false; syzygy_wdl_probe_count=0;
+    root_side = board.sideToMove();
+    static_eval_valid.fill(false);
     if(legal.size()==1) {
         std::cout << "info string only one legal move; skipping search\n";
     std::cout << "bestmove " << chess::uci::moveToUci(legal[0]) << "\n";
@@ -1543,6 +1564,7 @@ int main() {
                       << "option name BookFile type string default " << shadowbot::book_file << "\n"
                       << "option name BookDepth type spin default 2 min 0 max 40\n"
                       << "option name Move Overhead type spin default 250 min 0 max 1000\n"
+                      << "option name Contempt type spin default 35 min 0 max 200\n"
                       << "option name SyzygyPath type string default <empty>\n"
                       << "option name SyzygyProbeLimit type spin default 7 min 0 max 7\n"
                       << "option name SyzygyProbeDepth type spin default 1 min 1 max 100\n"
@@ -1642,6 +1664,9 @@ int main() {
         } else if(line.rfind("setoption name Syzygy50MoveRule value ",0)==0) {
             const std::string value=line.substr(std::string("setoption name Syzygy50MoveRule value ").size());
             shadowbot::syzygy_50_move_rule=(value=="true"||value=="1");
+        } else if(line.rfind("setoption name Contempt value ",0)==0) {
+            try { shadowbot::contempt_cp=std::clamp(std::stoi(line.substr(std::string("setoption name Contempt value ").size())),0,200); }
+            catch(...) { std::cout << "info string invalid Contempt value\\n"; }
         } else if(line.rfind("setoption name Move Overhead value ",0)==0) {
             try { shadowbot::move_overhead_ms=std::clamp(std::stoi(line.substr(std::string("setoption name Move Overhead value ").size())),0,1000); }
             catch(...) { std::cout<<"info string invalid Move Overhead value\n"; }
@@ -1669,6 +1694,7 @@ int main() {
             shadowbot::counter_moves = {};
             shadowbot::history_scores = {};
             shadowbot::previous_moves = {};
+            shadowbot::static_eval_valid.fill(false);
         } else if (line == "quit") {
             break;
         }
