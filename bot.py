@@ -20,6 +20,16 @@ BOOK_ZIP=os.environ.get("SHADOWBOT_BOOK_ZIP","book.zip")
 BOOK_DEPTH=max(0,min(40,int(os.environ.get("SHADOWBOT_BOOK_DEPTH","2"))))
 SYZYGY_PATH=os.environ.get("SHADOWBOT_SYZYGY_PATH","syzygy")
 SYZYGY_MAX_PIECES=7
+
+def nnue_network_path():
+ # Prefer an explicit deployment override, then the artifact produced by the
+ # overnight trainer, and finally the legacy root-level filename.
+ candidates=[]
+ override=os.environ.get("SHADOWBOT_NNUE_PATH","").strip()
+ if override:candidates.append(Path(override))
+ candidates.extend((Path("training/artifacts/shadowbot-sbnnue2.nnue"),Path("shadowbot.nnue")))
+ return next((path for path in candidates if path.is_file()),None)
+
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson"})
 LOG=logging.getLogger("shadowbot");ACTIVE=set();LOCK=threading.Lock()
 # UPDATED: per-game-thread move source avoids cross-talk between concurrent Lichess games.
@@ -171,15 +181,16 @@ def run_shadowbot(board,state):
      eval_weights_path=os.environ.get("SHADOWBOT_EVAL_WEIGHTS_PATH","eval-weights.json")
      if Path(eval_weights_path).is_file():
       options["EvalWeightsFile"]=str(Path(eval_weights_path).resolve())
-     # UPDATED: Load the trained custom network when present; legacy evaluator remains fallback.
-     nnue_path=os.environ.get("SHADOWBOT_NNUE_PATH","shadowbot.nnue")
-     if Path(nnue_path).is_file():
-      options["NNUEFile"]=str(Path(nnue_path).resolve())
+     # Load the network produced by overnight training automatically when present.
+     nnue_path=nnue_network_path()
+     if nnue_path is not None:
+      options["NNUEFile"]=str(nnue_path.resolve())
      supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
      configured={supported[k.lower()]:v for k,v in options.items() if k.lower() in supported}
      if configured:SHADOWBOT_PROCESS.configure(configured)
-     LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Threads=%d, Move Overhead=%d ms, book=%s, Syzygy=%s",
-              hash_mb,threads,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH)
+     LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Threads=%d, Move Overhead=%d ms, book=%s, Syzygy=%s, NNUE=%s",
+              hash_mb,threads,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH,
+              str(nnue_path) if nnue_path is not None else "not found (handcrafted fallback)")
     result=SHADOWBOT_PROCESS.play(board,limit)
     if result.move is None:raise RuntimeError("Shadowbot returned no move")
     if result.move not in board.legal_moves:raise RuntimeError("Shadowbot returned illegal move "+result.move.uci())
@@ -610,8 +621,10 @@ def main():
  prepare_book()
  LOG.info("LICHESS_TOKEN startup check: present=%s", bool(TOKEN))
  # UPDATED: Report the actual RAM-budgeted hash target; no legacy 1024 MB cap.
- LOG.info("Performance profile: quota=%.2f vCPUs, engine=Shadowbot C++, hash=%s MB, threads=%s, evaluator=handcrafted",
-          allocated_vcpus(),HASH_OVERRIDE or stockfish_hash_mb(),THREADS_OVERRIDE or physical_core_count())
+ nnue_path=nnue_network_path()
+ LOG.info("Performance profile: quota=%.2f vCPUs, engine=Shadowbot C++, hash=%s MB, threads=%s, evaluator=%s",
+          allocated_vcpus(),HASH_OVERRIDE or stockfish_hash_mb(),THREADS_OVERRIDE or physical_core_count(),
+          str(nnue_path) if nnue_path is not None else "handcrafted fallback")
  # Verify the exact OAuth scopes: /api/account proves identity, not Bot API permission.
  scope_response=S.post(f"{API}/api/token/test",data=TOKEN,
                        headers={"Content-Type":"text/plain"},timeout=20)
