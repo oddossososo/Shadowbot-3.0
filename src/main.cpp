@@ -1,5 +1,8 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <mutex>
+#include <thread>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -27,15 +30,17 @@ constexpr int INF = 32000;
 constexpr int MAX_PLY = 64;
 constexpr int VALUES[] = {100, 320, 335, 500, 900, 0};
 sb::Position board = []{ sb::Position p; p.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"); return p; }();
-std::uint64_t nodes = 0;
-bool stopped = false;
+thread_local std::uint64_t nodes = 0;
+std::atomic<std::uint64_t> total_nodes{0};
+std::atomic<bool> stopped{false};
+int thread_count = 1;
 std::chrono::steady_clock::time_point hard_deadline, soft_deadline;
 bool use_deadline = false;
 int move_overhead_ms = 250;
 int contempt_cp = 35;
 sb::Color root_side = sb::Color::WHITE;
-std::array<int, MAX_PLY> static_eval_history{};
-std::array<bool, MAX_PLY> static_eval_valid{};
+thread_local std::array<int, MAX_PLY> static_eval_history{};
+thread_local std::array<bool, MAX_PLY> static_eval_valid{};
 inline int draw_score(const sb::Position& b) {
     return b.side == root_side ? -contempt_cp : contempt_cp;
 }
@@ -46,7 +51,7 @@ int syzygy_probe_limit = 7;
 int syzygy_probe_depth = 1;
 bool syzygy_50_move_rule = true;
 bool syzygy_initialized = false;
-std::uint64_t syzygy_wdl_probe_count = 0;
+thread_local std::uint64_t syzygy_wdl_probe_count = 0;
 #ifndef SHADOWBOT_DEFAULT_BOOK_PATH
 #define SHADOWBOT_DEFAULT_BOOK_PATH "book.bin"
 #endif
@@ -138,16 +143,16 @@ shadowbot::tt::Table transposition_table;
 
 // Move-ordering heuristics. Scores are kept separate from sb::Move so the
 // library's compact move representation is never overloaded.
-std::array<std::array<sb::Move, 2>, MAX_PLY> killer_moves{};
-std::array<std::array<sb::Move, 64>, 64> counter_moves{};
-std::array<std::array<std::array<int, 64>, 64>, 2> history_scores{};
+thread_local std::array<std::array<sb::Move, 2>, MAX_PLY> killer_moves{};
+thread_local std::array<std::array<sb::Move, 64>, 64> counter_moves{};
+thread_local std::array<std::array<std::array<int, 64>, 64>, 2> history_scores{};
 // Compact hashed continuation tables avoid the multi-megabyte 4-D arrays used
 // by direct indexing. The 2-ply table adds context from the move before last.
 constexpr std::size_t CONTINUATION_HISTORY_SIZE = 1u << 16;
-std::array<std::array<std::int16_t, CONTINUATION_HISTORY_SIZE>, 2> continuation_history_1{};
-std::array<std::array<std::int16_t, CONTINUATION_HISTORY_SIZE>, 2> continuation_history_2{};
-std::array<std::array<std::array<std::array<std::int16_t, 64>, 6>, 6>, 2> capture_history{};
-std::array<sb::Move, MAX_PLY> previous_moves{};
+thread_local std::array<std::array<std::int16_t, CONTINUATION_HISTORY_SIZE>, 2> continuation_history_1{};
+thread_local std::array<std::array<std::int16_t, CONTINUATION_HISTORY_SIZE>, 2> continuation_history_2{};
+thread_local std::array<std::array<std::array<std::array<std::int16_t, 64>, 6>, 6>, 2> capture_history{};
+thread_local std::array<sb::Move, MAX_PLY> previous_moves{};
 
 // Precompute late-move reductions once. This avoids repeated floating-point
 // logarithms inside the hottest part of the search tree.
@@ -193,9 +198,9 @@ bool use_history_pruning = true;
 bool use_extended_futility_pruning = true;
 bool use_multicut_pruning = false;
 // UPDATED: Counters show whether each selective rule actually fires.
-std::uint64_t razoring_attempts = 0, razoring_cutoffs = 0;
-std::uint64_t capture_futility_prunes = 0, history_prunes = 0;
-std::uint64_t extended_futility_prunes = 0, multicut_probes = 0, multicut_cutoffs = 0;
+thread_local std::uint64_t razoring_attempts = 0, razoring_cutoffs = 0;
+thread_local std::uint64_t capture_futility_prunes = 0, history_prunes = 0;
+thread_local std::uint64_t extended_futility_prunes = 0, multicut_probes = 0, multicut_cutoffs = 0;
 bool use_aspiration_windows = true;
 
 inline bool is_promotion(const sb::Move& move) {
@@ -972,6 +977,7 @@ inline bool time_up(bool force_check=false) {
 
 int quiescence(sb::Position& b, int alpha, int beta, int ply) {
     ++nodes;
+    total_nodes.fetch_add(1, std::memory_order_relaxed);
     if (b.halfMoveClock() >= 100 || sb::insufficient_material(b) || is_repetition(b)) return draw_score(b);
     if (time_up()) return evaluate(b);
     int tb_score=0;
@@ -1514,7 +1520,7 @@ void go(const std::string& command) {
         return;
     }
 
-    nodes=0; stopped=false; syzygy_wdl_probe_count=0;
+    nodes=0; total_nodes.store(0, std::memory_order_relaxed); stopped.store(false, std::memory_order_relaxed); syzygy_wdl_probe_count=0;
     transposition_table.new_generation();
     root_side = board.sideToMove();
     static_eval_valid.fill(false);
@@ -1558,6 +1564,50 @@ void go(const std::string& command) {
         soft_deadline=search_start+std::chrono::milliseconds(soft_budget);
     }
     const int first_depth = use_iterative_deepening ? 1 : max_depth;
+    const sb::Position root_snapshot = board;
+    const std::uint64_t root_key_for_helpers = board.hash();
+    std::mutex helper_result_mutex;
+    int helper_best_depth = 0, helper_best_score = -INF;
+    sb::Move helper_best_move = best_move;
+    std::vector<std::thread> helpers;
+    for (int id = 1; id < std::clamp(thread_count, 1, 64); ++id) {
+        helpers.emplace_back([&, id, root_snapshot]() mutable {
+            nodes = 0; syzygy_wdl_probe_count = 0; static_eval_valid.fill(false);
+            previous_moves.fill(sb::Move::NO_MOVE); native_move_top = 0;
+            if (nnue_network.loaded && nnue_network.format == nnue::Network::Format::Bucketed2)
+                nnue::refresh(nnue_network, root_snapshot, nnue_acc_stack[0]);
+            int last_score = 0;
+            const int start_depth = std::min(max_depth, first_depth + (id % 2));
+            for (int d = start_depth; d <= max_depth && !stopped.load(std::memory_order_relaxed); ++d) {
+                if (use_deadline && d > minimum_move_depth && std::chrono::steady_clock::now() >= soft_deadline) break;
+                int window = (use_aspiration_windows && d >= 4) ? 32 + (id % 4) * 8 : INF;
+                const int center = last_score + ((id % 3) - 1) * 8;
+                int alpha = window < INF ? std::max(-INF, center - window) : -INF;
+                int beta = window < INF ? std::min(INF, center + window) : INF;
+                int score = -INF;
+                for (;;) {
+                    score = search(root_snapshot, d, alpha, beta, 0, true);
+                    if (stopped.load(std::memory_order_relaxed)) break;
+                    if (score <= alpha && alpha > -INF) { window = std::min(INF, window * 2); alpha = std::max(-INF, last_score - window); continue; }
+                    if (score >= beta && beta < INF) { window = std::min(INF, window * 2); beta = std::min(INF, last_score + window); continue; }
+                    break;
+                }
+                if (stopped.load(std::memory_order_relaxed)) break;
+                TTEntry rec{}; if (!tt_probe(root_key_for_helpers, rec)) continue;
+                const sb::Move candidate = static_cast<sb::Move>(PackedMove{rec.move});
+                bool legal_candidate = false;
+                for (const auto& m : legal) if (m == candidate) { legal_candidate = true; break; }
+                if (!legal_candidate) continue;
+                { std::lock_guard<std::mutex> lock(helper_result_mutex);
+                  if (d > helper_best_depth || (d == helper_best_depth && score > helper_best_score)) {
+                    helper_best_depth = d; helper_best_score = score; helper_best_move = candidate;
+                  }
+                }
+                last_score = score;
+            }
+        });
+    }
+    int completed_main_depth = 0;
     for(int depth=first_depth;depth<=max_depth&&!stopped;++depth) {
         if(use_deadline&&depth>first_depth&&depth>=minimum_move_depth&&std::chrono::steady_clock::now()>=soft_deadline) break;
         int window = use_aspiration_windows && use_iterative_deepening && depth >= 4 ? 25 : INF;
@@ -1616,14 +1666,28 @@ void go(const std::string& command) {
             best_move = iteration_best;
             tt_store(board.hash(), depth, iteration_score, 0, TT_EXACT, best_move);
             previous_score = iteration_score;
+            completed_main_depth = depth;
+            { std::lock_guard<std::mutex> lock(helper_result_mutex);
+              if (depth > helper_best_depth || (depth == helper_best_depth && iteration_score > helper_best_score)) {
+                helper_best_depth = depth; helper_best_score = iteration_score; helper_best_move = best_move;
+              }
+            }
             std::cout << "info depth " << depth << " score cp " << iteration_score
-                      << " nodes " << nodes << " tbhits " << syzygy_wdl_probe_count << "\n";
+                      << " nodes " << total_nodes.load(std::memory_order_relaxed) << " tbhits " << syzygy_wdl_probe_count << "\n";
         }
     }
+    stopped.store(true, std::memory_order_relaxed);
+    for (auto& worker : helpers) if (worker.joinable()) worker.join();
+    { std::lock_guard<std::mutex> lock(helper_result_mutex);
+      if (helper_best_depth > completed_main_depth ||
+          (helper_best_depth == completed_main_depth && helper_best_score > previous_score))
+        best_move = helper_best_move;
+    }
+    const auto aggregate_nodes = total_nodes.load(std::memory_order_relaxed);
     const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now()-search_start).count();
-    std::cout << "info nodes " << nodes << " time " << elapsed
-              << " nps " << (elapsed > 0 ? nodes * 1000 / static_cast<std::uint64_t>(elapsed) : nodes * 1000)
+    std::cout << "info nodes " << aggregate_nodes << " time " << elapsed
+              << " nps " << (elapsed > 0 ? aggregate_nodes * 1000 / static_cast<std::uint64_t>(elapsed) : aggregate_nodes * 1000)
               << " tbhits " << syzygy_wdl_probe_count << "\n";
     std::cout << "info string Syzygy WDL probes " << syzygy_wdl_probe_count << "\n";
     // UPDATED: Print actual activity so the A/B test can spot inactive rules.
@@ -1650,6 +1714,7 @@ int main() {
         if (line == "uci") {
             std::cout << "id name Shadowbot 3.0\nid author Shadowbot Project\n"
                       << "option name Hash type spin default 64 min 1 max 1024\n"
+                      << "option name Threads type spin default 1 min 1 max 64\n"
                       << "option name OwnBook type check default true\n"
                       << "option name BookFile type string default " << shadowbot::book_file << "\n"
                       << "option name BookDepth type spin default 2 min 0 max 40\n"
@@ -1760,6 +1825,9 @@ int main() {
         } else if(line.rfind("setoption name Move Overhead value ",0)==0) {
             try { shadowbot::move_overhead_ms=std::clamp(std::stoi(line.substr(std::string("setoption name Move Overhead value ").size())),0,1000); }
             catch(...) { std::cout<<"info string invalid Move Overhead value\n"; }
+        } else if (line.rfind("setoption name Threads value ", 0) == 0) {
+            try { shadowbot::thread_count = std::clamp(std::stoi(line.substr(std::string("setoption name Threads value ").size())), 1, 64); }
+            catch (...) { std::cout << "info string invalid Threads value\\n"; }
         } else if (line.rfind("setoption name Hash value ", 0) == 0) {
             try {
                 std::istringstream option(line.substr(std::string("setoption name Hash value ").size()));
