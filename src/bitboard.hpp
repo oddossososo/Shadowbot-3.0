@@ -19,6 +19,7 @@ constexpr Color operator~(Color c){return Color(c^1);}
 Piece make_piece(Color c,PieceType p);
 Color color_of(Piece p);
 PieceType type_of(Piece p);
+struct PieceView { Piece value=EMPTY; operator Piece() const { return value; } Color color() const { return value==EMPTY?WHITE:color_of(value); } PieceType type() const { return value==EMPTY?NO_PIECE:type_of(value); } };
 std::string square_name(Square s);
 Square parse_square(const std::string& s);
 }

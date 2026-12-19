@@ -13,7 +13,9 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include "chess.hpp"
+#include "position.hpp"
+#include "movegen.hpp"
+#include "attacks.hpp"
 #include "polyglot_random.h"
 #include "tbprobe.h"
 
@@ -22,18 +24,18 @@ constexpr int MATE = 30000;
 constexpr int INF = 32000;
 constexpr int MAX_PLY = 64;
 constexpr int VALUES[] = {100, 320, 335, 500, 900, 0};
-chess::Board board;
+sb::Position board = []{ sb::Position p; p.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"); return p; }();
 std::uint64_t nodes = 0;
 bool stopped = false;
 std::chrono::steady_clock::time_point hard_deadline, soft_deadline;
 bool use_deadline = false;
 int move_overhead_ms = 250;
 int contempt_cp = 35;
-chess::Color root_side = chess::Color::WHITE;
+sb::Color root_side = sb::Color::WHITE;
 std::array<int, MAX_PLY> static_eval_history{};
 std::array<bool, MAX_PLY> static_eval_valid{};
-inline int draw_score(const chess::Board& b) {
-    return b.sideToMove() == root_side ? -contempt_cp : contempt_cp;
+inline int draw_score(const sb::Position& b) {
+    return b.side == root_side ? -contempt_cp : contempt_cp;
 }
 bool own_book = true;
 int book_depth = 2;
@@ -81,14 +83,14 @@ bool load_nnue(const std::string& path) {
     candidate.loaded=true; nnue=std::move(candidate); return true;
 }
 
-int nnue_evaluate(const chess::Board& b) {
+int nnue_evaluate(const sb::Position& b) {
     std::array<std::int32_t,NNUE_HIDDEN> acc{};
     for(std::size_t h=0;h<NNUE_HIDDEN;++h) acc[h]=static_cast<std::int32_t>(nnue.hidden_bias[h])*256;
-    const bool white_view=b.sideToMove()==chess::Color::WHITE;
+    const bool white_view=b.sideToMove()==sb::Color::WHITE;
     for(int sq=0;sq<64;++sq) {
-        const chess::Piece p=b.at(chess::Square(sq)); if(p==chess::Piece::NONE) continue;
+        const sb::PieceView p=b.at(sb::Square(sq)); if(p==sb::EMPTY) continue;
         const int type=static_cast<int>(p.type());
-        const bool own=(p.color()==chess::Color::WHITE)==white_view;
+        const bool own=(p.color()==sb::Color::WHITE)==white_view;
         const int oriented=white_view?sq:(sq^56);
         const std::size_t feature=static_cast<std::size_t>((own?0:6)+type)*64+static_cast<std::size_t>(oriented);
         const std::size_t base=feature*NNUE_HIDDEN;
@@ -102,23 +104,23 @@ int nnue_evaluate(const chess::Board& b) {
 
 // Fathom uses the same A1=0 square indexing as the chess library.
 struct TbPosition { std::uint64_t white, black, kings, queens, rooks, bishops, knights, pawns; unsigned rule50, castling, ep; bool turn; };
-TbPosition to_tb_position(const chess::Board& b, bool apply_rule50) {
- int ep=b.enpassantSq().index(); if(ep<0||ep>=64) ep=0;
- return {b.us(chess::Color::WHITE).getBits(),b.us(chess::Color::BLACK).getBits(),
-  b.pieces(chess::PieceType::KING).getBits(),b.pieces(chess::PieceType::QUEEN).getBits(),
-  b.pieces(chess::PieceType::ROOK).getBits(),b.pieces(chess::PieceType::BISHOP).getBits(),
-  b.pieces(chess::PieceType::KNIGHT).getBits(),b.pieces(chess::PieceType::PAWN).getBits(),
-  apply_rule50?std::min<unsigned>(100,b.halfMoveClock()):0U,
-  static_cast<unsigned>(b.castlingRights().hashIndex()),static_cast<unsigned>(ep),b.sideToMove()==chess::Color::WHITE};
+TbPosition to_tb_position(const sb::Position& b, bool apply_rule50) {
+ int ep=b.ep; if(ep<0||ep>=64) ep=0;
+ return {b.us(sb::Color::WHITE),b.us(sb::Color::BLACK),
+  b.pieces(sb::PieceType::KING),b.pieces(sb::PieceType::QUEEN),
+  b.pieces(sb::PieceType::ROOK),b.pieces(sb::PieceType::BISHOP),
+  b.pieces(sb::PieceType::KNIGHT),b.pieces(sb::PieceType::PAWN),
+  apply_rule50?std::min<unsigned>(100,b.halfmove):0U,
+  static_cast<unsigned>(b.castling),static_cast<unsigned>(ep),b.sideToMove()==sb::Color::WHITE};
 }
-bool syzygy_can_probe(const chess::Board& b) {
+bool syzygy_can_probe(const sb::Position& b) {
  if(!syzygy_initialized||syzygy_probe_limit<=0||TB_LARGEST==0) return false;
- if(b.castlingRights().hashIndex()!=0) return false;
- const unsigned count=b.occ().count(); return count<=static_cast<unsigned>(syzygy_probe_limit)&&count<=TB_LARGEST;
+ if(b.castling!=0) return false;
+ const unsigned count=__builtin_popcountll(b.occ()); return count<=static_cast<unsigned>(syzygy_probe_limit)&&count<=TB_LARGEST;
 }
-bool probe_syzygy_wdl(const chess::Board& b,int depth,int ply,int& score) {
+bool probe_syzygy_wdl(const sb::Position& b,int depth,int ply,int& score) {
  if(!syzygy_can_probe(b)||depth<syzygy_probe_depth) return false;
- if(b.halfMoveClock()!=0||b.castlingRights().hashIndex()!=0) return false;
+ if(b.halfmove!=0||b.castling!=0) return false;
  const auto p=to_tb_position(b,false);
  const unsigned r=tb_probe_wdl(p.white,p.black,p.kings,p.queens,p.rooks,p.bishops,p.knights,p.pawns,0,p.castling,p.ep,p.turn);
  if(r==TB_RESULT_FAILED) return false;
@@ -127,7 +129,7 @@ bool probe_syzygy_wdl(const chess::Board& b,int depth,int ply,int& score) {
  case TB_CURSED_WIN: score=syzygy_50_move_rule?0:MATE-ply-1; return true;
  case TB_BLESSED_LOSS: score=syzygy_50_move_rule?0:-MATE+ply+1; return true; case TB_DRAW: score=draw_score(b); return true; default:return false; }
 }
-bool probe_syzygy_root(const chess::Board& b,const chess::Movelist& legal,chess::Move& best) {
+bool probe_syzygy_root(const sb::Position& b,const sb::MoveList& legal,sb::Move& best) {
  if(!syzygy_can_probe(b)) return false;
  const auto p=to_tb_position(b,syzygy_50_move_rule);
  const unsigned r=tb_probe_root(p.white,p.black,p.kings,p.queens,p.rooks,p.bishops,p.knights,p.pawns,p.rule50,p.castling,p.ep,p.turn,nullptr);
@@ -135,9 +137,9 @@ bool probe_syzygy_root(const chess::Board& b,const chess::Movelist& legal,chess:
  ++syzygy_wdl_probe_count;
  const int from=TB_GET_FROM(r),to=TB_GET_TO(r),promotion=TB_GET_PROMOTES(r); const bool ep=TB_GET_EP(r)!=0;
  for(const auto& m:legal) {
-  if(m.from().index()!=from||m.to().index()!=to||(m.typeOf()==chess::Move::ENPASSANT)!=ep) continue;
-  int pcode=0; if(m.typeOf()==chess::Move::PROMOTION) {
-   if(m.promotionType()==chess::PieceType::QUEEN) pcode=TB_PROMOTES_QUEEN; else if(m.promotionType()==chess::PieceType::ROOK) pcode=TB_PROMOTES_ROOK; else if(m.promotionType()==chess::PieceType::BISHOP) pcode=TB_PROMOTES_BISHOP; else if(m.promotionType()==chess::PieceType::KNIGHT) pcode=TB_PROMOTES_KNIGHT;
+  if(m.from!=from||m.to!=to||(m.typeOf()==sb::Move::ENPASSANT)!=ep) continue;
+  int pcode=0; if(m.typeOf()==sb::Move::PROMOTION) {
+   if(m.promotionType()==sb::PieceType::QUEEN) pcode=TB_PROMOTES_QUEEN; else if(m.promotionType()==sb::PieceType::ROOK) pcode=TB_PROMOTES_ROOK; else if(m.promotionType()==sb::PieceType::BISHOP) pcode=TB_PROMOTES_BISHOP; else if(m.promotionType()==sb::PieceType::KNIGHT) pcode=TB_PROMOTES_KNIGHT;
   }
   if(pcode==promotion) {best=m;return true;}
  } return false;
@@ -152,23 +154,43 @@ void set_syzygy_path(const std::string& path) {
 }
 
 enum : std::uint8_t { TT_EXACT = 0, TT_ALPHA = 1, TT_BETA = 2 };
+struct PackedMove {
+    std::uint32_t value = 0;
+    PackedMove() = default;
+    PackedMove(const sb::Move& m) { *this = m; }
+    PackedMove& operator=(const sb::Move& m) {
+        if (m.from < 0 || m.to < 0) { value = 0; return *this; }
+        value = 0x80000000u | (static_cast<std::uint32_t>(m.from) & 63u) |
+                ((static_cast<std::uint32_t>(m.to) & 63u) << 6) |
+                ((static_cast<std::uint32_t>(m.promotion) & 7u) << 12) |
+                (static_cast<std::uint32_t>(m.ep) << 15) |
+                (static_cast<std::uint32_t>(m.castle) << 16);
+        return *this;
+    }
+    operator sb::Move() const {
+        if (!(value & 0x80000000u)) return sb::Move::NO_MOVE;
+        return {static_cast<int>(value & 63u), static_cast<int>((value >> 6) & 63u),
+                static_cast<sb::PieceType>((value >> 12) & 7u),
+                ((value >> 15) & 1u) != 0, ((value >> 16) & 1u) != 0};
+    }
+};
 struct TTEntry {
     std::uint64_t key = 0;
     std::int16_t score = 0;
     std::uint8_t depth = 0;
     std::uint8_t flag = TT_EXACT;
-    chess::Move best_move{};
+    PackedMove best_move{};
 };
 static_assert(sizeof(TTEntry) == 16, "TT entry must remain compact");
 std::vector<TTEntry> transposition_table;
 std::size_t tt_mask = 0;
 
-// Move-ordering heuristics. Scores are kept separate from chess::Move so the
+// Move-ordering heuristics. Scores are kept separate from sb::Move so the
 // library's compact move representation is never overloaded.
-std::array<std::array<chess::Move, 2>, MAX_PLY> killer_moves{};
-std::array<std::array<chess::Move, 64>, 64> counter_moves{};
+std::array<std::array<sb::Move, 2>, MAX_PLY> killer_moves{};
+std::array<std::array<sb::Move, 64>, 64> counter_moves{};
 std::array<std::array<std::array<int, 64>, 64>, 2> history_scores{};
-std::array<chess::Move, MAX_PLY> previous_moves{};
+std::array<sb::Move, MAX_PLY> previous_moves{};
 
 // Precompute late-move reductions once. This avoids repeated floating-point
 // logarithms inside the hottest part of the search tree.
@@ -219,26 +241,26 @@ std::uint64_t capture_futility_prunes = 0, history_prunes = 0;
 std::uint64_t extended_futility_prunes = 0, multicut_probes = 0, multicut_cutoffs = 0;
 bool use_aspiration_windows = true;
 
-inline bool is_promotion(const chess::Move& move) {
-    return move.typeOf() == chess::Move::PROMOTION;
+inline bool is_promotion(const sb::Move& move) {
+    return move.typeOf() == sb::Move::PROMOTION;
 }
 
 // Threshold Static Exchange Evaluation. This models captures on one square
 // using occupancy bitboards only; it never makes or unmakes a board move.
 constexpr int SEE_VALUE[7] = {100, 320, 330, 500, 900, 20000, 0};
 
-inline bool see_ge(const chess::Board& b, const chess::Move& move, int threshold) {
+inline bool see_ge(const sb::Position& b, const sb::Move& move, int threshold) {
     // Promotions and en-passant alter material/occupancy in special ways.
     // Keep them out of SEE pruning; they are rare and should be searched.
-    if (move.typeOf() != chess::Move::NORMAL) return threshold <= 0;
+    if (move.typeOf() != sb::Move::NORMAL) return threshold <= 0;
 
-    const chess::Square from = move.from();
-    const chess::Square to = move.to();
-    const chess::Piece moving = b.at(from);
-    const chess::Piece captured = b.at(to);
-    if (moving == chess::Piece::NONE) return false;
+    const sb::Square from = move.from;
+    const sb::Square to = move.to;
+    const sb::PieceView moving = b.at(from);
+    const sb::PieceView captured = b.at(to);
+    if (moving == sb::EMPTY) return false;
 
-    const int captured_value = captured == chess::Piece::NONE
+    const int captured_value = captured == sb::EMPTY
         ? 0 : SEE_VALUE[static_cast<int>(captured.type())];
     int swap = captured_value - threshold;
     if (swap < 0) return false;
@@ -247,50 +269,50 @@ inline bool see_ge(const chess::Board& b, const chess::Move& move, int threshold
     swap = moving_value - swap;
     if (swap <= 0) return true;
 
-    chess::Bitboard occupied = b.occ()
-        ^ chess::Bitboard::fromSquare(from)
-        ^ chess::Bitboard::fromSquare(to);
-    const chess::Color us = b.sideToMove();
-    chess::Color side = ~us;
+    sb::Bitboard occupied = b.occ()
+        ^ sb::bit(from)
+        ^ sb::bit(to);
+    const sb::Color us = b.sideToMove();
+    sb::Color side = ~us;
 
-    const chess::Bitboard knights = b.pieces(chess::PieceType::KNIGHT);
-    const chess::Bitboard bishops = b.pieces(chess::PieceType::BISHOP,
-                                               chess::PieceType::QUEEN);
-    const chess::Bitboard rooks = b.pieces(chess::PieceType::ROOK,
-                                             chess::PieceType::QUEEN);
-    chess::Bitboard attackers =
-        (chess::attacks::pawn(chess::Color::BLACK, to) &
-             b.pieces(chess::PieceType::PAWN, chess::Color::WHITE)) |
-        (chess::attacks::pawn(chess::Color::WHITE, to) &
-             b.pieces(chess::PieceType::PAWN, chess::Color::BLACK)) |
-        (chess::attacks::knight(to) & knights) |
-        (chess::attacks::bishop(to, occupied) & bishops) |
-        (chess::attacks::rook(to, occupied) & rooks) |
-        (chess::attacks::king(to) & b.pieces(chess::PieceType::KING));
+    const sb::Bitboard knights = b.pieces(sb::PieceType::KNIGHT);
+    const sb::Bitboard bishops = b.pieces(sb::PieceType::BISHOP,
+                                               sb::PieceType::QUEEN);
+    const sb::Bitboard rooks = b.pieces(sb::PieceType::ROOK,
+                                             sb::PieceType::QUEEN);
+    sb::Bitboard attackers =
+        (sb::attacks::pawn(sb::Color::BLACK, to) &
+             b.pieces(sb::PieceType::PAWN, sb::Color::WHITE)) |
+        (sb::attacks::pawn(sb::Color::WHITE, to) &
+             b.pieces(sb::PieceType::PAWN, sb::Color::BLACK)) |
+        (sb::attacks::knight(to) & knights) |
+        (sb::attacks::bishop(to, occupied) & bishops) |
+        (sb::attacks::rook(to, occupied) & rooks) |
+        (sb::attacks::king(to) & b.pieces(sb::PieceType::KING));
     attackers &= occupied;
 
     while (true) {
-        const chess::Bitboard side_attackers = attackers & b.us(side);
-        if (side_attackers.empty()) break;
+        const sb::Bitboard side_attackers = attackers & b.us(side);
+        if (side_attackers==0) break;
 
-        chess::PieceType attacker_type = chess::PieceType::NONE;
-        chess::Square attacker_square = chess::Square::NO_SQ;
+        sb::PieceType attacker_type = sb::NO_PIECE;
+        sb::Square attacker_square = -1;
         for (int p = 0; p <= 5; ++p) {
-            const auto candidate = chess::PieceType(static_cast<chess::PieceType::underlying>(p));
-            const chess::Bitboard candidates = side_attackers & b.pieces(candidate);
-            if (!candidates.empty()) {
+            const auto candidate = sb::PieceType(static_cast<int>(p));
+            const sb::Bitboard candidates = side_attackers & b.pieces(candidate);
+            if (!candidates==0) {
                 attacker_type = candidate;
-                attacker_square = static_cast<chess::Square>(candidates.lsb());
+                attacker_square = static_cast<sb::Square>(__builtin_ctzll(candidates));
                 break;
             }
         }
-        if (attacker_type == chess::PieceType::NONE) break;
+        if (attacker_type == sb::NO_PIECE) break;
 
-        occupied ^= chess::Bitboard::fromSquare(attacker_square);
+        occupied ^= sb::bit(attacker_square);
 
         // Any removed blocker can uncover either diagonal or orthogonal rays.
-        attackers |= chess::attacks::bishop(to, occupied) & bishops;
-        attackers |= chess::attacks::rook(to, occupied) & rooks;
+        attackers |= sb::attacks::bishop(to, occupied) & bishops;
+        attackers |= sb::attacks::rook(to, occupied) & rooks;
         attackers &= occupied;
 
         side = ~side;
@@ -306,17 +328,17 @@ inline bool see_ge(const chess::Board& b, const chess::Move& move, int threshold
  * take one of our pieces without losing the exchange, treat that piece as
  * hanging. This is used as a root-move safety check, not at every search node.
  */
-int free_piece_hanging_penalty(const chess::Board& b) {
-    chess::Movelist replies;
-    chess::movegen::legalmoves(replies, b);
+int free_piece_hanging_penalty(sb::Position b) {
+    sb::MoveList replies;
+    sb::generate_legal(b, replies);
 
     int largest_hanging_piece = 0;
     for (const auto& reply : replies) {
-        if (!b.isCapture(reply) || reply.typeOf() == chess::Move::ENPASSANT)
+        if (!b.is_capture(reply) || reply.typeOf() == sb::Move::ENPASSANT)
             continue;
 
-        const chess::Piece victim = b.at(reply.to());
-        if (victim == chess::Piece::NONE || victim.color() == b.sideToMove())
+        const sb::PieceView victim = b.at(reply.to);
+        if (victim == sb::EMPTY || victim.color() == b.sideToMove())
             continue;
 
         bool can_capture_safely = see_ge(b, reply, 0);
@@ -325,16 +347,16 @@ int free_piece_hanging_penalty(const chess::Board& b) {
         // particular, king captures need a legal-move check: a king can
         // sometimes take a checking queen outright, and that must never be
         // treated as a harmless exchange.
-        const chess::Piece attacker = b.at(reply.from());
-        if (attacker != chess::Piece::NONE &&
-            attacker.type() == chess::PieceType::KING) {
-            chess::Board after_capture = b;
-            after_capture.makeMove(reply);
-            chess::Movelist recaptures;
-            chess::movegen::legalmoves(recaptures, after_capture);
+        const sb::PieceView attacker = b.at(reply.from);
+        if (attacker != sb::EMPTY &&
+            attacker.type() == sb::PieceType::KING) {
+            sb::Position after_capture = b;
+            sb::StateInfo capture_state; after_capture.make_move(reply.from,reply.to,reply.promotion,capture_state,reply.ep,reply.castle);
+            sb::MoveList recaptures;
+            sb::generate_legal(after_capture, recaptures);
             can_capture_safely = false;
             for (const auto& recapture : recaptures) {
-                if (recapture.to() == reply.to() && after_capture.isCapture(recapture)) {
+                if (recapture.to == reply.to && after_capture.is_capture(recapture)) {
                     can_capture_safely = true;
                     break;
                 }
@@ -352,36 +374,36 @@ int free_piece_hanging_penalty(const chess::Board& b) {
     return largest_hanging_piece * 3 / 4;
 }
 
-std::uint64_t polyglot_hash(const chess::Board& b) {
+std::uint64_t polyglot_hash(const sb::Position& b) {
     std::uint64_t key=0;
     for(int sq=0;sq<64;++sq) {
-        const chess::Piece p=b.at(chess::Square(sq));
-        if(p==chess::Piece::NONE) continue;
+        const sb::PieceView p=b.at(sb::Square(sq));
+        if(p==sb::EMPTY) continue;
         const int type=static_cast<int>(p.type());
-        const int color=p.color()==chess::Color::WHITE?0:1;
+        const int color=p.color()==sb::Color::WHITE?0:1;
         key^=POLYGLOT_RANDOM[64*(type*2+color)+sq];
     }
     const auto rights=b.castlingRights();
-    using Side=chess::Board::CastlingRights::Side;
-    if(rights.has(chess::Color::WHITE,Side::KING_SIDE)) key^=POLYGLOT_RANDOM[768];
-    if(rights.has(chess::Color::WHITE,Side::QUEEN_SIDE)) key^=POLYGLOT_RANDOM[769];
-    if(rights.has(chess::Color::BLACK,Side::KING_SIDE)) key^=POLYGLOT_RANDOM[770];
-    if(rights.has(chess::Color::BLACK,Side::QUEEN_SIDE)) key^=POLYGLOT_RANDOM[771];
+    using Side=int;
+    if(rights.has(sb::Color::WHITE,0)) key^=POLYGLOT_RANDOM[768];
+    if(rights.has(sb::Color::WHITE,1)) key^=POLYGLOT_RANDOM[769];
+    if(rights.has(sb::Color::BLACK,0)) key^=POLYGLOT_RANDOM[770];
+    if(rights.has(sb::Color::BLACK,1)) key^=POLYGLOT_RANDOM[771];
     const int ep=b.enpassantSq().index();
     if(ep>=0&&ep<64) {
-        const int rank=ep/8+(b.sideToMove()==chess::Color::WHITE?-1:1);
+        const int rank=ep/8+(b.sideToMove()==sb::Color::WHITE?-1:1);
         bool can_capture=false;
         for(int df:{-1,1}) {
             const int file=ep%8+df;
             if(file<0||file>7||rank<0||rank>7) continue;
-            const auto p=b.at(chess::Square(file+rank*8));
-            if(p!=chess::Piece::NONE&&p.type()==chess::PieceType::PAWN&&p.color()==b.sideToMove()) {
+            const auto p=b.at(sb::Square(file+rank*8));
+            if(p!=sb::EMPTY&&p.type()==sb::PieceType::PAWN&&p.color()==b.sideToMove()) {
                 can_capture=true; break;
             }
         }
         if(can_capture) key^=POLYGLOT_RANDOM[772+ep%8];
     }
-    if(b.sideToMove()==chess::Color::WHITE) key^=POLYGLOT_RANDOM[780];
+    if(b.sideToMove()==sb::Color::WHITE) key^=POLYGLOT_RANDOM[780];
     return key;
 }
 std::uint16_t read_be16(const unsigned char* p) {
@@ -427,31 +449,31 @@ bool load_book(const std::string& path) {
     opening_book.swap(entries);
     return true;
 }
-bool decode_book_move(std::uint16_t raw,const chess::Movelist& legal,chess::Move& out) {
+bool decode_book_move(std::uint16_t raw,const sb::MoveList& legal,sb::Move& out) {
     const int to=raw&63, from=(raw>>6)&63, promo=(raw>>12)&7;
     for(const auto& m:legal) {
-        if(m.from().index()!=from) continue;
-        const int actual=m.to().index();
-        if(m.typeOf()==chess::Move::CASTLING) {
+        if(m.from!=from) continue;
+        const int actual=m.to;
+        if(m.typeOf()==sb::Move::CASTLING) {
             const int rook_sq=(from/8)*8+(to%8==7?7:0);
             if(to!=actual&&to!=rook_sq) continue;
         } else if(actual!=to) continue;
-        const int expected = m.typeOf() == chess::Move::PROMOTION
+        const int expected = m.typeOf() == sb::Move::PROMOTION
             ? static_cast<int>(m.promotionType()) : 0;
         if(expected!=promo) continue;
         out=m; return true;
     }
     return false;
 }
-bool choose_book_move(const chess::Board& b,const chess::Movelist& legal,chess::Move& out) {
+bool choose_book_move(const sb::Position& b,const sb::MoveList& legal,sb::Move& out) {
     if(opening_book.empty()) return false;
     const auto key=polyglot_hash(b);
     const auto it0=std::lower_bound(opening_book.begin(),opening_book.end(),key,
         [](const PolyglotEntry&e,std::uint64_t k){return e.key<k;});
-    std::vector<std::pair<chess::Move,std::uint64_t>> options;
+    std::vector<std::pair<sb::Move,std::uint64_t>> options;
     std::uint64_t total=0;
     for(auto it=it0;it!=opening_book.end()&&it->key==key;++it) {
-        chess::Move m{chess::Move::NO_MOVE};
+        sb::Move m{sb::Move::NO_MOVE};
         if(!decode_book_move(it->move,legal,m)) continue;
         if(it->weight==0) continue; // Polyglot weight zero marks a disabled entry.
         const std::uint64_t w=it->weight;
@@ -464,36 +486,36 @@ bool choose_book_move(const chess::Board& b,const chess::Movelist& legal,chess::
     out=options.back().first; return true;
 }
 
-inline int move_order_score(const chess::Board& b, const chess::Move& move,
-                            int ply, const chess::Move& tt_move, bool has_tt_move) {
+inline int move_order_score(const sb::Position& b, const sb::Move& move,
+                            int ply, const sb::Move& tt_move, bool has_tt_move) {
     // The TT move is always first. Promotions are next, including capture
     // promotions, so valuable promotions cannot be buried in capture ordering.
     if (has_tt_move && move == tt_move) return 300000;
 
-    const int from = move.from().index();
-    const int to = move.to().index();
-    const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
+    const int from = move.from;
+    const int to = move.to;
+    const int side = b.sideToMove() == sb::Color::WHITE ? 0 : 1;
     if (is_promotion(move)) {
         const int promoted = VALUES[static_cast<int>(move.promotionType())];
         int capture_bonus = 0;
-        if (b.isCapture(move) && move.typeOf() != chess::Move::ENPASSANT) {
-            const chess::Piece victim = b.at(move.to());
-            const chess::Piece attacker = b.at(move.from());
-            const int victim_value = victim == chess::Piece::NONE ? 100 : VALUES[static_cast<int>(victim.type())];
-            const int attacker_value = attacker == chess::Piece::NONE ? 100 : VALUES[static_cast<int>(attacker.type())];
+        if (b.is_capture(move) && move.typeOf() != sb::Move::ENPASSANT) {
+            const sb::PieceView victim = b.at(move.to);
+            const sb::PieceView attacker = b.at(move.from);
+            const int victim_value = victim == sb::EMPTY ? 100 : VALUES[static_cast<int>(victim.type())];
+            const int attacker_value = attacker == sb::EMPTY ? 100 : VALUES[static_cast<int>(attacker.type())];
             capture_bonus = victim_value * 16 - attacker_value;
         }
         return 200000 + promoted * 16 + capture_bonus;
     }
-    if (b.isCapture(move)) {
+    if (b.is_capture(move)) {
         int victim = 100;
-        if (move.typeOf() != chess::Move::ENPASSANT) {
-            const chess::Piece captured = b.at(move.to());
-            if (captured != chess::Piece::NONE)
+        if (move.typeOf() != sb::Move::ENPASSANT) {
+            const sb::PieceView captured = b.at(move.to);
+            if (captured != sb::EMPTY)
                 victim = VALUES[static_cast<int>(captured.type())];
         }
-        const chess::Piece attacker = b.at(move.from());
-        const int attacker_value = attacker == chess::Piece::NONE
+        const sb::PieceView attacker = b.at(move.from);
+        const int attacker_value = attacker == sb::EMPTY
             ? 100 : VALUES[static_cast<int>(attacker.type())];
         const int mvv_lva = victim * 16 - attacker_value;
         return (see_ge(b, move, 0) ? 100000 : -100000) + mvv_lva;
@@ -507,12 +529,12 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
         if (move == killer_moves[ply][1]) return 17000 + history_scores[side][from][to] / 8;
     }
     if (ply > 0 && ply <= MAX_PLY) {
-        const chess::Move& previous = previous_moves[ply - 1];
+        const sb::Move& previous = previous_moves[ply - 1];
         // NO_MOVE has no valid from()/to() squares. Check it before indexing
         // the countermove table (especially important at the first root ply).
-        if (previous != chess::Move::NO_MOVE) {
-            const chess::Move& counter = counter_moves[previous.from().index()]
-                                                       [previous.to().index()];
+        if (previous != sb::Move::NO_MOVE) {
+            const sb::Move& counter = counter_moves[previous.from]
+                                                       [previous.to];
             if (move == counter) return 16000 + history_scores[side][from][to] / 8;
         }
     }
@@ -520,24 +542,24 @@ inline int move_order_score(const chess::Board& b, const chess::Move& move,
 }
 // Select only the next best move instead of sorting the entire list.
 // Alpha-beta often cuts off early, so this avoids ordering moves that are never searched.
-inline void order_next_move(chess::Movelist& moves, chess::Movelist::size_type first,
-                            const chess::Board& b, int ply,
-                            const chess::Move& tt_move, bool has_tt_move,
+inline void order_next_move(sb::MoveList& moves, sb::MoveList::size_type first,
+                            const sb::Position& b, int ply,
+                            const sb::Move& tt_move, bool has_tt_move,
                             std::array<int, 256>& cached_scores,
                             std::array<bool, 256>& score_ready) {
     if (!use_move_ordering || first >= moves.size()) return;
     // Score each move at most once per node. In particular, SEE can be costly;
     // recomputing it for every selection pass made ordering quadratic in work.
-    auto score_at = [&](chess::Movelist::size_type i) {
+    auto score_at = [&](sb::MoveList::size_type i) {
         if (!score_ready[i]) {
             cached_scores[i] = move_order_score(b, moves[i], ply, tt_move, has_tt_move);
             score_ready[i] = true;
         }
         return cached_scores[i];
     };
-    chess::Movelist::size_type best = first;
+    sb::MoveList::size_type best = first;
     int best_score = score_at(first);
-    for (chess::Movelist::size_type i = first + 1; i < moves.size(); ++i) {
+    for (sb::MoveList::size_type i = first + 1; i < moves.size(); ++i) {
         const int score = score_at(i);
         if (score > best_score) {
             best = i;
@@ -551,26 +573,26 @@ inline void order_next_move(chess::Movelist& moves, chess::Movelist::size_type f
     }
 }
 
-inline void update_quiet_history(const chess::Board& b, const chess::Move& move,
+inline void update_quiet_history(const sb::Position& b, const sb::Move& move,
                                 int bonus) {
-    if (!use_history_heuristics || b.isCapture(move) || is_promotion(move)) return;
-    const int side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
-    const int from = move.from().index(), to = move.to().index();
+    if (!use_history_heuristics || b.is_capture(move) || is_promotion(move)) return;
+    const int side = b.sideToMove() == sb::Color::WHITE ? 0 : 1;
+    const int from = move.from, to = move.to;
     int& score = history_scores[side][from][to];
     // Gravity update keeps history bounded without abrupt saturation.
     score += bonus - score * std::abs(bonus) / 16384;
     score = std::clamp(score, -16384, 16384);
 }
-inline void record_quiet_cutoff(const chess::Board& b, const chess::Move& move, int ply, int depth) {
-    if (!use_history_heuristics || ply < 0 || ply >= MAX_PLY || b.isCapture(move) || is_promotion(move)) return;
+inline void record_quiet_cutoff(const sb::Position& b, const sb::Move& move, int ply, int depth) {
+    if (!use_history_heuristics || ply < 0 || ply >= MAX_PLY || b.is_capture(move) || is_promotion(move)) return;
     if (killer_moves[ply][0] != move) {
         killer_moves[ply][1] = killer_moves[ply][0];
         killer_moves[ply][0] = move;
     }
     if (ply > 0) {
-        const chess::Move& previous = previous_moves[ply - 1];
-        if (previous != chess::Move::NO_MOVE)
-            counter_moves[previous.from().index()][previous.to().index()] = move;
+        const sb::Move& previous = previous_moves[ply - 1];
+        if (previous != sb::Move::NO_MOVE)
+            counter_moves[previous.from][previous.to] = move;
     }
     // Exact depth-squared bonus, with a gravity update to keep scores bounded.
     update_quiet_history(b, move, depth * depth);
@@ -606,7 +628,7 @@ inline int score_from_tt(int score, int ply) {
 inline TTEntry* tt_entry(std::uint64_t key) {
     return !use_transposition_table || transposition_table.empty() ? nullptr : &transposition_table[key & tt_mask];
 }
-void tt_store(std::uint64_t key, int depth, int score, int ply, std::uint8_t flag, chess::Move move) {
+void tt_store(std::uint64_t key, int depth, int score, int ply, std::uint8_t flag, sb::Move move) {
     if (!use_transposition_table) return;
     TTEntry* e = tt_entry(key);
     if (!e) return;
@@ -620,17 +642,23 @@ void tt_store(std::uint64_t key, int depth, int score, int ply, std::uint8_t fla
     }
 }
 std::vector<std::uint64_t> hash_history;
-inline void make_move(chess::Board& b, chess::Move move) {
-    b.makeMove(move);
-    hash_history.push_back(b.hash());
+inline thread_local std::array<sb::StateInfo, MAX_PLY + 8> native_move_states{};
+inline thread_local int native_move_top = 0;
+inline void make_move(sb::Position& b, sb::Move move) {
+    if (native_move_top >= static_cast<int>(native_move_states.size())) return;
+    auto& state = native_move_states[native_move_top];
+    if (!b.make_move(move.from, move.to, move.promotion, state, move.ep, move.castle)) return;
+    ++native_move_top;
+    hash_history.push_back(b.key);
 }
-inline void unmake_move(chess::Board& b, chess::Move move) {
+inline void unmake_move(sb::Position& b, sb::Move) {
+    if (native_move_top <= 0) return;
     if (!hash_history.empty()) hash_history.pop_back();
-    b.unmakeMove(move);
+    b.unmake_move(native_move_states[--native_move_top]);
 }
-bool is_repetition(const chess::Board& b) {
+bool is_repetition(const sb::Position& b) {
     if (hash_history.size() < 3) return false;
-    const std::uint64_t key = b.hash();
+    const std::uint64_t key = b.key;
     const std::size_t reversible = std::min<std::size_t>(b.halfMoveClock(), hash_history.size() - 1);
     const std::size_t earliest = hash_history.size() - 1 - reversible;
     std::size_t i = hash_history.size() - 3;
@@ -643,7 +671,7 @@ bool is_repetition(const chess::Board& b) {
     return false;
 }
 
-int evaluate(const chess::Board& b) {
+int evaluate(const sb::Position& b) {
     // All terms are accumulated from White's point of view, then converted
     // to side-to-move perspective for the negamax search.
     int score = 0;
@@ -656,13 +684,13 @@ int evaluate(const chess::Board& b) {
     int king_square[2] = {-1, -1};
 
     for (int i = 0; i < 64; ++i) {
-        const chess::Piece p = b.at(chess::Square(i));
-        if (p == chess::Piece::NONE) continue;
+        const sb::PieceView p = b.at(sb::Square(i));
+        if (p == sb::EMPTY) continue;
         const int type = static_cast<int>(p.type());
         if (type < 0 || type > 5) continue;
-        const int side = p.color() == chess::Color::WHITE ? 0 : 1;
+        const int side = p.color() == sb::Color::WHITE ? 0 : 1;
         const int sign = side == 0 ? 1 : -1;
-        const chess::Square square(i);
+        const sb::Square square(i);
         const int file = i % 8;
         const int rank = i / 8;
         const int rr = side == 0 ? rank : 7 - rank;
@@ -696,14 +724,14 @@ int evaluate(const chess::Board& b) {
         // Reward durable knight outposts: advanced squares protected by a
         // friendly pawn and not challengeable by an enemy pawn.
         if (type == 1 && rr >= 3 && rr <= 5) {
-            const chess::Color own = p.color();
-            const chess::Color enemy = ~own;
+            const sb::Color own = p.color();
+            const sb::Color enemy = ~own;
             const bool pawn_supported =
-                !(chess::attacks::pawn(~own, square) &
-                  b.pieces(chess::PieceType::PAWN, own)).empty();
+                !((sb::attacks::pawn(~own, square) &
+                  b.pieces(sb::PieceType::PAWN, own)))!=0;
             const bool pawn_challenge =
-                !(chess::attacks::pawn(~enemy, square) &
-                  b.pieces(chess::PieceType::PAWN, enemy)).empty();
+                !((sb::attacks::pawn(~enemy, square) &
+                  b.pieces(sb::PieceType::PAWN, enemy)))!=0;
             if (pawn_supported && !pawn_challenge)
                 knight_outpost_score += sign * 18;
         }
@@ -717,10 +745,10 @@ int evaluate(const chess::Board& b) {
                 pawn_structure_score -= sign * 12 * (pawn_files[side][file] - 1);
         }
         for (int i = 0; i < 64; ++i) {
-            const chess::Piece p = b.at(chess::Square(i));
-            if (p == chess::Piece::NONE || static_cast<int>(p.type()) != 0)
+            const sb::PieceView p = b.at(sb::Square(i));
+            if (p == sb::EMPTY || static_cast<int>(p.type()) != 0)
                 continue;
-            if ((p.color() == chess::Color::WHITE ? 0 : 1) != side) continue;
+            if ((p.color() == sb::Color::WHITE ? 0 : 1) != side) continue;
             const int file = i % 8, rank = i / 8;
             const int rr = side == 0 ? rank : 7 - rank;
             const bool left_neighbor = file > 0 && pawn_files[side][file - 1] > 0;
@@ -731,10 +759,10 @@ int evaluate(const chess::Board& b) {
             for (int enemy_file = std::max(0, file - 1);
                  enemy_file <= std::min(7, file + 1) && passed; ++enemy_file) {
                 for (int enemy_rank = 0; enemy_rank < 8; ++enemy_rank) {
-                    const chess::Piece enemy = b.at(chess::Square(enemy_file + enemy_rank * 8));
-                    if (enemy != chess::Piece::NONE &&
+                    const sb::PieceView enemy = b.at(sb::Square(enemy_file + enemy_rank * 8));
+                    if (enemy != sb::EMPTY &&
                         static_cast<int>(enemy.type()) == 0 &&
-                        (enemy.color() == chess::Color::WHITE ? 0 : 1) != side) {
+                        (enemy.color() == sb::Color::WHITE ? 0 : 1) != side) {
                         const int enemy_rr = side == 0 ? enemy_rank : 7 - enemy_rank;
                         if (enemy_rr > rr) { passed = false; break; }
                     }
@@ -744,12 +772,12 @@ int evaluate(const chess::Board& b) {
                 // UPDATED: Passed pawns gain extra value when supported or
                 // connected, while a physically blocked passer is discounted.
                 int passer_bonus = 12 + rr * rr * 3;
-                const chess::Color own = side == 0 ? chess::Color::WHITE : chess::Color::BLACK;
-                const chess::Color enemy = ~own;
-                const chess::Square pawn_square(i);
+                const sb::Color own = side == 0 ? sb::Color::WHITE : sb::Color::BLACK;
+                const sb::Color enemy = ~own;
+                const sb::Square pawn_square(i);
                 const bool protected_pawn =
-                    !(chess::attacks::pawn(~own, pawn_square) &
-                      b.pieces(chess::PieceType::PAWN, own)).empty();
+                    !((sb::attacks::pawn(~own, pawn_square) &
+                      b.pieces(sb::PieceType::PAWN, own)))!=0;
                 if (protected_pawn) passer_bonus += 10;
                 bool connected = false;
                 for (int df = -1; df <= 1; df += 2) {
@@ -758,18 +786,18 @@ int evaluate(const chess::Board& b) {
                     for (int dr = -1; dr <= 1; ++dr) {
                         const int adjacent_rank = rank + dr;
                         if (adjacent_rank < 0 || adjacent_rank > 7) continue;
-                        const chess::Piece neighbor =
-                            b.at(chess::Square(adjacent_file + adjacent_rank * 8));
-                        if (neighbor != chess::Piece::NONE &&
-                            neighbor.type() == chess::PieceType::PAWN &&
+                        const sb::PieceView neighbor =
+                            b.at(sb::Square(adjacent_file + adjacent_rank * 8));
+                        if (neighbor != sb::EMPTY &&
+                            neighbor.type() == sb::PieceType::PAWN &&
                             neighbor.color() == own) connected = true;
                     }
                 }
                 if (connected) passer_bonus += 12;
                 const int next_rank = rank + (side == 0 ? 1 : -1);
                 if (next_rank >= 0 && next_rank < 8) {
-                    const chess::Piece blocker = b.at(chess::Square(file + next_rank * 8));
-                    if (blocker != chess::Piece::NONE && blocker.color() == enemy)
+                    const sb::PieceView blocker = b.at(sb::Square(file + next_rank * 8));
+                    if (blocker != sb::EMPTY && blocker.color() == enemy)
                         passer_bonus = std::max(0, passer_bonus - 15);
                 }
                 pawn_structure_score += sign * passer_bonus;
@@ -782,15 +810,15 @@ int evaluate(const chess::Board& b) {
         const int sign = side == 0 ? 1 : -1;
         if (bishops[side] >= 2) score += sign * 28;
         for (int i = 0; i < 64; ++i) {
-            const chess::Piece p = b.at(chess::Square(i));
-            if (p == chess::Piece::NONE || static_cast<int>(p.type()) != 3) continue;
-            if ((p.color() == chess::Color::WHITE ? 0 : 1) != side) continue;
+            const sb::PieceView p = b.at(sb::Square(i));
+            if (p == sb::EMPTY || static_cast<int>(p.type()) != 3) continue;
+            if ((p.color() == sb::Color::WHITE ? 0 : 1) != side) continue;
             const int file = i % 8;
             bool friendly_pawn = false, enemy_pawn = false;
             for (int rank = 0; rank < 8; ++rank) {
-                const chess::Piece q = b.at(chess::Square(file + rank * 8));
-                if (q == chess::Piece::NONE || static_cast<int>(q.type()) != 0) continue;
-                if ((q.color() == chess::Color::WHITE ? 0 : 1) == side)
+                const sb::PieceView q = b.at(sb::Square(file + rank * 8));
+                if (q == sb::EMPTY || static_cast<int>(q.type()) != 0) continue;
+                if ((q.color() == sb::Color::WHITE ? 0 : 1) == side)
                     friendly_pawn = true;
                 else enemy_pawn = true;
             }
@@ -821,10 +849,10 @@ int evaluate(const chess::Board& b) {
             for (int df = -1; df <= 1; ++df) {
                 const int sf = file + df;
                 if (sf < 0 || sf > 7) continue;
-                const chess::Piece shield = b.at(chess::Square(sf + shield_rank * 8));
-                if (shield != chess::Piece::NONE &&
+                const sb::PieceView shield = b.at(sb::Square(sf + shield_rank * 8));
+                if (shield != sb::EMPTY &&
                     static_cast<int>(shield.type()) == 0 &&
-                    (shield.color() == chess::Color::WHITE ? 0 : 1) == side)
+                    (shield.color() == sb::Color::WHITE ? 0 : 1) == side)
                     king_middlegame_score += sign * 8;
             }
         }
@@ -839,19 +867,19 @@ int evaluate(const chess::Board& b) {
     // It is a separate tunable term for offline teacher fitting.
     int mobility[2]{};
     for (int i = 0; i < 64; ++i) {
-        const chess::Square square(i);
-        const chess::Piece piece = b.at(square);
-        if (piece == chess::Piece::NONE) continue;
+        const sb::Square square(i);
+        const sb::PieceView piece = b.at(square);
+        if (piece == sb::EMPTY) continue;
         const int type = static_cast<int>(piece.type());
         if (type < 1 || type > 4) continue;
         std::uint64_t mask = 0;
-        if (type == 1) mask = chess::attacks::knight(square).getBits();
-        else if (type == 2) mask = chess::attacks::bishop(square, b.occ()).getBits();
-        else if (type == 3) mask = chess::attacks::rook(square, b.occ()).getBits();
-        else mask = chess::attacks::bishop(square, b.occ()).getBits() |
-                    chess::attacks::rook(square, b.occ()).getBits();
-        mask &= ~b.us(piece.color()).getBits();
-        const int side = piece.color() == chess::Color::WHITE ? 0 : 1;
+        if (type == 1) mask = sb::attacks::knight(square);
+        else if (type == 2) mask = sb::attacks::bishop(square, b.occ());
+        else if (type == 3) mask = sb::attacks::rook(square, b.occ());
+        else mask = sb::attacks::bishop(square, b.occ()) |
+                    sb::attacks::rook(square, b.occ());
+        mask &= ~b.us(piece.color());
+        const int side = piece.color() == sb::Color::WHITE ? 0 : 1;
         mobility[side] += __builtin_popcountll(mask);
     }
     const int mobility_score = mobility[0] - mobility[1];
@@ -860,7 +888,7 @@ int evaluate(const chess::Board& b) {
     score += mobility_score * eval_weights.mobility;
     score += knight_outpost_score * eval_weights.knight_outpost / 1000;
     if (nnue.loaded) return nnue_evaluate(b) * eval_weights.nnue / 1000;
-    return b.sideToMove() == chess::Color::WHITE ? score : -score;
+    return b.sideToMove() == sb::Color::WHITE ? score : -score;
 }
 
 void set_eval_weights_file(const std::string& path) {
@@ -905,13 +933,13 @@ inline bool time_up(bool force_check=false) {
     return stopped;
 }
 
-int quiescence(chess::Board& b, int alpha, int beta, int ply) {
+int quiescence(sb::Position& b, int alpha, int beta, int ply) {
     ++nodes;
-    if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return draw_score(b);
+    if (b.halfMoveClock() >= 100 || sb::insufficient_material(b) || is_repetition(b)) return draw_score(b);
     if (time_up()) return evaluate(b);
     int tb_score=0;
     if (probe_syzygy_wdl(b,0,ply,tb_score)) return tb_score;
-    const bool in_check = b.inCheck();
+    const bool in_check = b.in_check(b.side);
     // UPDATED: A checked side has no stand-pat option. Avoid running the
     // relatively expensive static evaluator at every quiescence check node.
     const int stand_pat = in_check ? -INF : evaluate(b);
@@ -921,24 +949,24 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
         if (stand_pat > alpha) alpha = stand_pat;
     }
 
-    chess::Movelist moves;
-    if (in_check) chess::movegen::legalmoves(moves, b);
-    else chess::movegen::legalmoves<chess::movegen::MoveGenType::CAPTURE>(moves, b);
+    sb::MoveList moves;
+    if (in_check) sb::generate_legal(b, moves);
+    else sb::generate_captures(b, moves);
     if (in_check && moves.empty()) return -MATE + ply;
     // UPDATED: Keep quiescence lean. Full quiet-history/SEE ordering at every
     // q-node costs more than it saves; the main search already orders captures
     // with MVV-LVA + SEE. Preserve generator order here and avoid duplicate SEE.
     for (const auto& move : moves) {
-        if (use_quiescence_see && !in_check && b.isCapture(move) && !see_ge(b, move, 0))
+        if (use_quiescence_see && !in_check && b.is_capture(move) && !see_ge(b, move, 0))
             continue;
 
         // Delta pruning: a capture that cannot possibly raise alpha even
         // after taking its victim is not worth a quiescence continuation.
         // Promotions, en-passant and check evasions are always retained.
         if (use_quiescence_delta_pruning && !in_check && !is_promotion(move) &&
-            move.typeOf() != chess::Move::ENPASSANT) {
-            const chess::Piece victim = b.at(move.to());
-            const int gain = victim == chess::Piece::NONE
+            move.typeOf() != sb::Move::ENPASSANT) {
+            const sb::PieceView victim = b.at(move.to);
+            const int gain = victim == sb::EMPTY
                 ? 0 : VALUES[static_cast<int>(victim.type())];
             if (stand_pat + gain + 180 < alpha)
                 continue;
@@ -954,10 +982,10 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
     return alpha;
 }
 
-int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_node) {
+int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_node) {
     ++nodes;
     if (time_up()) return evaluate(b);
-    if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return draw_score(b);
+    if (b.halfMoveClock() >= 100 || sb::insufficient_material(b) || is_repetition(b)) return draw_score(b);
     int tb_score=0;
     if (probe_syzygy_wdl(b,depth,ply,tb_score)) return tb_score;
     if (ply >= MAX_PLY) return evaluate(b);
@@ -973,7 +1001,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     const std::uint64_t key = b.hash();
     TTEntry* entry = tt_entry(key);
     const bool tt_hit = entry && entry->key == key;
-    chess::Move tt_move{};
+    sb::Move tt_move{};
     if (tt_hit) {
         tt_move = entry->best_move;
         if (!pv_node && entry->depth >= depth) {
@@ -984,7 +1012,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
                 return tt_score;
         }
     }
-    const bool in_check = b.inCheck();
+    const bool in_check = b.in_check(b.side);
     if (in_check && depth > 0) ++depth;
     if (depth <= 0) return quiescence(b, alpha, beta, ply);
 
@@ -1014,19 +1042,19 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     if (use_null_move_pruning && !pv_node && !in_check && depth >= 3 && static_eval >= beta) {
         int non_pawn_material = 0;
         for (int sq = 0; sq < 64; ++sq) {
-            const chess::Piece piece = b.at(chess::Square(sq));
-            if (piece == chess::Piece::NONE || piece.type() == chess::PieceType::PAWN ||
-                piece.type() == chess::PieceType::KING) continue;
+            const sb::PieceView piece = b.at(sb::Square(sq));
+            if (piece == sb::EMPTY || piece.type() == sb::PieceType::PAWN ||
+                piece.type() == sb::PieceType::KING) continue;
             non_pawn_material += VALUES[static_cast<int>(piece.type())];
         }
         if (non_pawn_material > 0) {
             // R=2 normally, R=3 in deeper nodes. Do not null-prune pawn-only
             // endings; they are especially vulnerable to zugzwang.
             const int reduction = std::min(5, 2 + depth / 4);
-            b.makeNullMove();
+            b.make_null_move();
             const int null_score = -search(b, depth - 1 - reduction,
                                            -beta, -beta + 1, ply + 1, false);
-            b.unmakeNullMove();
+            b.unmake_null_move();
             if (stopped) return 0;
             if (null_score >= beta) {
                 // A null fail-high is only a lower bound. Return beta rather than
@@ -1049,14 +1077,14 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         beta < MATE - MAX_PLY && beta > -MATE + MAX_PLY) {
         constexpr int PROBCUT_MARGIN = 120;
         const int probcut_beta = std::min(INF, beta + PROBCUT_MARGIN);
-        chess::Movelist tactical_moves;
-        chess::movegen::legalmoves<chess::movegen::MoveGenType::CAPTURE>(tactical_moves, b);
+        sb::MoveList tactical_moves;
+        sb::generate_captures(b, tactical_moves);
         std::array<int, 256> probcut_scores{};
         std::array<bool, 256> probcut_ready{};
-        for (chess::Movelist::size_type i = 0; i < tactical_moves.size(); ++i) {
+        for (sb::MoveList::size_type i = 0; i < tactical_moves.size(); ++i) {
             order_next_move(tactical_moves, i, b, ply, tt_move, tt_hit,
                             probcut_scores, probcut_ready);
-            const chess::Move move = tactical_moves[i];
+            const sb::Move move = tactical_moves[i];
             if (!is_promotion(move) && !see_ge(b, move, PROBCUT_MARGIN))
                 continue;
             make_move(b, move);
@@ -1073,19 +1101,19 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     // Three reduced-depth fail-highs are NOT trusted on their own: verify the
     // original position one ply shallower before pruning the normal move loop.
     if (use_multicut_pruning && !pv_node && !in_check && tt_hit &&
-        tt_move != chess::Move::NO_MOVE && depth >= 8 &&
+        tt_move != sb::Move::NO_MOVE && depth >= 8 &&
         beta < MATE - MAX_PLY && beta > -MATE + MAX_PLY &&
         static_eval >= beta - 120) {
-        chess::Movelist candidates;
-        chess::movegen::legalmoves(candidates, b);
+        sb::MoveList candidates;
+        sb::generate_legal(b, candidates);
         std::array<int, 256> scores{};
         std::array<bool, 256> ready{};
         int cut_count = 0;
         const int limit = std::min<int>(6, static_cast<int>(candidates.size()));
         for (int i = 0; i < limit; ++i) {
-            order_next_move(candidates, static_cast<chess::Movelist::size_type>(i),
+            order_next_move(candidates, static_cast<sb::MoveList::size_type>(i),
                             b, ply, tt_move, tt_hit, scores, ready);
-            const chess::Move candidate = candidates[static_cast<chess::Movelist::size_type>(i)];
+            const sb::Move candidate = candidates[static_cast<sb::MoveList::size_type>(i)];
             make_move(b, candidate);
             ++multicut_probes;
             const int probe = -search(b, depth - 3, -beta, -beta + 1, ply + 1, false);
@@ -1111,29 +1139,29 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
             return static_eval - margin;
     }
 
-    chess::Movelist moves;
-    chess::movegen::legalmoves(moves, b);
+    sb::MoveList moves;
+    sb::generate_legal(b, moves);
     if (moves.empty()) return in_check ? -MATE + ply : draw_score(b);
 
     // Order lazily inside the loop: if alpha-beta cuts off early, the
     // unsearched tail is never sorted.
     int best_score = -INF;
-    chess::Move best_move{chess::Move::NO_MOVE};
+    sb::Move best_move{sb::Move::NO_MOVE};
     int move_count = 0;
-    std::array<chess::Move, 64> searched_quiets{};
+    std::array<sb::Move, 64> searched_quiets{};
     int searched_quiet_count = 0;
     // Pruned quiet moves are not forgotten: retain a small deferred queue and
     // reconsider its best candidates if the searched moves all fail low.
-    std::array<chess::Move, 64> low_priority_moves{};
+    std::array<sb::Move, 64> low_priority_moves{};
     std::size_t low_priority_count = 0;
     bool beta_cutoff = false;
     std::array<int, 256> cached_move_scores{};
     std::array<bool, 256> move_score_ready{};
-    for (chess::Movelist::size_type move_index = 0; move_index < moves.size(); ++move_index) {
+    for (sb::MoveList::size_type move_index = 0; move_index < moves.size(); ++move_index) {
         order_next_move(moves, move_index, b, ply, tt_move, tt_hit,
                         cached_move_scores, move_score_ready);
-        const chess::Move move = moves[move_index];
-        const bool quiet = !b.isCapture(move) && !is_promotion(move);
+        const sb::Move move = moves[move_index];
+        const bool quiet = !b.is_capture(move) && !is_promotion(move);
 
         // Late-move pruning: after good moves have been searched, skip a few
         // low-priority quiet moves at shallow non-PV nodes.
@@ -1152,9 +1180,9 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         }
 
         // UPDATED: Conservative capture futility; special captures/promotions stay searchable.
-        if (use_capture_futility_pruning && !in_check && !pv_node && depth <= 2 && move_count > 0 && b.isCapture(move) && move.typeOf() == chess::Move::NORMAL) {
-            const chess::Piece victim = b.at(move.to());
-            const int gain = victim == chess::Piece::NONE ? 0 : VALUES[static_cast<int>(victim.type())];
+        if (use_capture_futility_pruning && !in_check && !pv_node && depth <= 2 && move_count > 0 && b.is_capture(move) && move.typeOf() == sb::Move::NORMAL) {
+            const sb::PieceView victim = b.at(move.to);
+            const int gain = victim == sb::EMPTY ? 0 : VALUES[static_cast<int>(victim.type())];
             if (static_eval + gain + 120 * depth <= alpha && !see_ge(b, move, -40 * depth)) {
                 ++capture_futility_prunes;
                 if (low_priority_count < low_priority_moves.size()) low_priority_moves[low_priority_count++] = move;
@@ -1168,8 +1196,8 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
             continue;
         }
         // UPDATED: Defer strongly negative-history quiet moves in shallow nodes.
-        const int history_side = b.sideToMove() == chess::Color::WHITE ? 0 : 1;
-        const int move_history = history_scores[history_side][move.from().index()][move.to().index()];
+        const int history_side = b.sideToMove() == sb::Color::WHITE ? 0 : 1;
+        const int move_history = history_scores[history_side][move.from][move.to];
         if (use_history_pruning && !in_check && !pv_node && depth <= 4 && move_count > 3 && quiet && move_history < -700) {
             ++history_prunes;
             if (low_priority_count < low_priority_moves.size()) low_priority_moves[low_priority_count++] = move;
@@ -1178,37 +1206,37 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
 
         // SEE pruning avoids spending search time on clearly losing captures.
         if (use_search_see_pruning && !in_check && depth <= 3 && move_count > 0 &&
-            b.isCapture(move) && !is_promotion(move) && !see_ge(b, move, -80 * depth))
+            b.is_capture(move) && !is_promotion(move) && !see_ge(b, move, -80 * depth))
             continue;
 
-        const bool recapture = ply > 0 && b.isCapture(move) &&
-            previous_moves[ply - 1] != chess::Move::NO_MOVE &&
-            move.to() == previous_moves[ply - 1].to();
+        const bool recapture = ply > 0 && b.is_capture(move) &&
+            previous_moves[ply - 1] != sb::Move::NO_MOVE &&
+            move.to == previous_moves[ply - 1].to;
 
         // Detect the passer before making the move: the source square is
         // empty afterwards, so inspecting it after make_move misses every pawn.
         bool passed_pawn_push = false;
-        const chess::Piece moving_piece = b.at(move.from());
-        if (moving_piece != chess::Piece::NONE &&
-            moving_piece.type() == chess::PieceType::PAWN && depth >= 5 &&
-            move_count < 3 && !b.isCapture(move)) {
-            const int target_rank = move.to().index() / 8;
+        const sb::PieceView moving_piece = b.at(move.from);
+        if (moving_piece != sb::EMPTY &&
+            moving_piece.type() == sb::PieceType::PAWN && depth >= 5 &&
+            move_count < 3 && !b.is_capture(move)) {
+            const int target_rank = move.to / 8;
             const bool reaches_seventh =
-                (moving_piece.color() == chess::Color::WHITE && target_rank == 6) ||
-                (moving_piece.color() == chess::Color::BLACK && target_rank == 1);
+                (moving_piece.color() == sb::Color::WHITE && target_rank == 6) ||
+                (moving_piece.color() == sb::Color::BLACK && target_rank == 1);
             if (reaches_seventh) {
-                const int file = move.to().index() % 8;
+                const int file = move.to % 8;
                 bool enemy_pawn_ahead = false;
                 for (int df = -1; df <= 1; ++df) {
                     const int f = file + df;
                     if (f < 0 || f > 7) continue;
                     for (int rank = 0; rank < 8; ++rank) {
-                        const chess::Piece q = b.at(chess::Square(f + rank * 8));
-                        if (q == chess::Piece::NONE ||
-                            q.type() != chess::PieceType::PAWN ||
+                        const sb::PieceView q = b.at(sb::Square(f + rank * 8));
+                        if (q == sb::EMPTY ||
+                            q.type() != sb::PieceType::PAWN ||
                             q.color() == moving_piece.color()) continue;
                         const bool ahead =
-                            moving_piece.color() == chess::Color::WHITE
+                            moving_piece.color() == sb::Color::WHITE
                                 ? rank > target_rank : rank < target_rank;
                         if (ahead) { enemy_pawn_ahead = true; break; }
                     }
@@ -1218,7 +1246,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         }
         previous_moves[ply] = move;
         make_move(b, move);
-        const bool gives_check = b.inCheck();
+        const bool gives_check = b.in_check(b.side);
         int score;
         // UPDATED: Do not blanket-extend checking moves. Extending the first
         // two checks at nearly every node caused a large tree expansion and
@@ -1235,8 +1263,8 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
             // smaller reductions; repeatedly unhelpful moves receive larger ones.
             const bool is_killer = ply >= 0 && ply < MAX_PLY &&
                 (move == killer_moves[ply][0] || move == killer_moves[ply][1]);
-            const int side = b.sideToMove() == chess::Color::WHITE ? 1 : 0;
-            const int history = history_scores[side][move.from().index()][move.to().index()];
+            const int side = b.sideToMove() == sb::Color::WHITE ? 1 : 0;
+            const int history = history_scores[side][move.from][move.to];
             const bool reduce = use_late_move_reductions && depth >= 3 && move_count >= 3 && quiet &&
                                 !in_check && !gives_check && !is_killer && !recapture;
             int reduction = 0;
@@ -1286,7 +1314,7 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
         depth >= 2 && low_priority_count > 0) {
         const std::size_t revisit = std::min<std::size_t>(2, low_priority_count);
         for (std::size_t i = 0; i < revisit && !stopped; ++i) {
-            const chess::Move move = low_priority_moves[i];
+            const sb::Move move = low_priority_moves[i];
             previous_moves[ply] = move;
             make_move(b, move);
             const int score = -search(b, depth - 1, -beta, -alpha, ply + 1, pv_node);
@@ -1308,18 +1336,6 @@ int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_nod
     return best_score;
 }
 
-std::uint64_t perft(chess::Board& b, int depth) {
-    if (depth <= 0) return 1;
-    chess::Movelist moves;
-    chess::movegen::legalmoves(moves, b);
-    std::uint64_t total = 0;
-    for (const auto& move : moves) {
-        b.makeMove(move);
-        total += perft(b, depth - 1);
-        b.unmakeMove(move);
-    }
-    return total;
-}
 void run_perft(const std::string& command) {
     std::istringstream input(command);
     std::string token;
@@ -1329,9 +1345,9 @@ void run_perft(const std::string& command) {
         std::cout << "info string perft depth must be 1..6\n";
         return;
     }
-    chess::Board copy = board;
+    sb::Position copy = board;
     const auto start = std::chrono::steady_clock::now();
-    const std::uint64_t count = perft(copy, depth);
+    const std::uint64_t count = sb::perft(copy, depth);
     const auto elapsed = std::max<std::int64_t>(1,
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - start).count());
@@ -1343,25 +1359,25 @@ void set_position(const std::string& command) {
     const auto moves_pos = command.find(" moves ");
     const std::string base = moves_pos == std::string::npos ? command : command.substr(0, moves_pos);
     if (base.find("startpos") != std::string::npos) {
-        board = chess::Board();
+        board = [](){ sb::Position p; p.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"); return p; }();
     } else {
         const auto fen_pos = base.find("fen ");
-        if (fen_pos == std::string::npos || !board.setFen(base.substr(fen_pos + 4))) {
+        if (fen_pos == std::string::npos || !board.set_fen(base.substr(fen_pos + 4))) {
             std::cout << "info string invalid FEN\n";
             return;
         }
     }
     hash_history.clear();
-    hash_history.push_back(board.hash());
+    hash_history.push_back(board.key);
     if (moves_pos == std::string::npos) return;
     std::istringstream input(command.substr(moves_pos + 7));
     std::string uci_move;
     while (input >> uci_move) {
-        chess::Movelist legal;
-        chess::movegen::legalmoves(legal, board);
+        sb::MoveList legal;
+        sb::generate_legal(board, legal);
         bool found = false;
         for (const auto& move : legal) {
-            if (chess::uci::moveToUci(move) == uci_move) {
+            if (sb::move_to_uci(move) == uci_move) {
                 make_move(board, move);
                 found = true;
                 break;
@@ -1401,8 +1417,8 @@ void go(const std::string& command) {
         const int usable=std::max(1,move_time-move_overhead_ms);
         soft_budget=usable; hard_budget=usable; // use the full requested movetime unless the hard deadline intervenes
     } else if(!depth_limited&&!infinite) {
-        const int remaining=board.sideToMove()==chess::Color::WHITE?wtime:btime;
-        const int increment=board.sideToMove()==chess::Color::WHITE?winc:binc;
+        const int remaining=board.side==sb::Color::WHITE?wtime:btime;
+        const int increment=board.sideToMove()==sb::Color::WHITE?winc:binc;
         if(remaining>=0) {
             const int usable=std::max(1,remaining-move_overhead_ms);
             // Keep normal moves responsive even in very long games.
@@ -1420,8 +1436,8 @@ void go(const std::string& command) {
     const int minimum_move_depth =
         (!depth_limited && !infinite && move_time < 0 && soft_budget >= 0) ? 12 : 1;
 
-    chess::Movelist legal;
-    chess::movegen::legalmoves(legal, board);
+    sb::MoveList legal;
+    sb::generate_legal(board, legal);
     if (legal.empty()) {
         std::cout << "bestmove 0000\n";
         return;
@@ -1432,31 +1448,31 @@ void go(const std::string& command) {
     static_eval_valid.fill(false);
     if(legal.size()==1) {
         std::cout << "info string only one legal move; skipping search\n";
-    std::cout << "bestmove " << chess::uci::moveToUci(legal[0]) << "\n";
+    std::cout << "bestmove " << sb::move_to_uci(legal[0]) << "\n";
         return;
     }
-    chess::Move tb_move{chess::Move::NO_MOVE};
+    sb::Move tb_move{sb::Move::NO_MOVE};
     if (probe_syzygy_root(board, legal, tb_move)) {
         std::cout << "info string Syzygy root DTZ move\n";
-        std::cout << "bestmove " << chess::uci::moveToUci(tb_move) << "\n";
+        std::cout << "bestmove " << sb::move_to_uci(tb_move) << "\n";
         return;
     }
 
     if(own_book&&minimum_move_depth<=1&&!depth_limited&&!infinite&&hash_history.size()<=static_cast<std::size_t>(book_depth*2+1)) {
-        chess::Move book_move{chess::Move::NO_MOVE};
+        sb::Move book_move{sb::Move::NO_MOVE};
         if(choose_book_move(board,legal,book_move)) {
             make_move(board, book_move);
             const int hanging_penalty = free_piece_hanging_penalty(board);
             unmake_move(board, book_move);
             if (hanging_penalty == 0) {
                 std::cout<<"info string Polyglot book move (safe)\n";
-                std::cout<<"bestmove "<<chess::uci::moveToUci(book_move)<<"\n";
+                std::cout<<"bestmove "<<sb::move_to_uci(book_move)<<"\n";
                 return;
             }
             std::cout<<"info string skipped book move: leaves a free piece\n";
         }
     }
-    chess::Move best_move=legal[0];
+    sb::Move best_move=legal[0];
     int previous_score=0;
     age_history();
     use_deadline=hard_budget>=0&&!infinite;
@@ -1476,7 +1492,7 @@ void go(const std::string& command) {
         int alpha = window < INF ? std::max(-INF, previous_score - window) : -INF;
         int beta = window < INF ? std::min(INF, previous_score + window) : INF;
         int iteration_score = -INF;
-        chess::Move iteration_best = best_move;
+        sb::Move iteration_best = best_move;
 
         for (;;) {
             int a = alpha;
@@ -1484,13 +1500,13 @@ void go(const std::string& command) {
             const std::uint64_t root_key = board.hash();
             TTEntry* root_entry = tt_entry(root_key);
             const bool has_root_tt = root_entry && root_entry->key == root_key;
-            const chess::Move root_tt_move = has_root_tt ? root_entry->best_move : chess::Move::NO_MOVE;
+            const sb::Move root_tt_move = has_root_tt ? static_cast<sb::Move>(root_entry->best_move) : sb::Move::NO_MOVE;
             std::array<int, 256> root_cached_scores{};
             std::array<bool, 256> root_score_ready{};
-            for (chess::Movelist::size_type move_index = 0; move_index < legal.size(); ++move_index) {
+            for (sb::MoveList::size_type move_index = 0; move_index < legal.size(); ++move_index) {
                 order_next_move(legal, move_index, board, 0, root_tt_move, has_root_tt,
                                 root_cached_scores, root_score_ready);
-                const chess::Move move = legal[move_index];
+                const sb::Move move = legal[move_index];
                 if (time_up(true)) break;
                 previous_moves[0] = move;
                 make_move(board, move);
@@ -1545,12 +1561,14 @@ void go(const std::string& command) {
               << " extended_futility=" << extended_futility_prunes
               << " multicut_probes=" << multicut_probes
               << " multicut_cutoffs=" << multicut_cutoffs << "\n";
-    std::cout << "bestmove " << chess::uci::moveToUci(best_move) << "\n";
+    std::cout << "bestmove " << sb::move_to_uci(best_move) << "\n";
     use_deadline = false;
 }
 }
 
 int main() {
+    sb::attacks::init();
+    sb::init_zobrist();
     shadowbot::resize_hash(64);
     shadowbot::hash_history.reserve(512);
     shadowbot::load_book(shadowbot::book_file);
@@ -1686,7 +1704,7 @@ int main() {
         } else if (line.rfind("go", 0) == 0) {
             shadowbot::go(line);
         } else if (line == "ucinewgame") {
-            shadowbot::board = chess::Board();
+            shadowbot::board = [](){ sb::Position p; p.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"); return p; }();
             shadowbot::hash_history.clear();
             shadowbot::hash_history.push_back(shadowbot::board.hash());
             std::fill(shadowbot::transposition_table.begin(), shadowbot::transposition_table.end(), shadowbot::TTEntry{});

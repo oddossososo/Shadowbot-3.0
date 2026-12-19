@@ -1,7 +1,7 @@
 name: Shadowbot 3.0 C++ Build
 on:
   push:
-    branches: [main, milestone-1-bitboards]
+    branches: [main, milestone-1-bitboards, milestone-1b-wire-search]
   pull_request:
 permissions:
   contents: read
@@ -18,6 +18,9 @@ jobs:
       # UPDATED: Parallel compilation improves build time; CMake applies O3/native/LTO/NDEBUG to the engine target.
       - name: Compile Release engine
         run: cmake --build build --config Release --parallel 2
+      # CTest executes the standalone bitboard perft and state-parity suite.
+      - name: Run native Position unit tests
+        run: ctest --test-dir build --output-on-failure
       - name: UCI smoke test
         run: |
           printf 'uci\nisready\nucinewgame\nposition startpos\ngo movetime 500\nsetoption name Hash value 32\nquit\n' | build/shadowbot | tee engine-output.txt
