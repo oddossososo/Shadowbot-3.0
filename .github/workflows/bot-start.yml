@@ -4,6 +4,7 @@ on:
   workflow_run:
     workflows: ["Shadowbot 3.0 Build and Verification"]
     types: [completed]
+  workflow_dispatch:
 
 permissions:
   actions: read
@@ -15,20 +16,49 @@ concurrency:
 
 jobs:
   start-bot:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main') ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
       - name: Check out matching bot source
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
-      - name: Download verified Shadowbot runtime
+      - name: Resolve latest successful build for manual startup
+        id: latest-build
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          RUN_ID="$(gh run list --workflow lichess-bot.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "No successful main-branch build is available to start."
+            exit 1
+          fi
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Download runtime from triggering build
+        if: github.event_name == 'workflow_run'
         uses: actions/download-artifact@v7
         with:
           name: shadowbot-runtime
           run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: runtime
+
+      - name: Download runtime from latest successful build
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/download-artifact@v7
+        with:
+          name: shadowbot-runtime
+          run-id: ${{ steps.latest-build.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: runtime
 
@@ -63,12 +93,10 @@ jobs:
         env:
           LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
           SHADOWBOT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # UPDATED: Read/write the verified source; move-results.json stays a public aggregate.
           SHADOWBOT_MEMORY_PATH: docs/memory/verified-move-results.json
           SHADOWBOT_PAGES_MEMORY_URL: https://oddossososo.github.io/Shadowbot-3.0/memory/verified-move-results.json
-          # UPDATED: Repository Variables can tune the experience-book safeguards.
           SHADOWBOT_LEARNING_BACKEND: ${{ vars.SHADOWBOT_LEARNING_BACKEND || 'json' }}
-          SHADOWBOT_LEARNING_MIN_GAMES: ${{ vars.SHADOWBOT_LEARNING_MIN_GAMES || '5' }}
+          SHADOWBOT_LEARNING_MIN_GAMES: '5'
           SHADOWBOT_LEARNING_MIN_WIN_RATE: ${{ vars.SHADOWBOT_LEARNING_MIN_WIN_RATE || '0.45' }}
           SHADOWBOT_LEARNING_UCB_EXPLORATION: ${{ vars.SHADOWBOT_LEARNING_UCB_EXPLORATION || '0.08' }}
           SHADOWBOT_BOOK_VERIFY_DEPTH: ${{ vars.SHADOWBOT_BOOK_VERIFY_DEPTH || '4' }}
