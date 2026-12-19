@@ -14,8 +14,8 @@ from requests.adapters import HTTPAdapter
 
 LOG = logging.getLogger("shadowbot.tablebase")
 TABLEBASE_URL = "https://tablebase.lichess.ovh/standard"
-REQUEST_TIMEOUT_SECONDS = 0.15
-MIN_CLOCK_MS = 1500
+REQUEST_TIMEOUT_SECONDS = 0.5
+MIN_CLOCK_MS = 2000
 MAX_PIECES = 7
 CACHE_TTL_SECONDS = max(30, int(os.environ.get("SHADOWBOT_SYZYGY_CACHE_TTL", "3600")))
 _CACHE: dict[str, tuple[float, str | None]] = {}
@@ -121,7 +121,7 @@ def get_online_tablebase_move(board: chess.Board, state: dict[str, Any] | None =
             payload = future.result(timeout=REQUEST_TIMEOUT_SECONDS)
         except FutureTimeoutError:
             future.cancel()
-            LOG.info("Online Syzygy exceeded the 150ms deadline; falling back to C++ search")
+            LOG.info("Online Syzygy exceeded the 500ms deadline; falling back to C++ search")
             return None
         if not isinstance(payload, dict):
             return None
