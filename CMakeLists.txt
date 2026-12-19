@@ -23,6 +23,21 @@ if(NOT chess_library_POPULATED)
  FetchContent_Populate(chess_library)
 endif()
 add_executable(shadowbot src/main.cpp)
+# Standalone native bitboard core/perft validation; intentionally independent
+# of the legacy chess::Board engine until the Step 1B integration.
+add_executable(native_perft_test
+    tests/native_perft.cpp
+    src/bitboard.cpp
+    src/attacks.cpp
+    src/position.cpp
+    src/movegen.cpp
+)
+target_include_directories(native_perft_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(native_perft_test PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+    $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:-O3 -DNDEBUG>
+)
+add_test(NAME native_perft COMMAND native_perft_test)
 target_include_directories(shadowbot PRIVATE ${chess_library_SOURCE_DIR}/include)
 target_link_libraries(shadowbot PRIVATE fathom)
 # Keep the default binary portable across GitHub-hosted x86_64 and ARM runners.
