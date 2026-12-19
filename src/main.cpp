@@ -1343,7 +1343,7 @@ std::uint64_t perft(sb::Position& b, int depth) {
     std::uint64_t total = 0;
     for (const auto& move : moves) {
         sb::StateInfo state; b.make_move(move.from,move.to,move.promotion,state,move.ep,move.castle);
-        total += perft(b, depth - 1);
+        total += shadowbot::perft(b, depth - 1);
         b.unmake_move(state);
     }
     return total;
@@ -1512,7 +1512,7 @@ void go(const std::string& command) {
             const std::uint64_t root_key = board.hash();
             TTEntry* root_entry = tt_entry(root_key);
             const bool has_root_tt = root_entry && root_entry->key == root_key;
-            const sb::Move root_tt_move = has_root_tt ? root_entry->best_move : sb::Move::NO_MOVE;
+            const sb::Move root_tt_move = has_root_tt ? static_cast<sb::Move>(root_entry->best_move) : sb::Move::NO_MOVE;
             std::array<int, 256> root_cached_scores{};
             std::array<bool, 256> root_score_ready{};
             for (sb::MoveList::size_type move_index = 0; move_index < legal.size(); ++move_index) {
