@@ -1572,6 +1572,8 @@ void go(const std::string& command) {
     int helper_best_depth = 0, helper_best_score = -INF;
     sb::Move helper_best_move = best_move;
     std::vector<std::thread> helpers;
+#ifndef __EMSCRIPTEN__
+    // Browser builds stay single-threaded because GitHub Pages cannot set COOP/COEP.
     for (int id = 1; id < std::clamp(thread_count, 1, 64); ++id) {
         helpers.emplace_back([&, id, root_snapshot]() mutable {
             nodes = 0; syzygy_wdl_probe_count = 0; static_eval_valid.fill(false);
@@ -1610,6 +1612,7 @@ void go(const std::string& command) {
             }
         });
     }
+#endif
     int completed_main_depth = 0;
     for(int depth=first_depth;depth<=max_depth&&!stopped;++depth) {
         if(use_deadline&&depth>first_depth&&depth>=minimum_move_depth&&std::chrono::steady_clock::now()>=soft_deadline) break;
@@ -1680,12 +1683,14 @@ void go(const std::string& command) {
         }
     }
     stopped.store(true, std::memory_order_relaxed);
+#ifndef __EMSCRIPTEN__
     for (auto& worker : helpers) if (worker.joinable()) worker.join();
     { std::lock_guard<std::mutex> lock(helper_result_mutex);
       if (helper_best_depth > completed_main_depth ||
           (helper_best_depth == completed_main_depth && helper_best_score > previous_score))
         best_move = helper_best_move;
     }
+#endif
     const auto aggregate_nodes = total_nodes.load(std::memory_order_relaxed);
     const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now()-search_start).count();
