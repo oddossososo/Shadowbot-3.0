@@ -13,7 +13,7 @@ class TablebaseTests(unittest.TestCase):
 
     @patch("tablebase._SESSION.get")
     def test_winning_seven_piece_position_selects_fastest_win(self, get):
-        board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - 99 1")
+        board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - - 99 1")
         # Seven pieces: K+2R+2P vs K+Q. Categories are opponent POV.
         self.assertEqual(len(board.piece_map()), 7)
         legal = list(board.legal_moves)
@@ -33,7 +33,7 @@ class TablebaseTests(unittest.TestCase):
 
     @patch("tablebase._SESSION.get")
     def test_avoids_cursed_win_for_opponent_near_50_move_rule(self, get):
-        board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - 99 1")
+        board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - - 99 1")
         legal = list(board.legal_moves)
         self.assertTrue(legal)
         get.return_value = Mock(
@@ -52,7 +52,7 @@ class TablebaseTests(unittest.TestCase):
         # Halfmove clock 99 makes the 50-move-rule distinction especially
         # important. Categories are from the opponent's perspective:
         # blessed-loss means our side has a cursed win.
-        board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - 99 1")
+        board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - - 99 1")
         legal = list(board.legal_moves)
         get.return_value = Mock(
             raise_for_status=Mock(),
@@ -66,13 +66,13 @@ class TablebaseTests(unittest.TestCase):
 
     @patch("tablebase._SESSION.get", side_effect=requests.Timeout("slow"))
     def test_timeout_falls_back_to_none(self, get):
-        board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - 99 1")
+        board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - - 99 1")
         self.assertIsNone(tablebase.get_online_tablebase_move(board, {"wtime": 10000}))
         get.assert_called_once()
 
     @patch("tablebase._SESSION.get")
     def test_low_clock_skips_http(self, get):
-        board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - 99 1")
+        board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - - 99 1")
         self.assertIsNone(tablebase.get_online_tablebase_move(board, {"wtime": 1499}))
         get.assert_not_called()
 
