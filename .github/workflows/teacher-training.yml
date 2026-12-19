@@ -221,7 +221,30 @@ jobs:
             echo "Training report unchanged; nothing to commit."
           else
             git commit -m "Publish new Shadowbot teacher training results"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
+
+            # Other workflows may update main during the multi-hour training run.
+            # Rebase this generated-results commit onto the latest remote tip and
+            # retry if another push wins the race. Never force-push over newer work.
+            PUSHED=false
+            for attempt in 1 2 3 4 5; do
+              echo "Publishing training results (attempt ${attempt}/5)..."
+              git fetch origin "${GITHUB_REF_NAME}"
+              if ! git rebase "origin/${GITHUB_REF_NAME}"; then
+                git rebase --abort || true
+                echo "::error::Could not rebase training results cleanly; refusing to overwrite concurrent changes."
+                exit 1
+              fi
+              if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+                PUSHED=true
+                break
+              fi
+              echo "Remote moved during push; retrying after a short delay."
+              sleep $((attempt * 3))
+            done
+            if [[ "${PUSHED}" != "true" ]]; then
+              echo "::error::Could not publish training results after five safe push attempts."
+              exit 1
+            fi
           fi
 
       - name: Publish updated GitHub Pages memory
