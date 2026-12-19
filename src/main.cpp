@@ -1564,7 +1564,7 @@ void go(const std::string& command) {
         soft_deadline=search_start+std::chrono::milliseconds(soft_budget);
     }
     const int first_depth = use_iterative_deepening ? 1 : max_depth;
-    const sb::Position root_snapshot = board;
+    sb::Position root_snapshot = board;
     const std::uint64_t root_key_for_helpers = board.hash();
     std::mutex helper_result_mutex;
     int helper_best_depth = 0, helper_best_score = -INF;
