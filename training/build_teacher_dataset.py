@@ -99,6 +99,11 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
     try:
         for name, path in engines.items():
             opened[name] = chess.engine.SimpleEngine.popen_uci(path, timeout=90)
+            if name == "lc0":
+                lc0_weights = os.environ.get("LC0_WEIGHTS_PATH", "")
+                if not lc0_weights or not Path(lc0_weights).is_file():
+                    raise FileNotFoundError("LC0_WEIGHTS_PATH must point to a compatible Lc0 network")
+                opened[name].configure({"WeightsFile": lc0_weights})
         with pgn_path.open("r", encoding="utf-8", errors="replace") as pgn:
             while len(rows_by_fen) < max_positions:
                 game = chess.pgn.read_game(pgn)
