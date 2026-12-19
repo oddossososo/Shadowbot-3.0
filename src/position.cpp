@@ -10,11 +10,11 @@ void init_z(){if(ready)return;std::mt19937_64 g(0x534841444f57424fULL);for(auto&
 }
 Bitboard Position::occupied()const{return occupied(WHITE)|occupied(BLACK);}
 Bitboard Position::occupied(Color c)const{Bitboard b=0;for(auto x:piece_bb[c])b|=x;return b;}
-Square Position::king_square(Color c)const{Bitboard b=pieces[c][KING];return b?__builtin_ctzll(b):-1;}
+Square Position::king_square(Color c)const{Bitboard b=piece_bb[c][KING];return b?__builtin_ctzll(b):-1;}
 void Position::put(Square s,Piece p){
  if(s<0||s>=64||p==EMPTY)return;
  init_z();
- board[s]=p;pieces[color_of(p)][type_of(p)]|=bit(s);
+ board[s]=p;piece_bb[color_of(p)][type_of(p)]|=bit(s);
  const auto z=Z[p][s];key^=z;
  if(type_of(p)==PAWN)pawn_key^=z;else nonpawn_key^=z;
 }
@@ -24,11 +24,11 @@ Piece Position::remove(Square s){
  if(p){
   init_z();const auto z=Z[p][s];key^=z;
   if(type_of(p)==PAWN)pawn_key^=z;else nonpawn_key^=z;
-  pieces[color_of(p)][type_of(p)]&=~bit(s);board[s]=EMPTY;
+  piece_bb[color_of(p)][type_of(p)]&=~bit(s);board[s]=EMPTY;
  }
  return p;
 }
-bool Position::attacked(Square s,Color by)const{Bitboard o=occupied();if(pawn_attacks(~by,s)&pieces[by][PAWN])return true;if(knight_attacks(s)&pieces[by][KNIGHT])return true;if(king_attacks(s)&pieces[by][KING])return true;return (bishop_attacks(s,o)&(pieces[by][BISHOP]|pieces[by][QUEEN]))||(rook_attacks(s,o)&(pieces[by][ROOK]|pieces[by][QUEEN]));}
+bool Position::attacked(Square s,Color by)const{Bitboard o=occupied();if(pawn_attacks(~by,s)&piece_bb[by][PAWN])return true;if(knight_attacks(s)&piece_bb[by][KNIGHT])return true;if(king_attacks(s)&piece_bb[by][KING])return true;return (bishop_attacks(s,o)&(piece_bb[by][BISHOP]|piece_bb[by][QUEEN]))||(rook_attacks(s,o)&(piece_bb[by][ROOK]|piece_bb[by][QUEEN]));}
 bool Position::in_check(Color c)const{Square k=king_square(c);return k>=0&&attacked(k,~c);}
 bool Position::set_fen(const std::string& fenstr){init_z();*this=Position{};std::istringstream in(fenstr);std::string placement,turn,castle,eps;if(!(in>>placement>>turn>>castle>>eps))return false;int r=7,f=0;for(char ch:placement){if(ch=='/'){r--;f=0;continue;}if(ch>='1'&&ch<='8'){f+=ch-'0';continue;}Color c=ch>='a'&&ch<='z'?BLACK:WHITE;char u=char(ch>='a'&&ch<='z'?ch-'a'+'A':ch);PieceType t=u=='P'?PAWN:u=='N'?KNIGHT:u=='B'?BISHOP:u=='R'?ROOK:u=='Q'?QUEEN:u=='K'?KING:NO_PIECE;if(t==NO_PIECE||f>=8||r<0)return false;put(make_square(f++,r),make_piece(c,t));}side=turn=="b"?BLACK:WHITE;castling=0;if(castle!="-"){if(castle.find('K')!=std::string::npos)castling|=1;if(castle.find('Q')!=std::string::npos)castling|=2;if(castle.find('k')!=std::string::npos)castling|=4;if(castle.find('q')!=std::string::npos)castling|=8;}ep=eps=="-"?-1:parse_square(eps);in>>halfmove>>fullmove;
  key=0;pawn_key=0;nonpawn_key=0;for(int s=0;s<64;s++)if(board[s]){auto p=board[s];key^=Z[p][s];if(type_of(p)==PAWN)pawn_key^=Z[p][s];else nonpawn_key^=Z[p][s];}key^=C[castling];if(ep>=0)key^=E[file_of(ep)];if(side==BLACK)key^=TURN;return true;}
