@@ -31,6 +31,7 @@ constexpr int MAX_PLY = 64;
 constexpr int VALUES[] = {100, 320, 335, 500, 900, 0};
 sb::Position board = []{ sb::Position p; p.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"); return p; }();
 thread_local std::uint64_t nodes = 0;
+thread_local sb::Move completed_root_move{sb::Move::NO_MOVE};
 std::atomic<std::uint64_t> total_nodes{0};
 std::atomic<bool> stopped{false};
 int thread_count = 1;
@@ -1403,6 +1404,7 @@ int search(sb::Position& b, int depth, int alpha, int beta, int ply, bool pv_nod
         const std::uint8_t bound = best_score <= alpha_original ? TT_ALPHA :
                                    best_score >= beta ? TT_BETA : TT_EXACT;
         tt_store(key, depth, best_score, ply, bound, best_move);
+        if (ply == 0) completed_root_move = best_move;
     }
     return best_score;
 }
@@ -1586,6 +1588,7 @@ void go(const std::string& command) {
                 int beta = window < INF ? std::min(INF, center + window) : INF;
                 int score = -INF;
                 for (;;) {
+                    completed_root_move = sb::Move::NO_MOVE;
                     score = search(root_snapshot, d, alpha, beta, 0, true);
                     if (stopped.load(std::memory_order_relaxed)) break;
                     if (score <= alpha && alpha > -INF) { window = std::min(INF, window * 2); alpha = std::max(-INF, last_score - window); continue; }
@@ -1593,8 +1596,8 @@ void go(const std::string& command) {
                     break;
                 }
                 if (stopped.load(std::memory_order_relaxed)) break;
-                TTEntry rec{}; if (!tt_probe(root_key_for_helpers, rec)) continue;
-                const sb::Move candidate = static_cast<sb::Move>(PackedMove{rec.move});
+                const sb::Move candidate = completed_root_move;
+                if (candidate == sb::Move::NO_MOVE) continue;
                 bool legal_candidate = false;
                 for (const auto& m : legal) if (m == candidate) { legal_candidate = true; break; }
                 if (!legal_candidate) continue;

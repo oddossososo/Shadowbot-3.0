@@ -29,6 +29,7 @@ int main() {
     }
     for (auto& t : threads) t.join();
     assert(!failed.load());
+    table.new_generation(); // force the final known-value probe past any stale collision
     shadowbot::tt::Record r{};
     table.store(0x12345678ULL, -321, 42, 0, 0x1abcd);
     assert(table.probe(0x12345678ULL, r));
