@@ -506,6 +506,8 @@ def should_accept_challenge(challenge):
     variant_info = challenge.get("variant") or {}
     variant = variant_info.get("key") if isinstance(variant_info, dict) else variant_info
     time_control = challenge.get("timeControl") or {}
+    if not isinstance(time_control, dict):
+        return False
     try:
         limit = int(time_control.get("limit") or 0)
     except (TypeError, ValueError):
