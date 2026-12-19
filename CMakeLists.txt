@@ -22,7 +22,7 @@ FetchContent_GetProperties(chess_library)
 if(NOT chess_library_POPULATED)
  FetchContent_Populate(chess_library)
 endif()
-add_executable(shadowbot src/main.cpp src/bitboard.cpp src/attacks.cpp src/position.cpp src/movegen.cpp)
+add_executable(shadowbot src/main.cpp src/bitboard.cpp src/attacks.cpp src/position.cpp src/movegen.cpp src/nnue.cpp)
 # Standalone native bitboard core/perft validation; intentionally independent
 # of the legacy chess::Board engine until the Step 1B integration.
 add_executable(native_perft_test
