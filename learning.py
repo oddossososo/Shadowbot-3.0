@@ -20,10 +20,12 @@ LOG = logging.getLogger("shadowbot.learning")
 DATA_DIR = Path(os.environ.get("SHADOWBOT_LEARNING_DIR", "/data/shadowbot-learning"))
 DATA_FILE = DATA_DIR / "move-results.json"
 _LOCK = threading.Lock()
-# UPDATED: confidence settings are tunable, with a safe 3-5 game evidence gate.
-_MIN_GAMES = max(3, min(5, int(os.environ.get("SHADOWBOT_LEARNING_MIN_GAMES", "3"))))
+# Require five completed games by default; allow operators to raise the bar.
+_MIN_GAMES = max(1, min(100, int(os.environ.get("SHADOWBOT_LEARNING_MIN_GAMES", "5"))))
 _MIN_WIN_RATE = min(1.0, max(0.0, float(os.environ.get("SHADOWBOT_LEARNING_MIN_WIN_RATE", "0.45"))))
-_UCB_EXPLORATION = max(0.0, float(os.environ.get("SHADOWBOT_LEARNING_UCB_EXPLORATION", "0.08")))
+# UCB1 exploration coefficient. This only ranks candidates after the evidence
+# and safety gates; it never makes an unproven move eligible.
+_UCB_EXPLORATION = max(0.0, min(2.0, float(os.environ.get("SHADOWBOT_LEARNING_UCB_EXPLORATION", "0.35"))))
 _BACKEND = os.environ.get("SHADOWBOT_LEARNING_BACKEND", "json").strip().lower()
 if _BACKEND not in ("json", "sqlite"):
     LOG.warning("Unknown learning backend %r; using JSON", _BACKEND)
@@ -264,8 +266,12 @@ def suggest_move(board, allowed_moves=None):
         win_rate = (wins + 0.5 * draws + 1.0) / (games + 2.0)
         if win_rate < _MIN_WIN_RATE:
             continue
-        # UPDATED: UCB1-style exploration only ranks moves that passed confidence/safety.
-        bonus = _UCB_EXPLORATION * math.sqrt(math.log(max(2, total_at_position + 1)) / games)
+        # UCB1-style bonus ranks only moves that passed the confidence and
+        # score gates. Use the total observations at this position, not a
+        # global count, so unrelated positions cannot distort exploration.
+        bonus = _UCB_EXPLORATION * math.sqrt(
+            math.log(max(2, total_at_position)) / games
+        )
         candidates.append((win_rate + bonus, win_rate, games, uci))
     candidates.sort(reverse=True)
     for _, win_rate, games, uci in candidates:
@@ -280,7 +286,21 @@ def suggest_move(board, allowed_moves=None):
     return None
 
 def _position_key(fen):
-    return " ".join(fen.split()[:4])
+    """Canonical position key, retaining en-passant only when a legal capture exists.
+
+    FENs with an irrelevant en-passant target describe the same legal position
+    as FENs without it. python-chess' 'legal' mode handles pinned pawns too.
+    Keep the legacy four-field key layout for backwards compatibility.
+    """
+    try:
+        import chess
+        board = chess.Board(fen)
+        canonical = board.fen(en_passant="legal")
+        return " ".join(canonical.split()[:4])
+    except (ImportError, ValueError, TypeError):
+        # Preserve compatibility for malformed historical records; callers
+        # still validate moves against a real board before using them.
+        return " ".join(str(fen).split()[:4])
 
 
 def record_selfplay_game(positions, result):
