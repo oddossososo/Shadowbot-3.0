@@ -24,6 +24,10 @@ POSITIONS = {
 }
 
 def run(engine, position, enabled, label):
+    # Iterative deepening is a benchmark invariant: without it, a 3-second
+    # search may time out before completing its first iteration and emit no
+    # "info depth" line. Keep it enabled while isolating the tested feature.
+    enabled = set(enabled) | {"UseIterativeDeepening"}
     commands = ["uci", "setoption name OwnBook value false",
                 "setoption name SyzygyPath value <empty>",
                 "setoption name Move Overhead value 0",
@@ -62,7 +66,8 @@ def main():
         print(f"{baseline['label']}: depth={baseline['depth']} nodes={baseline['nodes']} "
               f"nps={baseline['nps']} bestmove={baseline['bestmove']}")
 
-        # UPDATED: Isolate every new feature instead of hiding its effect in all-on.
+        # Isolate each feature while retaining iterative deepening for a
+        # comparable fixed-time search and a completed depth result.
         for feature in FEATURES:
             result = run(engine, position, {feature}, f"{position_name}/{feature}")
             depth_delta = result["depth"] - baseline["depth"]
