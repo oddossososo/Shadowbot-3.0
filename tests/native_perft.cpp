@@ -36,7 +36,7 @@ for(auto c:cases){
  sb::Position bare;if(!bare.set_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")||!sb::insufficient_material(bare))return 20;
  sb::Position minors;if(!minors.set_fen("4k3/8/8/8/8/8/8/2B1K3 w - - 0 1")||!sb::insufficient_material(minors))return 21;
  sb::Position mating;if(!mating.set_fen("4k3/8/8/8/8/8/8/1N2K3 w - - 0 1")||!sb::insufficient_material(mating))return 22;
- if(!sb::is_square_attacked(start,4,sb::BLACK)||start.in_check(sb::WHITE)) { /* start position is not checked */ }\n std::cout<<"fixed-capacity staged movegen, UCI, FEN and draw-state checks passed\\n";
+ if(sb::is_square_attacked(start,4,sb::BLACK)||start.in_check(sb::WHITE))return 25;\n std::cout<<"fixed-capacity staged movegen, UCI, FEN and draw-state checks passed\\n";
  // Every generated root move must produce the same incremental keys as a
  // fresh FEN parse, and unmake must restore all three keys exactly.
  sb::Position root;if(!root.set_fen(cases[0].fen))return 2;
