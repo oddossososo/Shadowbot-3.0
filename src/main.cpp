@@ -1405,7 +1405,7 @@ void go(const std::string& command) {
     const int minimum_move_depth =
         (!depth_limited && !infinite && move_time < 0 && soft_budget >= 0) ? 12 : 1;
 
-    if (nnue.loaded && nnue.format == nnue::Network::Format::Bucketed2) {
+    if (nnue_network.loaded && nnue_network.format == nnue::Network::Format::Bucketed2) {
         native_move_top = 0;
         nnue::refresh(nnue_network, board, nnue_acc_stack[0]);
     }
