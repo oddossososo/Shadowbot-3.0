@@ -38,7 +38,7 @@ def feature_indices(board):
                 file = 7 - file
             rank = chess.square_rank(sq)
             relative = 0 if piece.color == perspective else 6
-            idx = bucket * INPUTS + (relative + piece.piece_type) * 64 + rank * 8 + file
+            idx = bucket * INPUTS + (relative + piece.piece_type - 1) * 64 + rank * 8 + file
             out[view, slot] = idx
             slot += 1
     return out
@@ -103,20 +103,42 @@ def forward(indices, params):
 def train(train_data, valid_data, epochs, seed, batch_size):
     rng = np.random.default_rng(seed)
     (x, y, sw), (vx, vy, vsw) = train_data, valid_data
+    y_norm, vy_norm = y / 400.0, vy / 400.0
     fb = np.full(ACC, 10.0, dtype=np.float32)
-    fw = rng.normal(0.0, 0.18, (FEATURES, ACC)).astype(np.float32)
+    fw = rng.normal(0.0, 0.25, (FEATURES, ACC)).astype(np.float32)
     hb = np.zeros(HIDDEN, dtype=np.float32)
     hw = rng.normal(0.0, 2.0, (ACC * 2, HIDDEN)).astype(np.float32)
     fwout = rng.normal(0.0, 2.0, HIDDEN).astype(np.float32)
-    outbias = np.float32(np.average(y, weights=sw))
+    outbias = np.float32(np.average(y_norm, weights=sw))
+
+    # Sparse-row Adam for the 7680x256 feature table; dense Adam for the small
+    # hidden/output layers. Only active feature rows are updated per minibatch.
+    m_fb, v_fb = np.zeros_like(fb), np.zeros_like(fb)
+    m_fw, v_fw = np.zeros_like(fw), np.zeros_like(fw)
+    m_hb, v_hb = np.zeros_like(hb), np.zeros_like(hb)
+    m_hw, v_hw = np.zeros_like(hw), np.zeros_like(hw)
+    m_out, v_out = np.zeros_like(fwout), np.zeros_like(fwout)
+    m_bias = np.float32(0.0); v_bias = np.float32(0.0)
+    step = 0
+    beta1, beta2, eps = 0.9, 0.999, 1e-8
+
+    def adam(param, m, v, grad, lr, t):
+        m *= beta1
+        m += (1.0 - beta1) * grad
+        v *= beta2
+        v += (1.0 - beta2) * grad * grad
+        mh = m / (1.0 - beta1 ** t)
+        vh = v / (1.0 - beta2 ** t)
+        param -= lr * mh / (np.sqrt(vh) + eps)
+
     for epoch in range(epochs):
         order = rng.permutation(len(x))
         losses = []
         for start in range(0, len(order), batch_size):
             ids = order[start:start + batch_size]
-            xb, yb, wb = x[ids], y[ids] / 400.0, sw[ids]
+            xb, yb, wb = x[ids], y_norm[ids], sw[ids]
             wb = wb / max(1e-6, float(wb.mean()))
-            pred, (features, z, h) = forward(xb, (fb, fw, hb, hw, fwout, outbias / 400.0))
+            pred, (features, z, h) = forward(xb, (fb, fw, hb, hw, fwout, outbias))
             err = pred - yb
             losses.append(float(np.sum(wb * err * err) / np.sum(wb)))
             d = (2.0 / np.sum(wb)) * wb * err
@@ -128,24 +150,44 @@ def train(train_data, valid_data, epochs, seed, batch_size):
             g_hb = g_z.sum(axis=0)
             g_features = g_z @ hw.T
             g_acc = g_features[:, :ACC] + g_features[:, ACC:]
-            # Sparse feature updates: each active piece contributes to both
-            # perspective accumulators using the same bucketed feature table.
-            for view in range(2):
-                for slot in range(PIECES):
-                    fids = xb[:, view, slot]
-                    mask = fids >= 0
-                    if np.any(mask):
-                        np.add.at(fw, fids[mask], -0.00003 * g_acc[mask])
-            fb -= 0.00003 * g_acc.sum(axis=0)
-            hw -= 0.00015 * g_hw
-            hb -= 0.00015 * g_hb
-            fwout -= 0.025 * g_fwout
-            outbias -= np.float32(0.025 * 400.0 * g_out)
-        pred, _ = forward(vx, (fb, fw, hb, hw, fwout, outbias / 400.0))
+
+            active = xb[xb >= 0]
+            unique = np.unique(active)
+            if unique.size:
+                lookup = {int(v): i for i, v in enumerate(unique)}
+                g_rows = np.zeros((len(unique), ACC), dtype=np.float32)
+                for view in range(2):
+                    for slot in range(PIECES):
+                        fids = xb[:, view, slot]
+                        mask = fids >= 0
+                        if np.any(mask):
+                            row_ids = np.fromiter((lookup[int(v)] for v in fids[mask]),
+                                                  dtype=np.int32, count=int(mask.sum()))
+                            np.add.at(g_rows, row_ids, g_acc[mask])
+                m_fw[unique] = beta1 * m_fw[unique] + (1-beta1) * g_rows
+                v_fw[unique] = beta2 * v_fw[unique] + (1-beta2) * g_rows * g_rows
+            step += 1
+            mhat = m_fw[unique] / (1-beta1**step) if unique.size else None
+            vhat = v_fw[unique] / (1-beta2**step) if unique.size else None
+            if unique.size:
+                fw[unique] -= 0.02 * mhat / (np.sqrt(vhat) + eps)
+            adam(fb, m_fb, v_fb, g_acc.sum(axis=0), 0.02, step)
+            adam(hw, m_hw, v_hw, g_hw, 0.003, step)
+            adam(hb, m_hb, v_hb, g_hb, 0.003, step)
+            adam(fwout, m_out, v_out, g_fwout, 0.01, step)
+            mb = beta1 * m_bias + (1-beta1) * g_out
+            vb = beta2 * v_bias + (1-beta2) * g_out * g_out
+            m_bias, v_bias = np.float32(mb), np.float32(vb)
+            outbias -= np.float32(0.01 * (m_bias/(1-beta1**step)) /
+                                  (math.sqrt(float(v_bias/(1-beta2**step))) + eps))
+            np.clip(fw, -16, 16, out=fw)
+            np.clip(fb, -128, 127, out=fb)
+            np.clip(hw, -127, 127, out=hw)
+            np.clip(fwout, -80, 80, out=fwout)
+        pred, _ = forward(vx, (fb, fw, hb, hw, fwout, outbias))
         val_mse = float(np.average((pred * 400.0 - vy) ** 2, weights=vsw))
         print(f"epoch {epoch+1}/{epochs} train_mse={np.mean(losses)*160000:.1f} validation_mse={val_mse:.1f}", flush=True)
-    return fb, fw, hb, hw, fwout, float(outbias)
-
+    return fb, fw, hb, hw, fwout, float(outbias * 400.0)
 
 def export_network(path, params):
     fb, fw, hb, hw, fwout, outbias = params
