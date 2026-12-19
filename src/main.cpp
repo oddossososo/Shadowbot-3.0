@@ -889,7 +889,7 @@ int evaluate(const sb::Position& b) {
     score += king_safety_score * eval_weights.king_safety / 1000;
     score += mobility_score * eval_weights.mobility;
     score += knight_outpost_score * eval_weights.knight_outpost / 1000;
-    if (nnue.loaded) return nnue::evaluate(nnue_network, b, &nnue_acc_stack[std::clamp(native_move_top, 0, MAX_PLY + 7)]) * eval_weights.nnue / 1000;
+    if (nnue_network.loaded) return nnue::evaluate(nnue_network, b, &nnue_acc_stack[std::clamp(native_move_top, 0, MAX_PLY + 7)]) * eval_weights.nnue / 1000;
     return b.sideToMove() == sb::Color::WHITE ? score : -score;
 }
 
