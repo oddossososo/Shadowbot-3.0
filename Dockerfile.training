@@ -19,6 +19,13 @@ RUN python -m pip install --no-cache-dir meson ninja \
     && git clone --branch release/0.32 --depth 1 https://github.com/LeelaChessZero/lc0.git lc0 \
     && cd lc0 && ./build.sh
 
+# Triumviratus 9.0 fallback UCI teacher (network is embedded in the release binary).
+RUN mkdir -p /opt/teachers/triumviratus \
+    && curl --fail --location --retry 3 https://github.com/Tors3/Triumviratus/releases/download/v9.0/Triumviratus_9.0_linux_avx2 -o /opt/teachers/triumviratus/triumviratus \
+    && echo '5eabe7a54494c22eb14462513a41991279220283dea693851621f753cb435e4b  /opt/teachers/triumviratus/triumviratus' | sha256sum --check - \
+    && chmod +x /opt/teachers/triumviratus/triumviratus \
+    && /opt/teachers/triumviratus/triumviratus bench
+
 # Reckless UCI teacher.
 ENV PATH="/root/.cargo/bin:${PATH}"
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal \
@@ -33,4 +40,5 @@ COPY training/train_nnue.py /opt/teachers/train_nnue.py
 ENV STOCKFISH_ENGINE_PATH=/opt/teachers/stockfish/src/stockfish
 ENV LC0_ENGINE_PATH=/opt/teachers/lc0/build/release/lc0
 ENV RECKLESS_ENGINE_PATH=/opt/teachers/reckless/reckless
+ENV TRIUMVIRATUS_ENGINE_PATH=/opt/teachers/triumviratus/triumviratus
 ENTRYPOINT ["python", "/opt/teachers/train_nnue.py"]
