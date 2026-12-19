@@ -1,5 +1,7 @@
 #include "position.hpp"
 #include "attacks.hpp"
+#include "movegen.hpp"
+#include <array>
 #include <sstream>
 #include <random>
 namespace sb {
@@ -67,4 +69,8 @@ void Position::make_null(StateInfo& st){
  ep=-1;side=~side;key^=TURN;
 }
 void Position::unmake_null(const StateInfo& st){*this=st.previous;}
+bool Position::is_capture(const Move& m)const{return m.ep || (m.to>=0&&m.to<64&&board[m.to]!=EMPTY);}
+namespace { thread_local std::array<StateInfo,128> null_stack{}; thread_local int null_top=0; }
+void Position::make_null_move(){if(null_top<128)make_null(null_stack[null_top++]);}
+void Position::unmake_null_move(){if(null_top>0)unmake_null(null_stack[--null_top]);}
 }
