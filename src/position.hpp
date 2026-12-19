@@ -6,13 +6,13 @@ namespace sb {
 struct StateInfo;
 struct Move;
 struct Position {
- std::array<std::array<Bitboard,6>,2> pieces{};
+ std::array<std::array<Bitboard,6>,2> piece_bb{};
  std::array<Piece,64> board{};
  Color side=WHITE; unsigned castling=0; Square ep=-1; int halfmove=0,fullmove=1;
  std::uint64_t key=0,pawn_key=0,nonpawn_key=0;
  Bitboard occupied()const; Bitboard occupied(Color c)const; Square king_square(Color c)const;
- Bitboard us(Color c)const{return occupied(c);} Bitboard pieces(PieceType t)const{return pieces[WHITE][t]|pieces[BLACK][t];}
- Bitboard pieces(PieceType t,Color c)const{return pieces[c][t];} Bitboard occ()const{return occupied();}
+ Bitboard us(Color c)const{return occupied(c);} Bitboard pieces(PieceType t)const{return piece_bb[WHITE][t]|piece_bb[BLACK][t];}
+ Bitboard pieces(PieceType t,Color c)const{return piece_bb[c][t];} Bitboard pieces(PieceType a,PieceType b)const{return pieces(a)|pieces(b);} Bitboard occ()const{return occupied();}
  bool is_capture(const Move& m)const;
  bool set_fen(const std::string& fen); std::string fen()const;
  PieceView at(Square s)const{return {s>=0&&s<64?board[s]:EMPTY};}

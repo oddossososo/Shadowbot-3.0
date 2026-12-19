@@ -9,7 +9,7 @@ namespace {std::array<std::array<std::uint64_t,64>,13>Z{};std::array<std::uint64
 void init_z(){if(ready)return;std::mt19937_64 g(0x534841444f57424fULL);for(auto& a:Z)for(auto& x:a)x=g();for(auto&x:C)x=g();for(auto&x:E)x=g();TURN=g();ready=true;}
 }
 Bitboard Position::occupied()const{return occupied(WHITE)|occupied(BLACK);}
-Bitboard Position::occupied(Color c)const{Bitboard b=0;for(auto x:pieces[c])b|=x;return b;}
+Bitboard Position::occupied(Color c)const{Bitboard b=0;for(auto x:piece_bb[c])b|=x;return b;}
 Square Position::king_square(Color c)const{Bitboard b=pieces[c][KING];return b?__builtin_ctzll(b):-1;}
 void Position::put(Square s,Piece p){
  if(s<0||s>=64||p==EMPTY)return;
@@ -69,7 +69,8 @@ void Position::make_null(StateInfo& st){
  ep=-1;side=~side;key^=TURN;
 }
 void Position::unmake_null(const StateInfo& st){*this=st.previous;}
-bool Position::is_capture(const Move& m)const{return m.ep || (m.to>=0&&m.to<64&&board[m.to]!=EMPTY);}
+bool Position::isInsufficientMaterial()const{return insufficient_material(*this);}
+bool Position::is_capture(const Move& m)const{return m.ep || (m.to_sq>=0&&m.to_sq<64&&board[m.to_sq]!=EMPTY);}
 namespace { thread_local std::array<StateInfo,128> null_stack{}; thread_local int null_top=0; }
 void Position::make_null_move(){if(null_top<128)make_null(null_stack[null_top++]);}
 void Position::unmake_null_move(){if(null_top>0)unmake_null(null_stack[--null_top]);}
