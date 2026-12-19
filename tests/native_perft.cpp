@@ -11,6 +11,7 @@ int main(){sb::init_attacks();std::vector<Case> cases={
 for(auto c:cases){
  sb::Position p;if(!p.set_fen(c.fen)){std::cerr<<"FEN parse failed\\n";return 2;}
  auto got=sb::perft(p,c.depth);
+  if(c.depth==3){sb::Position d;d.set_fen(c.fen);std::vector<sb::Move> ms;sb::generate_legal(d,ms);std::cout<<"DIAG legal="<<ms.size()<<" perft2="<<sb::perft(d,2)<<"\\n";for(const auto& m:ms){sb::StateInfo st;d.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle);std::cout<<sb::move_to_uci(m)<<":"<<sb::perft(d,2)<<" ";d.unmake_move(st);}std::cout<<"\\n";}
   std::cout<<"perft depth "<<c.depth<<" nodes "<<got<<" expected "<<c.nodes<<"\\n";if(got!=c.nodes)return 1;
  }
  // Staged legal generation must be a disjoint partition of the complete list.
