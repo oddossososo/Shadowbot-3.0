@@ -957,7 +957,7 @@ int quiescence(chess::Board& b, int alpha, int beta, int ply) {
 int search(chess::Board& b, int depth, int alpha, int beta, int ply, bool pv_node) {
     ++nodes;
     if (time_up()) return evaluate(b);
-    if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return 0;
+    if (b.halfMoveClock() >= 100 || b.isInsufficientMaterial() || is_repetition(b)) return draw_score(b);
     int tb_score=0;
     if (probe_syzygy_wdl(b,depth,ply,tb_score)) return tb_score;
     if (ply >= MAX_PLY) return evaluate(b);
