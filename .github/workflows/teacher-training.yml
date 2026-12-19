@@ -156,12 +156,32 @@ jobs:
             CURRENT_HASH="$(sha256sum teacher-games.pgn | cut -d' ' -f1)"
 
             if [[ "$CURRENT_HASH" != "$LAST_HASH" ]]; then
-              echo "New or changed PGN dataset; running Stockfish teacher analysis."
+              echo "Refreshing public outcome memory from GitHub Pages..."
+              if ! curl --fail --silent --show-error --location --retry 2 --retry-delay 2 \
+                "https://oddossososo.github.io/Shadowbot-3.0/memory/move-results.json" \
+                --output move-results.json; then
+                echo "Pages memory unavailable; trying the repository's current raw JSON."
+                curl --fail --silent --show-error --location --retry 2 --retry-delay 2 \
+                  "https://raw.githubusercontent.com/oddossososo/Shadowbot-3.0/main/docs/memory/move-results.json" \
+                  --output move-results.json
+              fi
+              python - <<'PY'
+          import json
+          from pathlib import Path
+          memory = json.loads(Path("move-results.json").read_text(encoding="utf-8"))
+          if not isinstance(memory, dict):
+              raise SystemExit("move-results.json must contain a FEN-keyed JSON object")
+          records = sum(len(moves) for moves in memory.values() if isinstance(moves, dict))
+          print(f"Validated outcome memory: {len(memory)} positions, {records} move records")
+          PY
               python -u learning.py train-teacher \
                 --pgn teacher-games.pgn \
                 --teacher-engine "$STOCKFISH_BIN" \
                 --depth 12 \
                 --max-positions 1000 \
+                --outcomes move-results.json \
+                --outcome-min-games 5 \
+                --outcome-blend 0.15 \
                 --output eval-weights.json \
                 --data-output teacher-training.json
               python - <<'PY'
