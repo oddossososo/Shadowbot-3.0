@@ -46,7 +46,6 @@ footer{padding:0 0 28px;color:#8297aa;font-size:12px}
   </form>
   <p class="hint">You play White. Shadowbot plays Black. Enter one move at a time using standard algebraic notation.</p>
   <div id="status" class="status" role="status" aria-live="polite">Your move — enter a move to start.</div>
-  <div id="result" class="result" hidden><small>Shadowbot's best move</small><div id="best-move" class="best">—</div></div>
   <div class="moves"><strong>Game moves:</strong> <span id="history">No moves yet</span></div>
   <div class="actions">
    <button id="reset-button" class="secondary" type="button">New game</button>
@@ -64,8 +63,6 @@ footer{padding:0 0 28px;color:#8297aa;font-size:12px}
  const input=document.getElementById('move-input');
  const send=document.getElementById('send-button');
  const status=document.getElementById('status');
- const result=document.getElementById('result');
- const best=document.getElementById('best-move');
  const history=document.getElementById('history');
  let busy=false,worker=null;
  function say(message,kind){status.textContent=message;status.className='status'+(kind?' '+kind:'');}
@@ -84,7 +81,7 @@ footer{padding:0 0 28px;color:#8297aa;font-size:12px}
   input.disabled=true;send.disabled=true;return true;
  }
  function askShadowbot(){
-  setBusy(true);result.hidden=true;say('Shadowbot is analysing the position…');
+  setBusy(true);say('Shadowbot is analysing the position…');
   const url='./engine/engine-worker.js?fen='+encodeURIComponent(game.fen())+'&ms=1200';
   try{worker=new Worker(url);}
   catch(e){setBusy(false);say('Could not start Shadowbot engine: '+e.message,'error');return;}
@@ -100,7 +97,7 @@ footer{padding:0 0 28px;color:#8297aa;font-size:12px}
     const uci=data.move;
     const move=game.move({from:uci.slice(0,2),to:uci.slice(2,4),promotion:uci.length>4?uci[4].toLowerCase():undefined});
     if(!move){say('Shadowbot returned an invalid move ('+uci+'). The game position was not changed.','error');return;}
-    best.textContent=move.san;result.hidden=false;renderHistory();
+    renderHistory();
     if(!finishIfOver())say('Shadowbot played '+move.san+'. Your turn.','good');
     input.value='';input.disabled=false;send.disabled=false;input.focus();
    }else if(data.type==='error'){
@@ -114,12 +111,12 @@ footer{padding:0 0 28px;color:#8297aa;font-size:12px}
   const san=input.value.trim();if(!san){say('Enter a move first.','error');return;}
   const move=game.move(san,{sloppy:true});
   if(!move){say('That move is not legal here. Try SAN such as e4, Nf3 or O-O.','error');input.focus();input.select();return;}
-  renderHistory();result.hidden=true;
+  renderHistory();
   if(finishIfOver())return;
   askShadowbot();
  });
  document.getElementById('reset-button').addEventListener('click',function(){
-  stopWorker();game.reset();setBusy(false);input.disabled=false;input.value='';result.hidden=true;best.textContent='—';renderHistory();say('New game. You are White — enter your first move.');input.focus();
+  stopWorker();game.reset();setBusy(false);input.disabled=false;input.value='';renderHistory();say('New game. You are White — enter your first move.');input.focus();
  });
  document.getElementById('open-lichess').addEventListener('click',function(){window.open('https://lichess.org/analysis','_blank','noopener');});
 })();
