@@ -37,7 +37,7 @@ jobs:
           print(f"Adelaide local time: {now.isoformat()}")
           print(f"Scheduled training eligible: {valid}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"should_run={'true' if valid else 'false'}\\n")
+              output.write(f"should_run={'true' if valid else 'false'}\n")
           PY
 
   train:
