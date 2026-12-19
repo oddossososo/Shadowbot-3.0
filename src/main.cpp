@@ -56,7 +56,7 @@ std::mt19937_64 book_rng{std::random_device{}()};
 struct EvalWeights { int pawn_structure = 1000; int king_safety = 1000; int mobility = 0; int knight_outpost = 1000; int nnue = 1000; };
 EvalWeights eval_weights;
 
-nnue::Network nnue;
+nnue::Network nnue_network;
 alignas(64) thread_local std::array<nnue::Accumulator, MAX_PLY + 8> nnue_acc_stack{};
 // Fathom uses the same A1=0 square indexing as the chess library.
 struct TbPosition { std::uint64_t white, black, kings, queens, rooks, bishops, knights, pawns; unsigned rule50, castling, ep; bool turn; };
@@ -604,7 +604,7 @@ inline void make_move(sb::Position& b, sb::Move move) {
     if (native_move_top >= static_cast<int>(native_move_states.size()) - 1) return;
     const int parent = native_move_top;
     auto& state = native_move_states[parent];
-    if (nnue.loaded && nnue.format == nnue::Network::Format::Bucketed2) {
+    if (nnue_network.loaded && nnue_network.format == nnue::Network::Format::Bucketed2) {
         nnue_acc_stack[parent + 1] = nnue_acc_stack[parent];
         std::array<int,4> squares{move.from, move.to, -1, -1};
         const sb::PieceView moving = b.at(move.from);
@@ -635,13 +635,13 @@ inline void make_move(sb::Position& b, sb::Move move) {
             const bool bucket_changed=(p==0?old_white_bucket!=nnue::king_bucket(b,sb::WHITE)
                                             :old_black_bucket!=nnue::king_bucket(b,sb::BLACK));
             if(bucket_changed) {
-                nnue::refresh_perspective(nnue,b,perspective,nnue_acc_stack[native_move_top]);
+                nnue::refresh_perspective(nnue_network,b,perspective,nnue_acc_stack[native_move_top]);
                 continue;
             }
             for(int i=0;i<4;++i) {
                 const int sq=squares[i]; if(sq<0||sq>=64) continue;
                 if(old_pieces[i]!=sb::EMPTY)
-                    nnue::update_piece(nnue,nnue_acc_stack[native_move_top],perspective,old_features[p][i],-1);
+                    nnue::update_piece(nnue_network,nnue_acc_stack[native_move_top],perspective,old_features[p][i],-1);
                 if(b.board[sq]!=sb::EMPTY)
                     nnue::update_piece(nnue,nnue_acc_stack[native_move_top],perspective,
                                        nnue::feature_index(b,sq,perspective),1);
@@ -889,7 +889,7 @@ int evaluate(const sb::Position& b) {
     score += king_safety_score * eval_weights.king_safety / 1000;
     score += mobility_score * eval_weights.mobility;
     score += knight_outpost_score * eval_weights.knight_outpost / 1000;
-    if (nnue.loaded) return nnue::evaluate(nnue, b, &nnue_acc_stack[std::clamp(native_move_top, 0, MAX_PLY + 7)]) * eval_weights.nnue / 1000;
+    if (nnue.loaded) return nnue::evaluate(nnue_network, b, &nnue_acc_stack[std::clamp(native_move_top, 0, MAX_PLY + 7)]) * eval_weights.nnue / 1000;
     return b.sideToMove() == sb::Color::WHITE ? score : -score;
 }
 
@@ -1440,7 +1440,7 @@ void go(const std::string& command) {
 
     if (nnue.loaded && nnue.format == nnue::Network::Format::Bucketed2) {
         native_move_top = 0;
-        nnue::refresh(nnue, board, nnue_acc_stack[0]);
+        nnue::refresh(nnue_network, board, nnue_acc_stack[0]);
     }
     sb::MoveList legal;
     sb::generate_legal(board, legal);
@@ -1675,7 +1675,7 @@ int main() {
             shadowbot::set_eval_weights_file(line.substr(std::string("setoption name EvalWeightsFile value ").size()));
         } else if(line.rfind("setoption name NNUEFile value ",0)==0) {
             const std::string path=line.substr(std::string("setoption name NNUEFile value ").size());
-            const bool ok=shadowbot::nnue::load(shadowbot::nnue, path);
+            const bool ok=shadowbot::nnue::load(shadowbot::nnue_network, path);
             std::cout << "info string Shadowbot NNUE " << (ok ? "loaded" : "not loaded") << ": " << path << "\n";
         } else if(line.rfind("setoption name SyzygyPath value ",0)==0) {
             shadowbot::set_syzygy_path(line.substr(std::string("setoption name SyzygyPath value ").size()));
