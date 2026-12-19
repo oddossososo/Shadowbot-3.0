@@ -5,6 +5,7 @@
 namespace sb {
 struct StateInfo;
 struct Move;
+void init_zobrist();
 struct Position {
  std::array<std::array<Bitboard,6>,2> piece_bb{};
  std::array<Piece,64> board{};

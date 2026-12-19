@@ -2,6 +2,7 @@
 #include "bitboard.hpp"
 namespace sb {
 void init_attacks();
+namespace attacks { inline void init(){ init_attacks(); } }
 Bitboard pawn_attacks(Color c,Square s);
 Bitboard knight_attacks(Square s);
 Bitboard king_attacks(Square s);

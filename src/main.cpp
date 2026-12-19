@@ -1567,6 +1567,8 @@ void go(const std::string& command) {
 }
 
 int main() {
+    sb::attacks::init();
+    sb::init_zobrist();
     shadowbot::resize_hash(64);
     shadowbot::hash_history.reserve(512);
     shadowbot::load_book(shadowbot::book_file);

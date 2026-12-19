@@ -8,6 +8,7 @@ namespace sb {
 namespace {std::array<std::array<std::uint64_t,64>,13>Z{};std::array<std::uint64_t,16>C{};std::array<std::uint64_t,8>E{};std::uint64_t TURN=0;bool ready=false;
 void init_z(){if(ready)return;std::mt19937_64 g(0x534841444f57424fULL);for(auto& a:Z)for(auto& x:a)x=g();for(auto&x:C)x=g();for(auto&x:E)x=g();TURN=g();ready=true;}
 }
+void init_zobrist(){init_z();}
 Bitboard Position::occupied()const{return occupied(WHITE)|occupied(BLACK);}
 Bitboard Position::occupied(Color c)const{Bitboard b=0;for(auto x:piece_bb[c])b|=x;return b;}
 Square Position::king_square(Color c)const{Bitboard b=piece_bb[c][KING];return b?__builtin_ctzll(b):-1;}
