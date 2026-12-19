@@ -124,6 +124,8 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
     games_seen = 0
     try:
         for name, path in list(engines.items()):
+            if name == "triumviratus" and "lc0" in opened:
+                continue
             try:
                 if name == "lc0":
                     lc0_weights = os.environ.get("LC0_WEIGHTS_PATH", "")
@@ -133,9 +135,9 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                 if name == "lc0":
                     opened[name].configure({"WeightsFile": lc0_weights})
             except Exception as exc:
-                if name != "lc0":
+                if name not in {"lc0", "triumviratus"}:
                     raise
-                print("WARNING: Lc0 unavailable (" + str(exc) + "); falling back to Stockfish + Reckless.")
+                print("WARNING: " + name + " unavailable (" + str(exc) + "); continuing with available teachers.")
                 engine = opened.pop(name, None)
                 if engine:
                     try: engine.quit()
@@ -144,10 +146,14 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                 active_weights.pop(name, None)
         total = sum(active_weights.values())
         active_weights = {k: v / total for k, v in active_weights.items()}
-        if "lc0" not in opened:
+        if "lc0" in opened:
+            active_weights.pop("triumviratus", None)
+        else:
             if activate_triumviratus():
                 active_weights["triumviratus"] = weights.get("triumviratus", 0.30)
             active_weights.pop("lc0", None)
+        total = sum(active_weights.values())
+        active_weights = {k: v / total for k, v in active_weights.items()} if total else {}
         if not {"stockfish", "reckless"}.issubset(opened):
             raise RuntimeError("Stockfish and Reckless must both start successfully")
         with pgn_path.open("r", encoding="utf-8", errors="replace") as pgn:
