@@ -12,25 +12,8 @@ namespace shadowbot::nnue {
 namespace {
 template<class T> bool read(std::ifstream& f,T* p,std::size_t n){f.read(reinterpret_cast<char*>(p),static_cast<std::streamsize>(n*sizeof(T)));return bool(f);}
 void add(std::array<std::int16_t,256>& a,const std::int16_t* w,int sign){
- int i=0;
-#if defined(__SSE2__)
- const __m128i one=_mm_set1_epi16(static_cast<short>(sign));
- for(;i<256;i+=8){auto x=_mm_loadu_si128(reinterpret_cast<const __m128i*>(a.data()+i));auto y=_mm_loadu_si128(reinterpret_cast<const __m128i*>(w+i));auto z=_mm_add_epi16(x,_mm_mullo_epi16(y,one));_mm_storeu_si128(reinterpret_cast<__m128i*>(a.data()+i),z);}
-#elif defined(__ARM_NEON)
- const int16x8_t v=vdupq_n_s16(static_cast<std::int16_t>(sign));
- for(;i<256;i+=8){auto x=vld1q_s16(a.data()+i);auto y=vld1q_s16(w+i);vst1q_s16(a.data()+i,vaddq_s16(x,vmulq_s16(y,v)));}
-#endif
- for(;i<256;++i)a[i]=static_cast<std::int16_t>(std::clamp<int>(int(a[i])+sign*int(w[i]),-30000,30000));
-}
-std::int64_t dot(const std::int16_t* a,const std::int16_t* b,int n){
- std::int64_t sum=0;int i=0;
-#if defined(__SSE2__)
- __m128i v=_mm_setzero_si128();for(;i+8<=n;i+=8){auto x=_mm_loadu_si128(reinterpret_cast<const __m128i*>(a+i));auto y=_mm_loadu_si128(reinterpret_cast<const __m128i*>(b+i));v=_mm_add_epi32(v,_mm_madd_epi16(x,y));}
- alignas(16) int32_t q[4];_mm_store_si128(reinterpret_cast<__m128i*>(q),v);sum=int64_t(q[0])+q[1]+q[2]+q[3];
-#elif defined(__ARM_NEON)
- int32x4_t v=vdupq_n_s32(0);for(;i+8<=n;i+=8){auto x=vld1q_s16(a+i);auto y=vld1q_s16(b+i);v=vaddq_s32(v,vpaddlq_s16(vmulq_s16(x,y)));}sum=vaddvq_s32(v);
-#endif
- for(;i<n;++i)sum+=int32_t(a[i])*b[i];return sum;
+ for(int i=0;i<256;++i)
+  a[i]=static_cast<std::int16_t>(std::clamp<int>(int(a[i])+sign*int(w[i]),-30000,30000));
 }
 int legacy(const Network& n,const sb::Position& p){
  std::array<int32_t,32>a{};for(int i=0;i<32;++i)a[i]=int32_t(n.legacy_hidden_bias[i])*256;
