@@ -61,7 +61,7 @@ jobs:
 
       - name: Train for five hours and fifty minutes while live bot runs separately
         env:
-          LICHESS_USER: OfficalShadowBot
+          LICHESS_USER: OfficalShadowbot
         run: |
           set -euo pipefail
           START=$SECONDS
