@@ -123,7 +123,7 @@ jobs:
             -engine name=Shadowbot cmd="$GITHUB_WORKSPACE/build/shadowbot" proto=uci option.Hash=256 option.OwnBook=false \
             -engine name=Stockfish-2600 cmd="$STOCKFISH" proto=uci option.Hash=256 option.UCI_LimitStrength=true option.UCI_Elo=2600 \
             -each tc="$time_control" book="$GITHUB_WORKSPACE/book.bin" bookdepth=4 \
-            -games 2 -rounds "$((games_per_level / 2))" -repeat -concurrency 2 \
+            -games 2 -rounds "$((games_per_level / 2))" -repeat -concurrency 4 \
             -pgnout benchmark-results/shadowbot-vs-stockfish-2600.pgn \
             | tee benchmark-results/stockfish-2600.txt
 
