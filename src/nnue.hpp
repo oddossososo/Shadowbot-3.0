@@ -21,7 +21,7 @@ struct Network {
 bool load(Network&,const std::string&);
 int king_bucket(const sb::Position&,sb::Color);
 int feature_index(const sb::Position&,sb::Square,sb::Color);
-void refresh(const Network&,const sb::Position&,Accumulator&);
+void refresh(const Network&,const sb::Position&,Accumulator&);\nvoid refresh_perspective(const Network&,const sb::Position&,sb::Color,Accumulator&);
 void update_piece(const Network&,Accumulator&,sb::Color,int,int);
 int evaluate(const Network&,const sb::Position&,const Accumulator* = nullptr);
 }

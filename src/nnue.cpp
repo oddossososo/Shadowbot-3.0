@@ -15,6 +15,9 @@ void add(std::array<std::int16_t,256>& a,const std::int16_t* w,int sign){
  for(int i=0;i<256;++i)
   a[i]=static_cast<std::int16_t>(std::clamp<int>(int(a[i])+sign*int(w[i]),-30000,30000));
 }
+std::int64_t dot(const std::int16_t* a,const std::int16_t* b,int n){
+ std::int64_t sum=0; for(int i=0;i<n;++i) sum+=static_cast<std::int32_t>(a[i])*b[i]; return sum;
+}
 int legacy(const Network& n,const sb::Position& p){
  std::array<int32_t,32>a{};for(int i=0;i<32;++i)a[i]=int32_t(n.legacy_hidden_bias[i])*256;
  bool w=p.sideToMove()==sb::WHITE;
@@ -35,7 +38,16 @@ bool load(Network& n,const std::string& path){
 }
 int king_bucket(const sb::Position& p,sb::Color c){int k=p.king_square(c);if(k<0)return 0;int f=std::min(sb::file_of(k),7-sb::file_of(k));int r=sb::rank_of(k);return std::min(4,r*5/8)*2+(f>=2);}
 int feature_index(const sb::Position& p,sb::Square s,sb::Color c){auto pc=p.at(s);if(pc==sb::EMPTY)return -1;int k=p.king_square(c),f=sb::file_of(s),r=sb::rank_of(s);if(k>=0&&sb::file_of(k)>=4)f=7-f;return king_bucket(p,c)*768+((pc.color()==c?0:6)+int(pc.type()))*64+r*8+f;}
-void refresh(const Network& n,const sb::Position& p,Accumulator& a){a.white.fill(0);a.black.fill(0);if(!n.loaded||n.format!=Network::Format::Bucketed2)return;a.white=n.feature_bias;a.black=n.feature_bias;for(int s=0;s<64;++s)if(p.at(s)!=sb::EMPTY){add(a.white,n.feature_weights.data()+std::size_t(feature_index(p,s,sb::WHITE))*256,1);add(a.black,n.feature_weights.data()+std::size_t(feature_index(p,s,sb::BLACK))*256,1);}}
+void refresh_perspective(const Network& n,const sb::Position& p,sb::Color c,Accumulator& a){
+ auto& dst=c==sb::WHITE?a.white:a.black; dst.fill(0);
+ if(!n.loaded||n.format!=Network::Format::Bucketed2)return;
+ dst=n.feature_bias;
+ for(int s=0;s<64;++s)if(p.at(s)!=sb::EMPTY)
+  add(dst,n.feature_weights.data()+std::size_t(feature_index(p,s,c))*256,1);
+}
+void refresh(const Network& n,const sb::Position& p,Accumulator& a){
+ refresh_perspective(n,p,sb::WHITE,a); refresh_perspective(n,p,sb::BLACK,a);
+}
 void update_piece(const Network& n,Accumulator& a,sb::Color c,int f,int sign){if(!n.loaded||n.format!=Network::Format::Bucketed2||f<0||f>=FEATURES)return;add(c==sb::WHITE?a.white:a.black,n.feature_weights.data()+std::size_t(f)*256,sign);}
 int evaluate(const Network& n,const sb::Position& p,const Accumulator* given){if(!n.loaded)return 0;if(n.format==Network::Format::Legacy1)return legacy(n,p);Accumulator local;const Accumulator* a=given;if(!a){refresh(n,p,local);a=&local;}
  bool white=p.sideToMove()==sb::WHITE;std::array<int16_t,512> in{};auto& stm=white?a->white:a->black;auto& nstm=white?a->black:a->white;

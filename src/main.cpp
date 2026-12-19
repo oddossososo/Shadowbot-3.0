@@ -13,7 +13,7 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include "position.hpp"
+#include "position.hpp"\n#include "nnue.hpp"
 #include "movegen.hpp"
 #include "attacks.hpp"
 #include "polyglot_random.h"
@@ -56,52 +56,8 @@ std::mt19937_64 book_rng{std::random_device{}()};
 struct EvalWeights { int pawn_structure = 1000; int king_safety = 1000; int mobility = 0; int knight_outpost = 1000; int nnue = 1000; };
 EvalWeights eval_weights;
 
-// UPDATED: Compact custom Shadowbot NNUE; independent of teacher-engine weights.
-constexpr std::uint32_t NNUE_INPUTS = 768, NNUE_HIDDEN = 32;
-struct ShadowNnue {
-    bool loaded = false;
-    std::int32_t output_bias = 0;
-    std::array<std::int16_t, NNUE_HIDDEN> hidden_bias{};
-    std::vector<std::int16_t> input_weights;
-    std::array<std::int16_t, NNUE_HIDDEN> output_weights{};
-} nnue;
-
-bool load_nnue(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return false;
-    char magic[8]{}; std::uint32_t inputs=0, hidden=0; std::int32_t output_bias=0;
-    f.read(magic,8); f.read(reinterpret_cast<char*>(&inputs),4);
-    f.read(reinterpret_cast<char*>(&hidden),4); f.read(reinterpret_cast<char*>(&output_bias),4);
-    if (!f || std::memcmp(magic,"SBNNUE1",7)!=0 || inputs!=NNUE_INPUTS || hidden!=NNUE_HIDDEN) return false;
-    ShadowNnue candidate; candidate.output_bias=output_bias;
-    candidate.input_weights.resize(static_cast<std::size_t>(inputs)*hidden);
-    f.read(reinterpret_cast<char*>(candidate.hidden_bias.data()),sizeof(candidate.hidden_bias));
-    f.read(reinterpret_cast<char*>(candidate.input_weights.data()),
-           static_cast<std::streamsize>(candidate.input_weights.size()*sizeof(std::int16_t)));
-    f.read(reinterpret_cast<char*>(candidate.output_weights.data()),sizeof(candidate.output_weights));
-    if (!f || f.peek()!=std::char_traits<char>::eof()) return false;
-    candidate.loaded=true; nnue=std::move(candidate); return true;
-}
-
-int nnue_evaluate(const sb::Position& b) {
-    std::array<std::int32_t,NNUE_HIDDEN> acc{};
-    for(std::size_t h=0;h<NNUE_HIDDEN;++h) acc[h]=static_cast<std::int32_t>(nnue.hidden_bias[h])*256;
-    const bool white_view=b.sideToMove()==sb::Color::WHITE;
-    for(int sq=0;sq<64;++sq) {
-        const sb::PieceView p=b.at(sb::Square(sq)); if(p==sb::EMPTY) continue;
-        const int type=static_cast<int>(p.type());
-        const bool own=(p.color()==sb::Color::WHITE)==white_view;
-        const int oriented=white_view?sq:(sq^56);
-        const std::size_t feature=static_cast<std::size_t>((own?0:6)+type)*64+static_cast<std::size_t>(oriented);
-        const std::size_t base=feature*NNUE_HIDDEN;
-        for(std::size_t h=0;h<NNUE_HIDDEN;++h) acc[h]+=nnue.input_weights[base+h];
-    }
-    std::int64_t out=0;
-    for(std::size_t h=0;h<NNUE_HIDDEN;++h)
-        out+=static_cast<std::int64_t>(std::clamp(acc[h]/256,0,127))*nnue.output_weights[h];
-    return std::clamp(static_cast<int>(out/256)+nnue.output_bias,-12000,12000);
-}
-
+nnue::Network nnue;
+alignas(64) thread_local std::array<nnue::Accumulator, MAX_PLY + 8> nnue_acc_stack{};
 // Fathom uses the same A1=0 square indexing as the chess library.
 struct TbPosition { std::uint64_t white, black, kings, queens, rooks, bishops, knights, pawns; unsigned rule50, castling, ep; bool turn; };
 TbPosition to_tb_position(const sb::Position& b, bool apply_rule50) {
@@ -645,10 +601,56 @@ std::vector<std::uint64_t> hash_history;
 inline thread_local std::array<sb::StateInfo, MAX_PLY + 8> native_move_states{};
 inline thread_local int native_move_top = 0;
 inline void make_move(sb::Position& b, sb::Move move) {
-    if (native_move_top >= static_cast<int>(native_move_states.size())) return;
-    auto& state = native_move_states[native_move_top];
-    if (!b.make_move(move.from, move.to, move.promotion, state, move.ep, move.castle)) return;
-    ++native_move_top;
+    if (native_move_top >= static_cast<int>(native_move_states.size()) - 1) return;
+    const int parent = native_move_top;
+    auto& state = native_move_states[parent];
+    if (nnue.loaded && nnue.format == nnue::Network::Format::Bucketed2) {
+        nnue_acc_stack[parent + 1] = nnue_acc_stack[parent];
+        std::array<int,4> squares{move.from, move.to, -1, -1};
+        const sb::PieceView moving = b.at(move.from);
+        if (move.ep) squares[2] = move.to + (b.sideToMove()==sb::WHITE ? -8 : 8);
+        if (move.castle) {
+            squares[2] = move.from + (move.to > move.from ? 3 : -4);
+            squares[3] = move.from + (move.to > move.from ? 1 : -1);
+        }
+        std::array<std::array<int,4>,2> old_features{};
+        for (auto& row : old_features) row.fill(-1);
+        std::array<sb::Piece,4> old_pieces{};
+        for (int i=0;i<4;++i) {
+            const int sq=squares[i];
+            if(sq>=0&&sq<64) {
+                old_pieces[i]=b.board[sq];
+                if(old_pieces[i]!=sb::EMPTY) {
+                    old_features[0][i]=nnue::feature_index(b,sq,sb::WHITE);
+                    old_features[1][i]=nnue::feature_index(b,sq,sb::BLACK);
+                }
+            }
+        }
+        const int old_white_bucket=nnue::king_bucket(b,sb::WHITE);
+        const int old_black_bucket=nnue::king_bucket(b,sb::BLACK);
+        if (!b.make_move(move.from, move.to, move.promotion, state, move.ep, move.castle)) return;
+        ++native_move_top;
+        for(int p=0;p<2;++p) {
+            const sb::Color perspective=p==0?sb::WHITE:sb::BLACK;
+            const bool bucket_changed=(p==0?old_white_bucket!=nnue::king_bucket(b,sb::WHITE)
+                                            :old_black_bucket!=nnue::king_bucket(b,sb::BLACK));
+            if(bucket_changed) {
+                nnue::refresh_perspective(nnue,b,perspective,nnue_acc_stack[native_move_top]);
+                continue;
+            }
+            for(int i=0;i<4;++i) {
+                const int sq=squares[i]; if(sq<0||sq>=64) continue;
+                if(old_pieces[i]!=sb::EMPTY)
+                    nnue::update_piece(nnue,nnue_acc_stack[native_move_top],perspective,old_features[p][i],-1);
+                if(b.board[sq]!=sb::EMPTY)
+                    nnue::update_piece(nnue,nnue_acc_stack[native_move_top],perspective,
+                                       nnue::feature_index(b,sq,perspective),1);
+            }
+        }
+    } else {
+        if (!b.make_move(move.from, move.to, move.promotion, state, move.ep, move.castle)) return;
+        ++native_move_top;
+    }
     hash_history.push_back(b.key);
 }
 inline void unmake_move(sb::Position& b, sb::Move) {
@@ -887,7 +889,7 @@ int evaluate(const sb::Position& b) {
     score += king_safety_score * eval_weights.king_safety / 1000;
     score += mobility_score * eval_weights.mobility;
     score += knight_outpost_score * eval_weights.knight_outpost / 1000;
-    if (nnue.loaded) return nnue_evaluate(b) * eval_weights.nnue / 1000;
+    if (nnue.loaded) return nnue::evaluate(nnue, b, &nnue_acc_stack[std::clamp(native_move_top, 0, MAX_PLY + 7)]) * eval_weights.nnue / 1000;
     return b.sideToMove() == sb::Color::WHITE ? score : -score;
 }
 
@@ -1436,6 +1438,10 @@ void go(const std::string& command) {
     const int minimum_move_depth =
         (!depth_limited && !infinite && move_time < 0 && soft_budget >= 0) ? 12 : 1;
 
+    if (nnue.loaded && nnue.format == nnue::Network::Format::Bucketed2) {
+        native_move_top = 0;
+        nnue::refresh(nnue, board, nnue_acc_stack[0]);
+    }
     sb::MoveList legal;
     sb::generate_legal(board, legal);
     if (legal.empty()) {
@@ -1669,7 +1675,7 @@ int main() {
             shadowbot::set_eval_weights_file(line.substr(std::string("setoption name EvalWeightsFile value ").size()));
         } else if(line.rfind("setoption name NNUEFile value ",0)==0) {
             const std::string path=line.substr(std::string("setoption name NNUEFile value ").size());
-            const bool ok=shadowbot::load_nnue(path);
+            const bool ok=shadowbot::nnue::load(shadowbot::nnue, path);
             std::cout << "info string Shadowbot NNUE " << (ok ? "loaded" : "not loaded") << ": " << path << "\n";
         } else if(line.rfind("setoption name SyzygyPath value ",0)==0) {
             shadowbot::set_syzygy_path(line.substr(std::string("setoption name SyzygyPath value ").size()));
