@@ -29,10 +29,10 @@ class TablebaseTests(unittest.TestCase):
         move = tablebase.get_online_tablebase_move(board, {"wtime": 10000})
         self.assertEqual(move, legal[2])
         get.assert_called_once()
-        self.assertEqual(get.call_args.kwargs["timeout"], 0.15)
+        self.assertEqual(get.call_args.kwargs["timeout"], 0.5)
 
     @patch("tablebase._SESSION.get")
-    def test_avoids_cursed_win_for_opponent(self, get):
+    def test_avoids_cursed_win_for_opponent_near_50_move_rule(self, get):
         board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - 99 1")
         legal = list(board.legal_moves)
         self.assertTrue(legal)
@@ -41,6 +41,24 @@ class TablebaseTests(unittest.TestCase):
             json=Mock(return_value={"moves": [
                 {"uci": legal[0].uci(), "category": "cursed-win", "dtz": 1},
                 {"uci": legal[-1].uci(), "category": "draw", "dtz": 12},
+            ]}),
+        )
+        move = tablebase.get_online_tablebase_move(board, {"wtime": 10000})
+        self.assertEqual(move, legal[-1])
+
+
+    @patch("tablebase._SESSION.get")
+    def test_prefers_blessed_loss_over_draw_for_cursed_win(self, get):
+        # Halfmove clock 99 makes the 50-move-rule distinction especially
+        # important. Categories are from the opponent's perspective:
+        # blessed-loss means our side has a cursed win.
+        board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - 99 1")
+        legal = list(board.legal_moves)
+        get.return_value = Mock(
+            raise_for_status=Mock(),
+            json=Mock(return_value={"moves": [
+                {"uci": legal[0].uci(), "category": "draw", "dtz": 0},
+                {"uci": legal[-1].uci(), "category": "blessed-loss", "dtz": 7},
             ]}),
         )
         move = tablebase.get_online_tablebase_move(board, {"wtime": 10000})
