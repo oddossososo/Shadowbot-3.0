@@ -1,18 +1,23 @@
 name: Shadowbot 3.0 Bot Startup
 
 on:
+  # Start immediately after the verified main-branch runtime is packaged.
   workflow_run:
     workflows: ["Shadowbot 3.0 Build and Verification"]
+    branches: [main]
     types: [completed]
+  # Keep manual recovery/restarts available.
   workflow_dispatch:
 
 permissions:
   actions: read
   contents: write
 
+# Keep the live bot session alive. A newer startup waits instead of killing
+# the currently running bot; this is the dedicated live-bot concurrency lane.
 concurrency:
   group: shadowbot-live-bot
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   start-bot:
@@ -71,7 +76,7 @@ jobs:
           cp -a runtime/syzygy syzygy
           if [ -f runtime/eval-weights.json ]; then
             cp runtime/eval-weights.json eval-weights.json
-            echo "Loaded Stockfish-trained evaluation weights"
+            echo "Loaded trained evaluation weights"
           else
             echo "No trained weights artifact yet; using built-in evaluation defaults"
           fi
