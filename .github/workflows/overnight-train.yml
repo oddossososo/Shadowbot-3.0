@@ -1,0 +1,85 @@
+name: Overnight SBNNUE2 training
+on:
+  workflow_dispatch:
+    inputs:
+      pgn_url:
+        description: HTTPS URL to a PGN training corpus
+        required: true
+        type: string
+      lc0_weights_url:
+        description: HTTPS URL to a compatible Lc0 weights file
+        required: true
+        type: string
+      max_positions:
+        description: Maximum stratified positions
+        required: false
+        default: "20000"
+        type: string
+      teacher_depth:
+        description: Teacher analysis depth
+        required: false
+        default: "12"
+        type: string
+permissions:
+  contents: write
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download PGN and Lc0 network
+        env:
+          PGN_URL: ${{ inputs.pgn_url }}
+          LC0_WEIGHTS_URL: ${{ inputs.lc0_weights_url }}
+        run: |
+          mkdir -p training/data training/artifacts
+          curl --fail --location --retry 3 "$PGN_URL" -o training/data/overnight.pgn
+          curl --fail --location --retry 3 "$LC0_WEIGHTS_URL" -o training/data/lc0-network.pb.gz
+          test -s training/data/overnight.pgn
+          test -s training/data/lc0-network.pb.gz
+      - name: Build offline three-teacher image
+        run: docker build -f Dockerfile.training -t shadowbot-teachers .
+      - name: Build stratified dataset and train SBNNUE2
+        env:
+          MAX_POSITIONS: ${{ inputs.max_positions }}
+          TEACHER_DEPTH: ${{ inputs.teacher_depth }}
+        run: |
+          docker run --rm -v "$PWD:/workspace" -w /workspace --entrypoint bash shadowbot-teachers -lc '
+            export LC0_WEIGHTS_PATH=/workspace/training/data/lc0-network.pb.gz
+            python /opt/teachers/build_teacher_dataset.py               --pgn /workspace/training/data/overnight.pgn               --output /workspace/training/data/teacher-dataset.jsonl               --depth "$TEACHER_DEPTH" --max-positions "$MAX_POSITIONS"
+            python /opt/teachers/train_nnue.py               --dataset /workspace/training/data/teacher-dataset.jsonl               --output /workspace/training/artifacts/shadowbot-sbnnue2.nnue               --epochs 24 --wdl-lambda 0.25
+          '
+      - name: Build engine and validate SBNNUE2 with C++ loader
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2
+          printf 'uci\nsetoption name NNUEFile value training/artifacts/shadowbot-sbnnue2.nnue\nisready\nposition startpos\ngo depth 4\nquit\n' | build/shadowbot | tee nnue-validation.txt
+          grep -q 'NNUE loaded' nnue-validation.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' nnue-validation.txt
+      - name: Run Cute Chess Stockfish 2200 and 2400 Elo gauntlets
+        run: |
+          docker run --rm -v "$PWD:/workspace" -w /workspace --entrypoint bash shadowbot-teachers -lc '
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+            cmake --build build --parallel 2
+            cutechess-cli               -engine cmd=build/shadowbot name=Shadowbot               -engine cmd=/opt/teachers/stockfish/src/stockfish name=Stockfish-2200 option.UCI_LimitStrength=true option.UCI_Elo=2200               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2               -pgnout training/artifacts/sbnnue2-vs-sf2200.pgn
+            cutechess-cli               -engine cmd=build/shadowbot name=Shadowbot               -engine cmd=/opt/teachers/stockfish/src/stockfish name=Stockfish-2400 option.UCI_LimitStrength=true option.UCI_Elo=2400               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2               -pgnout training/artifacts/sbnnue2-vs-sf2400.pgn
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shadowbot-sbnnue2-overnight-results
+          path: |
+            training/artifacts/
+            training/data/teacher-dataset.jsonl.summary.json
+            nnue-validation.txt
+      - name: Commit trained weights to the dispatch branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add training/artifacts/shadowbot-sbnnue2.nnue
+          if git diff --cached --quiet; then
+            echo "No new network artifact to commit"
+          else
+            git commit -m "Add overnight trained SBNNUE2 network"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
