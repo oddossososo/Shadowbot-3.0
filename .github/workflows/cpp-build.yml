@@ -18,6 +18,8 @@ jobs:
       # UPDATED: Parallel compilation improves build time; CMake applies O3/native/LTO/NDEBUG to the engine target.
       - name: Compile Release engine
         run: cmake --build build --config Release --parallel 2
+      - name: Run native Position unit tests
+        run: ctest --test-dir build --output-on-failure
       - name: UCI smoke test
         run: |
           printf 'uci\nisready\nucinewgame\nposition startpos\ngo movetime 500\nsetoption name Hash value 32\nquit\n' | build/shadowbot | tee engine-output.txt

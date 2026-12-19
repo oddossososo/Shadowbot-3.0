@@ -12,6 +12,26 @@ for(auto c:cases){
  sb::Position p;if(!p.set_fen(c.fen)){std::cerr<<"FEN parse failed\\n";return 2;}
  auto got=sb::perft(p,c.depth);std::cout<<"perft depth "<<c.depth<<" nodes "<<got<<" expected "<<c.nodes<<"\\n";if(got!=c.nodes)return 1;
  }
+ // Staged legal generation must be a disjoint partition of the complete list.
+ for(const auto& c:cases){
+  sb::Position p;if(!p.set_fen(c.fen))return 10;
+  std::vector<sb::Move> all,captures,quiets;
+  sb::generate_legal(p,all);sb::generate_captures(p,captures);sb::generate_quiets(p,quiets);
+  if(captures.size()+quiets.size()!=all.size()){std::cerr<<"staged move count mismatch\\n";return 11;}
+  for(const auto& m:captures)if(!m.ep&&p.board[m.to]==sb::EMPTY)return 12;
+  for(const auto& m:quiets)if(m.ep||p.board[m.to]!=sb::EMPTY)return 13;
+ }
+ // UCI parse/format, FEN state, and insufficient-material parity.
+ sb::Position start;if(!start.set_fen(cases[0].fen))return 14;
+ sb::Move e2e4;if(!sb::parse_uci_move(start,"e2e4",e2e4)||sb::move_to_uci(e2e4)!="e2e4")return 15;
+ sb::StateInfo e4state;if(!start.make_move(e2e4.from,e2e4.to,e2e4.promotion,e4state,e2e4.ep,e2e4.castle))return 16;
+ sb::Position fen_copy;if(!fen_copy.set_fen(start.fen())||fen_copy.halfmove!=0||fen_copy.fullmove!=1||fen_copy.ep!=start.ep||fen_copy.castling!=start.castling)return 17;
+ sb::Position promo;if(!promo.set_fen("4k3/P7/8/8/8/8/8/4K3 w - - 0 1"))return 18;
+ sb::Move promote;if(!sb::parse_uci_move(promo,"a7a8q",promote)||sb::move_to_uci(promote)!="a7a8q")return 19;
+ sb::Position bare;if(!bare.set_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")||!sb::insufficient_material(bare))return 20;
+ sb::Position minors;if(!minors.set_fen("4k3/8/8/8/8/8/8/2B1K3 w - - 0 1")||!sb::insufficient_material(minors))return 21;
+ sb::Position mating;if(!mating.set_fen("4k3/8/8/8/8/8/8/1N2K3 w - - 0 1")||!sb::insufficient_material(mating))return 22;
+ std::cout<<"staged movegen, UCI, FEN and draw-state checks passed\\n";
  // Every generated root move must produce the same incremental keys as a
  // fresh FEN parse, and unmake must restore all three keys exactly.
  sb::Position root;if(!root.set_fen(cases[0].fen))return 2;

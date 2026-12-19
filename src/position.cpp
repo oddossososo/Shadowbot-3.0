@@ -44,9 +44,16 @@ bool Position::make_move(int from,int to,PieceType promo,StateInfo& st,bool epca
  Piece placed=(promo!=NO_PIECE&&type_of(moving)==PAWN)?make_piece(us,promo):moving;
  put(to,placed);
  if(castle){if(to>from){Piece rook=remove(from+3);put(from+1,rook);}else{Piece rook=remove(from-4);put(from-1,rook);}}
- if(type_of(moving)==KING)castling&=us==WHITE?12:3;
- if(from==0||to==0)castling&=~2u;if(from==7||to==7)castling&=~1u;
- if(from==56||to==56)castling&=~8u;if(from==63||to==63)castling&=~4u;
+ if(type_of(moving)==KING) castling &= us==WHITE ? 12u : 3u;
+ // A rook right is lost only when its original rook moves or is captured.
+ if(moving==WR&&from==0)castling&=~2u;
+ if(moving==WR&&from==7)castling&=~1u;
+ if(moving==BR&&from==56)castling&=~8u;
+ if(moving==BR&&from==63)castling&=~4u;
+ if(captured==WR&&((epcap?to+(us==WHITE?-8:8):to)==0))castling&=~2u;
+ if(captured==WR&&((epcap?to+(us==WHITE?-8:8):to)==7))castling&=~1u;
+ if(captured==BR&&((epcap?to+(us==WHITE?-8:8):to)==56))castling&=~8u;
+ if(captured==BR&&((epcap?to+(us==WHITE?-8:8):to)==63))castling&=~4u;
  ep=-1;if(type_of(moving)==PAWN&&abs(to-from)==16)ep=(to+from)/2;
  halfmove=(type_of(moving)==PAWN||captured)?0:halfmove+1;if(us==BLACK)fullmove++;
  side=~side;
