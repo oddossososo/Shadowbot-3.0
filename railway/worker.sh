@@ -51,11 +51,12 @@ while true; do
     if [[ ! -s "$RUN/data/selfplay.pgn" ]]; then
       python training/generate_selfplay.py \
         --engine build/shadowbot \
-        --output "$RUN/data/selfplay.pgn" \
+        --output "$RUN/data/selfplay.pgn.tmp" \
         --games "${SELFPLAY_GAMES:-32}" \
         --depth "${SELFPLAY_DEPTH:-8}" \
         --seed "${SELFPLAY_SEED:-20261220}"
-      test -s "$RUN/data/selfplay.pgn"
+      test -s "$RUN/data/selfplay.pgn.tmp"
+      mv "$RUN/data/selfplay.pgn.tmp" "$RUN/data/selfplay.pgn"
     fi
     cat "$RUN/data/selfplay.pgn" >> "$RUN/data/overnight.pgn.tmp"
     test -s "$RUN/data/overnight.pgn.tmp"
