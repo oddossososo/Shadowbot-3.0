@@ -134,11 +134,48 @@ jobs:
               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2 \
               -pgnout training/artifacts/sbnnue2-vs-sf2200.pgn
             cutechess-cli \
-              -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile=training/artifacts/shadowbot-sbnnue2.nnue \
+              -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile=training/artifacts/shadowbot-sbnnue2.candidate.nnue \
               -engine cmd=/opt/teachers/stockfish/src/stockfish name=Stockfish-2400 option.UCI_LimitStrength=true option.UCI_Elo=2400 \
               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2 \
               -pgnout training/artifacts/sbnnue2-vs-sf2400.pgn
           '
+      - name: Enforce candidate match-score gates
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import chess.pgn
+          from pathlib import Path
+
+          gates = {
+              "training/artifacts/sbnnue2-vs-sf2200.pgn": 0.30,
+              "training/artifacts/sbnnue2-vs-sf2400.pgn": 0.20,
+          }
+          for filename, minimum in gates.items():
+              wins = draws = losses = 0
+              games = 0
+              with Path(filename).open(encoding="utf-8", errors="replace") as stream:
+                  while game := chess.pgn.read_game(stream):
+                      result = game.headers.get("Result")
+                      white = game.headers.get("White", "").casefold()
+                      black = game.headers.get("Black", "").casefold()
+                      if result not in {"1-0", "0-1", "1/2-1/2"}:
+                          continue
+                      if "shadowbot" in white:
+                          score = 1.0 if result == "1-0" else 0.5 if result == "1/2-1/2" else 0.0
+                      elif "shadowbot" in black:
+                          score = 1.0 if result == "0-1" else 0.5 if result == "1/2-1/2" else 0.0
+                      else:
+                          continue
+                      games += 1
+                      if score == 1.0: wins += 1
+                      elif score == 0.5: draws += 1
+                      else: losses += 1
+              score_pct = (wins + 0.5 * draws) / games if games else 0.0
+              print(f"{filename}: {wins}W {draws}D {losses}L; score={score_pct:.1%}; gate={minimum:.0%}")
+              if games < 20 or score_pct < minimum:
+                  raise SystemExit(f"Candidate rejected: insufficient games or score below gate for {filename}")
+          print("Candidate passed both match-score gates.")
+          PY
       - name: Promote candidate only after all validation and gauntlets pass
         run: |
           set -euo pipefail
