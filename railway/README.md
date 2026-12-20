@@ -5,8 +5,11 @@ NNUE training. It is not a web server and does not need a public domain.
 
 ## Railway service setup
 
-1. Create a service from this repository and select **Dockerfile** as the builder.
-2. Set the Dockerfile path to `Dockerfile.railway`.
+1. In the existing Shadowbot Railway project, create a **separate** service named
+   `Shadowbot-Trainer` from this repository. Do not replace the existing
+   `Marlin-2.0` live-bot service.
+2. Set the Dockerfile path / `RAILWAY_DOCKERFILE_PATH` variable to
+   `Dockerfile.railway`.
 3. Add a Railway Volume mounted at `/data`. The volume stores PGNs, teacher
    datasets, trained networks, stage markers and logs across deployments.
 4. Set the restart policy to **On Failure** (use the highest retry count your
