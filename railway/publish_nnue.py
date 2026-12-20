@@ -38,7 +38,15 @@ def main() -> int:
     for attempt in range(1, 6):
         current = session.get(api, params={"ref": branch}, timeout=30)
         if current.status_code == 200:
-            payload["sha"] = current.json()["sha"]
+            current_json = current.json()
+            existing = current_json.get("content", "").replace("\\n", "")
+            try:
+                if base64.b64decode(existing) == content:
+                    print(f"NNUE already current at {repo}/{target}; no commit needed")
+                    return 0
+            except Exception:
+                pass
+            payload["sha"] = current_json["sha"]
         elif current.status_code == 404:
             payload.pop("sha", None)
         else:
