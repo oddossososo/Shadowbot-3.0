@@ -32,8 +32,7 @@ run_stage() {
   log "Completed: $(basename "$marker")"
 }
 
-while true; do
-  CYCLE="$(date -u +%G-W%V)"
+CYCLE="$(date -u +%G-W%V)"
   RUN="$DATA/runs/$CYCLE"
   mkdir -p "$RUN/data" "$RUN/artifacts"
   log "Training cycle $CYCLE"
@@ -123,6 +122,4 @@ while true; do
     log "GITHUB_TOKEN not set; NNUE saved on the Railway volume but not published to GitHub"
   fi
   mark_done "$RUN/complete"
-  log "Cycle $CYCLE complete; next weekly cycle will start automatically"
-  sleep 300
-done
+log "Cycle $CYCLE complete; exiting so Railway can schedule the next budget-capped run."
