@@ -1,0 +1,48 @@
+FROM python:3.12-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+WORKDIR /workspace
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential cmake git curl ca-certificates pkg-config \
+    libopenblas-dev zlib1g-dev libprotobuf-dev protobuf-compiler \
+    clang libclang-dev cargo rustc cutechess util-linux \
+    && rm -rf /var/lib/apt/lists/*
+
+# Independent UCI teachers used only for offline labels and validation.
+WORKDIR /opt/teachers
+RUN git clone --branch sf_19 --depth 1 https://github.com/official-stockfish/Stockfish.git stockfish \
+    && make -C stockfish/src -j2 build ARCH=x86-64
+
+RUN python -m pip install --no-cache-dir meson ninja \
+    && git clone --branch release/0.32 --depth 1 https://github.com/LeelaChessZero/lc0.git lc0 \
+    && cd lc0 && ./build.sh
+
+RUN mkdir -p /opt/teachers/triumviratus \
+    && curl --fail --location --retry 3 https://github.com/Tors3/Triumviratus/releases/download/v9.0/Triumviratus_9.0_linux_avx2 -o /opt/teachers/triumviratus/triumviratus \
+    && echo '5eabe7a54494c22eb14462513a41991279220283dea693851621f753cb435e4b  /opt/teachers/triumviratus/triumviratus' | sha256sum --check - \
+    && chmod +x /opt/teachers/triumviratus/triumviratus \
+    && /opt/teachers/triumviratus/triumviratus bench
+
+ENV PATH="/root/.cargo/bin:${PATH}"
+RUN git clone --depth 1 https://github.com/codedeliveryservice/Reckless.git reckless \
+    && cd reckless && make no-syzygy && test -x reckless
+
+COPY requirements.txt /opt/teachers/requirements.txt
+RUN python -m pip install --no-cache-dir -r /opt/teachers/requirements.txt
+COPY training/build_teacher_dataset.py /opt/teachers/build_teacher_dataset.py
+COPY training/train_nnue.py /opt/teachers/train_nnue.py
+
+ENV STOCKFISH_ENGINE_PATH=/opt/teachers/stockfish/src/stockfish
+ENV LC0_ENGINE_PATH=/opt/teachers/lc0/build/release/lc0
+ENV RECKLESS_ENGINE_PATH=/opt/teachers/reckless/reckless
+ENV TRIUMVIRATUS_ENGINE_PATH=/opt/teachers/triumviratus/triumviratus
+ENV DATA_DIR=/data ROOT_DIR=/workspace PYTHONUNBUFFERED=1
+
+WORKDIR /workspace
+COPY . /workspace
+RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build --parallel 2 \
+    && python -m py_compile training/generate_selfplay.py training/build_teacher_dataset.py training/train_nnue.py railway/publish_nnue.py
+
+ENTRYPOINT ["/workspace/railway/worker.sh"]
