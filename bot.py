@@ -465,16 +465,16 @@ def game(gid,botid):
     last=n
     if b.turn!=color:
      continue
-    # UPDATED: Claim threefold-repetition and 50-move draws instead of
-    # silently skipping the turn (which leaves the Lichess game frozen).
-    if b.can_claim_draw():
+    # UPDATED: Do not voluntarily claim threefold repetition. Repeated
+    # Bongcloud/king-shuffle positions can occur during a playable game; keep
+    # making legal moves instead. Still claim a valid 50-move-rule draw.
+    if b.can_claim_fifty_moves():
      try:
       post(f"/api/bot/game/{gid}/claim-draw")
-      LOG.info("Claimed available draw: game=%s threefold=%s fifty_move=%s",
-               gid, b.can_claim_threefold_repetition(), b.can_claim_fifty_moves())
+      LOG.info("Claimed available 50-move-rule draw: game=%s", gid)
       continue
      except requests.RequestException:
-      LOG.exception("Draw claim failed; continuing with a legal move: game=%s", gid)
+      LOG.exception("50-move draw claim failed; continuing with a legal move: game=%s", gid)
 
     # UPDATED: Only skip positions that are actually terminal without a claim.
     if b.is_game_over(claim_draw=False):
