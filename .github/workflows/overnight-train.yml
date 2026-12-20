@@ -113,14 +113,14 @@ jobs:
               --max-positions "$MAX_POSITIONS"
             python /opt/teachers/train_nnue.py \
               --dataset /workspace/training/data/teacher-dataset.jsonl \
-              --output /workspace/training/artifacts/shadowbot-sbnnue2.nnue \
+              --output /workspace/training/artifacts/shadowbot-sbnnue2.candidate.nnue \
               --epochs 24 --wdl-lambda 0.25
           '
       - name: Build engine and validate SBNNUE2 with C++ loader
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel 2
-          printf 'uci\nsetoption name NNUEFile value training/artifacts/shadowbot-sbnnue2.nnue\nisready\nposition startpos\ngo depth 4\nquit\n' | build/shadowbot | tee nnue-validation.txt
+          printf 'uci\nsetoption name NNUEFile value training/artifacts/shadowbot-sbnnue2.candidate.nnue\nisready\nposition startpos\ngo depth 4\nquit\n' | build/shadowbot | tee nnue-validation.txt
           grep -q 'NNUE loaded' nnue-validation.txt
           grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' nnue-validation.txt
       - name: Run Cute Chess Stockfish 2200 and 2400 Elo gauntlets
@@ -129,7 +129,7 @@ jobs:
             cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
             cmake --build build --parallel 2
             cutechess-cli \
-              -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile=training/artifacts/shadowbot-sbnnue2.nnue \
+              -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile=training/artifacts/shadowbot-sbnnue2.candidate.nnue \
               -engine cmd=/opt/teachers/stockfish/src/stockfish name=Stockfish-2200 option.UCI_LimitStrength=true option.UCI_Elo=2200 \
               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2 \
               -pgnout training/artifacts/sbnnue2-vs-sf2200.pgn
@@ -139,7 +139,23 @@ jobs:
               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2 \
               -pgnout training/artifacts/sbnnue2-vs-sf2400.pgn
           '
-      - uses: actions/upload-artifact@v4
+            - name: Promote candidate only after all validation and gauntlets pass
+        run: |
+          set -euo pipefail
+          CANDIDATE=training/artifacts/shadowbot-sbnnue2.candidate.nnue
+          CHAMPION=training/artifacts/shadowbot-sbnnue2.nnue
+          test -s "$CANDIDATE"
+          # Preserve the currently deployed champion until the candidate has
+          # passed the C++ loader and both tournament runs above.
+          if [ -s "$CHAMPION" ]; then
+            cp "$CHAMPION" training/artifacts/shadowbot-sbnnue2.previous.nnue
+          fi
+          cp "$CANDIDATE" "${CHAMPION}.tmp"
+          mv "${CHAMPION}.tmp" "$CHAMPION"
+          rm -f "$CANDIDATE"
+          echo "Candidate passed all gates and is now the champion network."
+
+- uses: actions/upload-artifact@v4
         with:
           name: shadowbot-sbnnue2-overnight-results
           path: |
