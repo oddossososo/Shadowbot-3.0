@@ -41,10 +41,14 @@ Self-play PGNs, teacher datasets and the final NNUE are written under
 `/data/runs/YYYY-Www`; the latest validated network is also copied to
 `/data/latest`.
 
-The NNUE training stage currently restarts from the beginning if the process
-is interrupted during that stage; completed dataset/self-play stages are
-preserved. Keep the service on one replica so only one training process owns
-the volume. A file lock prevents accidental duplicate workers.
+NNUE training writes an atomic optimizer/model checkpoint after every epoch.
+If the process restarts during training, it reloads the model, optimizer,
+best-validation weights, epoch counter and random-generator state from that
+checkpoint. The current teacher-dataset builder writes its JSONL atomically at
+the end of the dataset stage; if that stage is interrupted, it is rebuilt from
+the preserved PGN rather than using a partial dataset. Keep the service on one
+replica so only one training process owns the volume. A file lock prevents
+accidental duplicate workers.
 
 ## Important
 
