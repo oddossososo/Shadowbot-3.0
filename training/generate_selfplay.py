@@ -19,9 +19,10 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
              hash_mb: int, max_plies: int, seed: int) -> None:
     rng = random.Random(seed)
     output.parent.mkdir(parents=True, exist_ok=True)
-    engine = chess.engine.SimpleEngine.popen_uci(engine_path, timeout=30)
-    try:
-        options = {k.lower(): k for k in engine.options}
+
+    def open_engine():
+        process = chess.engine.SimpleEngine.popen_uci(engine_path, timeout=30)
+        options = {k.lower(): k for k in process.options}
         config = {}
         if "hash" in options:
             config[options["hash"]] = hash_mb
@@ -30,15 +31,20 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
         if "ownbook" in options:
             config[options["ownbook"]] = False
         if config:
-            engine.configure(config)
+            process.configure(config)
+        return process
 
-        with output.open("w", encoding="utf-8") as stream:
+    engine = open_engine()
+    failed_games = 0
+    completed_games = 0
+    try:
+        # Write to a temporary file so an interrupted run never looks complete.
+        temp_output = output.with_suffix(output.suffix + ".tmp")
+        with temp_output.open("w", encoding="utf-8") as stream:
             for number in range(1, games + 1):
                 board = chess.Board()
                 game = chess.pgn.Game()
                 node = game
-                # A short random legal opening prefix broadens self-play positions
-                # without importing an external opening book or biased game results.
                 for _ in range(rng.randint(0, 8)):
                     if board.is_game_over():
                         break
@@ -46,25 +52,53 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
                     board.push(move)
                     node = node.add_variation(move)
                 game.headers["Event"] = "Shadowbot self-play training"
-                game.headers["Site"] = "GitHub Actions"
+                game.headers["Site"] = "Shadowbot Railway trainer"
                 game.headers["Round"] = str(number)
                 game.headers["White"] = "Shadowbot"
                 game.headers["Black"] = "Shadowbot"
+                failed = False
                 for ply in range(max_plies):
                     if board.is_game_over(claim_draw=True):
                         break
-                    result = engine.play(board, chess.engine.Limit(depth=depth))
+                    try:
+                        result = engine.play(board, chess.engine.Limit(depth=depth))
+                    except chess.engine.EngineError as exc:
+                        print(f"WARNING: self-play game {number} aborted: engine protocol error: {exc}", flush=True)
+                        failed = True
+                        break
                     if result.move is None or result.move not in board.legal_moves:
-                        raise RuntimeError(f"Engine returned an illegal/no move in game {number}")
+                        print(f"WARNING: self-play game {number} aborted: engine returned an illegal/no move", flush=True)
+                        failed = True
+                        break
                     board.push(result.move)
                     node = node.add_variation(result.move)
+                if failed:
+                    failed_games += 1
+                    try:
+                        engine.quit()
+                    except Exception:
+                        pass
+                    engine = open_engine()
+                    if failed_games > max(2, games // 10):
+                        raise RuntimeError(
+                            f"Too many self-play engine failures ({failed_games}/{games}); "
+                            "stopping instead of training on unreliable games."
+                        )
+                    continue
                 game.headers["Result"] = board.result(claim_draw=True)
                 stream.write(str(game) + "\n\n")
                 stream.flush()
+                completed_games += 1
                 print(f"self-play {number}/{games}: {game.headers['Result']} ({board.ply()} plies)", flush=True)
+        if completed_games < 2:
+            raise RuntimeError(f"Only {completed_games} complete self-play games were generated")
+        temp_output.replace(output)
+        print(f"Self-play finished: {completed_games} complete games, {failed_games} skipped", flush=True)
     finally:
-        engine.quit()
-
+        try:
+            engine.quit()
+        except Exception:
+            pass
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
