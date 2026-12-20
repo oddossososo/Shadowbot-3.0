@@ -131,7 +131,7 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          python tools/estimate_elo.py --results benchmark-results | tee benchmark-results/elo-estimate.txt
+          python tools/estimate_elo.py --results benchmark-results --json-output benchmark-results/elo-estimate.json | tee benchmark-results/elo-estimate.txt
 
       - name: Upload benchmark PGNs and reports
         if: always()
