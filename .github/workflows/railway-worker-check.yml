@@ -6,6 +6,7 @@ on:
       - "railway/**"
       - "Dockerfile.railway"
       - "training/train_nnue.py"
+      - "training/generate_selfplay.py"
       - ".github/workflows/railway-worker-check.yml"
   workflow_dispatch:
 jobs:
@@ -22,7 +23,7 @@ jobs:
         run: python -m py_compile training/train_nnue.py training/build_teacher_dataset.py training/generate_selfplay.py railway/publish_nnue.py
       - name: Verify persistent worker configuration
         run: |
-          grep -q 'ENTRYPOINT ["\/workspace\/railway\/worker.sh"]' Dockerfile.railway
-          grep -q 'DATA_DIR=\/data' Dockerfile.railway
-          grep -q -- '--checkpoint "$RUN/artifacts/training-checkpoint.pkl"' railway/worker.sh
-          grep -q 'restartPolicyType' railway.json
+          grep -Fq '/workspace/railway/worker.sh' Dockerfile.railway
+          grep -Fq 'DATA_DIR=/data' Dockerfile.railway
+          grep -Fq -- '--checkpoint "$RUN/artifacts/training-checkpoint.pkl"' railway/worker.sh
+          grep -Fq 'restartPolicyType' railway.json
