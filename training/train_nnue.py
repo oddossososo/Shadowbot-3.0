@@ -101,7 +101,11 @@ def forward(indices, params):
     return pred, (x, z, h)
 
 
-def train(train_data, valid_data, epochs, seed, batch_size):
+def train(train_data, valid_data, epochs, seed, batch_size, checkpoint_path=None):
+    import os
+    import pickle
+    import tempfile
+
     rng = np.random.default_rng(seed)
     (x, y, sw), (vx, vy, vsw) = train_data, valid_data
     y_norm, vy_norm = y / 400.0, vy / 400.0
@@ -123,6 +127,26 @@ def train(train_data, valid_data, epochs, seed, batch_size):
     step = 0
     beta1, beta2, eps = 0.9, 0.999, 1e-8
 
+    best_val = float("inf")
+    best_params = None
+    stale_epochs = 0
+    start_epoch = 0
+    checkpoint = Path(checkpoint_path) if checkpoint_path else None
+
+    if checkpoint and checkpoint.is_file():
+        with checkpoint.open("rb") as stream:
+            state = pickle.load(stream)
+        fb, fw, hb, hw, fwout, outbias = state["params"]
+        (m_fb, v_fb, m_fw, v_fw, m_hb, v_hb, m_hw, v_hw,
+         m_out, v_out, m_bias, v_bias) = state["optimizer"]
+        step = state["step"]
+        best_val = state["best_val"]
+        best_params = state["best_params"]
+        stale_epochs = state["stale_epochs"]
+        start_epoch = state["epoch"]
+        rng.bit_generator.state = state["rng_state"]
+        print(f"Resuming NNUE training from completed epoch {start_epoch}/{epochs}", flush=True)
+
     def adam(param, m, v, grad, lr, t):
         m *= beta1
         m += (1.0 - beta1) * grad
@@ -132,11 +156,37 @@ def train(train_data, valid_data, epochs, seed, batch_size):
         vh = v / (1.0 - beta2 ** t)
         param -= lr * mh / (np.sqrt(vh) + eps)
 
-    best_val = float("inf")
-    best_params = None
-    stale_epochs = 0
+    def save_checkpoint(completed_epoch):
+        if checkpoint is None:
+            return
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        state = {
+            "epoch": completed_epoch,
+            "params": (fb, fw, hb, hw, fwout, outbias),
+            "optimizer": (m_fb, v_fb, m_fw, v_fw, m_hb, v_hb,
+                          m_hw, v_hw, m_out, v_out, m_bias, v_bias),
+            "step": step,
+            "best_val": best_val,
+            "best_params": best_params,
+            "stale_epochs": stale_epochs,
+            "rng_state": rng.bit_generator.state,
+        }
+        fd, temp_name = tempfile.mkstemp(prefix=checkpoint.name + ".", suffix=".tmp",
+                                         dir=checkpoint.parent)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                pickle.dump(state, stream, protocol=pickle.HIGHEST_PROTOCOL)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp_name, checkpoint)
+        finally:
+            try:
+                os.unlink(temp_name)
+            except FileNotFoundError:
+                pass
+
     patience = 5
-    for epoch in range(epochs):
+    for epoch in range(start_epoch, epochs):
         order = rng.permutation(len(x))
         losses = []
         for start in range(0, len(order), batch_size):
@@ -199,10 +249,11 @@ def train(train_data, valid_data, epochs, seed, batch_size):
             stale_epochs = 0
         else:
             stale_epochs += 1
-            if stale_epochs >= patience:
-                print(f"Early stopping after {patience} epochs without validation improvement; "
-                      f"restoring best validation MSE {best_val:.1f}.", flush=True)
-                break
+        save_checkpoint(epoch + 1)
+        if stale_epochs >= patience:
+            print(f"Early stopping after {patience} epochs without validation improvement; "
+                  f"restoring best validation MSE {best_val:.1f}.", flush=True)
+            break
     if best_params is None:
         raise RuntimeError("Training completed without a valid checkpoint")
     return best_params
@@ -240,12 +291,13 @@ def main():
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--batch-size", type=int, default=128)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--checkpoint", default=None, help="Atomic per-epoch resume checkpoint")
     ap.add_argument("--wdl-lambda", type=float, default=0.25)
     args = ap.parse_args()
     if not 0.0 <= args.wdl_lambda <= 1.0: ap.error("--wdl-lambda must be in [0,1]")
     train_data, valid_data = load_rows(args.dataset, args.wdl_lambda)
     print(f"Loaded stratified dataset: train={len(train_data[0])}, validation={len(valid_data[0])}", flush=True)
-    params = train(train_data, valid_data, args.epochs, args.seed, args.batch_size)
+    params = train(train_data, valid_data, args.epochs, args.seed, args.batch_size, args.checkpoint)
     export_network(args.output, params)
 
 
