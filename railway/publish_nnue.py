@@ -39,7 +39,7 @@ def main() -> int:
         current = session.get(api, params={"ref": branch}, timeout=30)
         if current.status_code == 200:
             current_json = current.json()
-            existing = current_json.get("content", "").replace("\\n", "")
+            existing = current_json.get("content", "").replace("\n", "")
             try:
                 if base64.b64decode(existing) == content:
                     print(f"NNUE already current at {repo}/{target}; no commit needed")
