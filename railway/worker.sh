@@ -73,6 +73,7 @@ while true; do
     fi
   fi
 
+  export LC0_WEIGHTS_PATH="$DATA/lc0-network.pb.gz"
   run_stage "$RUN/dataset-ready" python /opt/teachers/build_teacher_dataset.py \
     --pgn "$RUN/data/overnight.pgn" \
     --output "$RUN/data/teacher-dataset.jsonl" \
@@ -85,7 +86,6 @@ while true; do
 
   if [[ ! -f "$RUN/nnue-ready" ]]; then
     log "Training SBNNUE2 network"
-    export LC0_WEIGHTS_PATH="$DATA/lc0-network.pb.gz"
     python /opt/teachers/train_nnue.py \
       --dataset "$RUN/data/teacher-dataset.jsonl" \
       --output "$RUN/artifacts/shadowbot-sbnnue2.nnue" \
