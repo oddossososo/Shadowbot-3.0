@@ -6,7 +6,7 @@ WORKDIR /workspace
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake git curl ca-certificates pkg-config \
     libopenblas-dev zlib1g-dev libprotobuf-dev protobuf-compiler \
-    clang libclang-dev cargo rustc cutechess util-linux \
+    clang libclang-dev cutechess util-linux \
     && rm -rf /var/lib/apt/lists/*
 
 # Independent UCI teachers used only for offline labels and validation.
@@ -24,6 +24,7 @@ RUN mkdir -p /opt/teachers/triumviratus \
     && chmod +x /opt/teachers/triumviratus/triumviratus \
     && /opt/teachers/triumviratus/triumviratus bench
 
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 ENV PATH="/root/.cargo/bin:${PATH}"
 RUN git clone --depth 1 https://github.com/codedeliveryservice/Reckless.git reckless \
     && cd reckless && make no-syzygy && test -x reckless
