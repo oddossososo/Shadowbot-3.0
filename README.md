@@ -18,6 +18,10 @@ Shadowbot is an original chess-engine project built from the ground up. The goal
 - Build targets: native C++ first; WebAssembly after the core is stable.
 - Testing: perft, tactical suites, fixed-position tests, and statistically meaningful match testing.
 
+## 16-upgrade development plan
+
+Track the complete implementation sequence, acceptance gates and test requirements in the [Shadowbot 3.0 16-upgrade roadmap](docs/SHADOWBOT_16_UPGRADES.md). Existing functionality is audited before any duplicate implementation is added.
+
 ## Status
 Shadowbot uses the pinned chess-library dependency for legal move generation and board operations, with original C++ evaluation and search code. Search includes iterative deepening, PVS, aspiration windows, check and selective recapture/passed-pawn extensions, quiescence with SEE and delta pruning, a configurable 1–1024 MB transposition table, repetition and draw handling, null-move pruning with verification, reverse futility pruning, history-aware LMR, deferred quiet-move recovery, and clock-managed move budgeting. Evaluation includes material and piece-square terms, pawn structure, king safety, bishop pair, rook files, mobility, and knight outposts. These are development heuristics, not a measured playing-strength claim.
 
