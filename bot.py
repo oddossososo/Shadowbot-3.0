@@ -338,13 +338,42 @@ FUN_COMPLIMENTS = [
  "That was a thoughtful move. Respect!"
 ]
 
-def chat_command(gid, username, message):
-    """Respond to supported slash commands in the Lichess game chat."""
+EVAL_OVERRIDE_OWNER = "imgoodatchesslilbro"
+
+def chat_command(gid, username, message, board=None):
+    """Respond to supported chat commands; evaluation override is owner-only."""
     command = message.strip().split()[0].lower() if message.strip() else ""
-    if not command.startswith("/") and command != "!coin":
+    if not command.startswith("/") and command not in ("!coin", "!eval", "!evaloverride"):
         return
+    # Public evaluation requests never reveal engine information.
+    if command == "!eval":
+        reply = "I don't share that with my opponent. 😉"
+    elif command == "!evaloverride":
+        if username.casefold() != EVAL_OVERRIDE_OWNER.casefold():
+            return
+        if board is None:
+            reply = "I can't read the current position yet. Try again in a moment."
+        else:
+            with SHADOWBOT_LOCK:
+                if SHADOWBOT_PROCESS is None:
+                    reply = "My analysis engine isn't ready yet. Try again after I've made a move."
+                else:
+                    try:
+                        info = SHADOWBOT_PROCESS.analyse(board, chess.engine.Limit(depth=10))
+                        score = info["score"].pov(chess.WHITE)
+                        cp = score.score(mate_score=100000)
+                        if score.is_mate():
+                            value = f"mate in {abs(score.mate())}"
+                            if score.mate() < 0:
+                                value = "-" + value
+                        else:
+                            value = f"{cp / 100:+.2f}"
+                        reply = f"Shadowbot evaluation (White's perspective): {value}"
+                    except Exception:
+                        LOG.exception("Owner evaluation override failed")
+                        reply = "I couldn't calculate the evaluation just now."
     # UPDATED: Support the requested plain-text coin command as well as slash commands.
-    if command == "!coin":
+    elif command == "!coin":
         reply = random.choice(("🪙 Heads!", "🪙 Tails!"))
     else:
         reply = None
@@ -386,7 +415,7 @@ def game(gid,botid):
    r.raise_for_status()
    LOG.info("Game stream connected: game=%s HTTP=%s content-type=%s",
             gid,r.status_code,r.headers.get("Content-Type","unknown"))
-   fen="startpos";color=None;last=-1;training_positions=[];hello_sent=False
+   fen="startpos";color=None;last=-1;training_positions=[];hello_sent=False;current_board=chess.Board()
    for e in iter_json_events(r,f"game {gid}"):
     event_type=e.get("type")
     if event_type=="chatLine":
@@ -394,7 +423,7 @@ def game(gid,botid):
      username=(e.get("username") or "").strip()
      message=(e.get("text") or "")
      if username and username.casefold()!=botid.casefold() and chat in ("player","spectator"):
-      chat_command(gid,username,message)
+      chat_command(gid,username,message,current_board)
      continue
     if event_type=="gameFull":
      fen=e.get("initialFen","startpos")
@@ -429,6 +458,7 @@ def game(gid,botid):
     if color is None or n==last:
      continue
     b=parse(fen,moves)
+    current_board=b.copy()
     last=n
     if b.turn!=color:
      continue
