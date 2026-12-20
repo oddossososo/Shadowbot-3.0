@@ -1,0 +1,28 @@
+name: Railway Trainer Checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - "railway/**"
+      - "Dockerfile.railway"
+      - "training/train_nnue.py"
+      - ".github/workflows/railway-worker-check.yml"
+  workflow_dispatch:
+jobs:
+  static-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check worker shell syntax
+        run: bash -n railway/worker.sh
+      - name: Check Python syntax
+        run: python -m py_compile training/train_nnue.py training/build_teacher_dataset.py training/generate_selfplay.py railway/publish_nnue.py
+      - name: Verify persistent worker configuration
+        run: |
+          grep -q 'ENTRYPOINT ["\/workspace\/railway\/worker.sh"]' Dockerfile.railway
+          grep -q 'DATA_DIR=\/data' Dockerfile.railway
+          grep -q -- '--checkpoint "$RUN/artifacts/training-checkpoint.pkl"' railway/worker.sh
+          grep -q 'restartPolicyType' railway.json
