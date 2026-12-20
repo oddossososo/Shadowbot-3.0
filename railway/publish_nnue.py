@@ -21,7 +21,7 @@ def main() -> int:
     target = os.environ.get("NNUE_REPO_PATH", "training/artifacts/shadowbot-sbnnue2.nnue")
     path = Path(sys.argv[1])
     content = path.read_bytes()
-    if not content.startswith(b"SBNNUE2\\0"):
+    if not content.startswith(b"SBNNUE2\x00"):
         raise ValueError("Refusing to publish an invalid SBNNUE2 artifact")
     api = f"https://api.github.com/repos/{repo}/contents/{target}"
     session = requests.Session()
