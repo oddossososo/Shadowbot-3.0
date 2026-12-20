@@ -152,6 +152,34 @@ def _fallback_move(board):
  LOG.error("EMERGENCY fallback selected %s; Shadowbot C++ search unavailable",move.uci())
  return move
 
+def _start_shadowbot_engine():
+ global SHADOWBOT_PROCESS
+ exe=shutil.which(ENGINE)
+ if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
+ if exe is None:raise RuntimeError("Shadowbot C++ executable missing: "+ENGINE)
+ SHADOWBOT_PROCESS=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
+ # UPDATED: Size Hash from the container-safe RAM budget instead of a fixed 1024 MB ceiling.
+ hash_budget_mb=stockfish_hash_mb()
+ hash_mb=max(16,min(hash_budget_mb,int(HASH_OVERRIDE))) if HASH_OVERRIDE else hash_budget_mb
+ # UPDATED: Use an explicit override when set; otherwise use the container-aware physical-core estimate.
+ threads=max(1,min(64,int(THREADS_OVERRIDE))) if THREADS_OVERRIDE else min(64,physical_core_count())
+ options={"Hash":hash_mb,"Threads":threads,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
+          "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":7,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True,
+          "BookDepth":BOOK_DEPTH}
+ eval_weights_path=os.environ.get("SHADOWBOT_EVAL_WEIGHTS_PATH","eval-weights.json")
+ if Path(eval_weights_path).is_file():
+  options["EvalWeightsFile"]=str(Path(eval_weights_path).resolve())
+ # Load the network produced by overnight training automatically when present.
+ nnue_path=nnue_network_path()
+ if nnue_path is not None:
+  options["NNUEFile"]=str(nnue_path.resolve())
+ supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
+ configured={supported[k.lower()]:v for k,v in options.items() if k.lower() in supported}
+ if configured:SHADOWBOT_PROCESS.configure(configured)
+ LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Threads=%d, Move Overhead=%d ms, book=%s, Syzygy=%s, NNUE=%s",
+          hash_mb,threads,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH,
+          str(nnue_path) if nnue_path is not None else "not found (handcrafted fallback)")
+
 def run_shadowbot(board,state):
  global SHADOWBOT_PROCESS
  wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
@@ -166,31 +194,7 @@ def run_shadowbot(board,state):
   for attempt in range(2):
    try:
     if SHADOWBOT_PROCESS is None:
-     exe=shutil.which(ENGINE)
-     if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
-     if exe is None:raise RuntimeError("Shadowbot C++ executable missing: "+ENGINE)
-     SHADOWBOT_PROCESS=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
-     # UPDATED: Size Hash from the container-safe RAM budget instead of a fixed 1024 MB ceiling.
-     hash_budget_mb=stockfish_hash_mb()
-     hash_mb=max(16,min(hash_budget_mb,int(HASH_OVERRIDE))) if HASH_OVERRIDE else hash_budget_mb
-     # UPDATED: Use an explicit override when set; otherwise use the container-aware physical-core estimate.
-     threads=max(1,min(64,int(THREADS_OVERRIDE))) if THREADS_OVERRIDE else min(64,physical_core_count())
-     options={"Hash":hash_mb,"Threads":threads,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
-              "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":7,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True,
-              "BookDepth":BOOK_DEPTH}
-     eval_weights_path=os.environ.get("SHADOWBOT_EVAL_WEIGHTS_PATH","eval-weights.json")
-     if Path(eval_weights_path).is_file():
-      options["EvalWeightsFile"]=str(Path(eval_weights_path).resolve())
-     # Load the network produced by overnight training automatically when present.
-     nnue_path=nnue_network_path()
-     if nnue_path is not None:
-      options["NNUEFile"]=str(nnue_path.resolve())
-     supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
-     configured={supported[k.lower()]:v for k,v in options.items() if k.lower() in supported}
-     if configured:SHADOWBOT_PROCESS.configure(configured)
-     LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Threads=%d, Move Overhead=%d ms, book=%s, Syzygy=%s, NNUE=%s",
-              hash_mb,threads,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH,
-              str(nnue_path) if nnue_path is not None else "not found (handcrafted fallback)")
+     _start_shadowbot_engine()
     result=SHADOWBOT_PROCESS.play(board,limit)
     if result.move is None:raise RuntimeError("Shadowbot returned no move")
     if result.move not in board.legal_moves:raise RuntimeError("Shadowbot returned illegal move "+result.move.uci())
@@ -355,11 +359,10 @@ def chat_command(gid, username, message, board=None):
             reply = "I can't read the current position yet. Try again in a moment."
         else:
             with SHADOWBOT_LOCK:
-                if SHADOWBOT_PROCESS is None:
-                    reply = "My analysis engine isn't ready yet. Try again after I've made a move."
-                else:
-                    try:
-                        info = SHADOWBOT_PROCESS.analyse(board, chess.engine.Limit(depth=10))
+                try:
+                    if SHADOWBOT_PROCESS is None:
+                        _start_shadowbot_engine()
+                    info = SHADOWBOT_PROCESS.analyse(board, chess.engine.Limit(depth=10))
                         score = info["score"].pov(chess.WHITE)
                         cp = score.score(mate_score=100000)
                         if score.is_mate():
@@ -369,9 +372,9 @@ def chat_command(gid, username, message, board=None):
                         else:
                             value = f"{cp / 100:+.2f}"
                         reply = f"Shadowbot evaluation (White's perspective): {value}"
-                    except Exception:
-                        LOG.exception("Owner evaluation override failed")
-                        reply = "I couldn't calculate the evaluation just now."
+                except Exception:
+                    LOG.exception("Owner evaluation override failed")
+                    reply = "I couldn't calculate the evaluation just now."
     # UPDATED: Support the requested plain-text coin command as well as slash commands.
     elif command == "!coin":
         reply = random.choice(("🪙 Heads!", "🪙 Tails!"))
