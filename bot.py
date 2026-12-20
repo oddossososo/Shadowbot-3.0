@@ -363,15 +363,15 @@ def chat_command(gid, username, message, board=None):
                     if SHADOWBOT_PROCESS is None:
                         _start_shadowbot_engine()
                     info = SHADOWBOT_PROCESS.analyse(board, chess.engine.Limit(depth=10))
-                        score = info["score"].pov(chess.WHITE)
-                        cp = score.score(mate_score=100000)
-                        if score.is_mate():
-                            value = f"mate in {abs(score.mate())}"
-                            if score.mate() < 0:
-                                value = "-" + value
-                        else:
-                            value = f"{cp / 100:+.2f}"
-                        reply = f"Shadowbot evaluation (White's perspective): {value}"
+                    score = info["score"].pov(chess.WHITE)
+                    cp = score.score(mate_score=100000)
+                    if score.is_mate():
+                        value = f"mate in {abs(score.mate())}"
+                        if score.mate() < 0:
+                            value = "-" + value
+                    else:
+                        value = f"{cp / 100:+.2f}"
+                    reply = f"Shadowbot evaluation (White's perspective): {value}"
                 except Exception:
                     LOG.exception("Owner evaluation override failed")
                     reply = "I couldn't calculate the evaluation just now."
