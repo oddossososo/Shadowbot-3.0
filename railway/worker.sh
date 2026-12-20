@@ -89,7 +89,8 @@ while true; do
     python /opt/teachers/train_nnue.py \
       --dataset "$RUN/data/teacher-dataset.jsonl" \
       --output "$RUN/artifacts/shadowbot-sbnnue2.nnue" \
-      --epochs "${TRAIN_EPOCHS:-24}" --wdl-lambda 0.25
+      --epochs "${TRAIN_EPOCHS:-24}" --wdl-lambda 0.25 \
+      --checkpoint "$RUN/artifacts/training-checkpoint.pkl"
     test -s "$RUN/artifacts/shadowbot-sbnnue2.nnue"
     mark_done "$RUN/nnue-ready"
   fi
