@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import chess.pgn
@@ -70,8 +72,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, default=Path("benchmark-results"))
     parser.add_argument("--levels", default="2200,2400,2600")
+    parser.add_argument("--json-output", type=Path, help="Also write a machine-readable benchmark report.")
     args = parser.parse_args()
     levels = []
+    per_level = []
     for opponent in map(int, args.levels.split(",")):
         path = args.results / f"shadowbot-vs-stockfish-{opponent}.pgn"
         if not path.is_file():
@@ -83,11 +87,27 @@ def main() -> int:
             print(f"Insufficient games vs {opponent}: {games}; need at least 20.", file=sys.stderr)
             return 2
         levels.append((opponent, wins, draws, losses))
+        per_level.append({"opponent_elo": opponent, "wins": wins, "draws": draws, "losses": losses, "games": games, "score_pct": round(100 * (wins + 0.5 * draws) / games, 2)})
         print(f"Stockfish {opponent}: {wins}W {draws}D {losses}L / {games} "
               f"(score {(wins + 0.5 * draws) / games:.1%})")
     rating, margin = fit(levels)
     print(f"\nEstimated Shadowbot Elo: {rating:.0f} ± {margin:.0f} (approx. 95% interval)")
     print("This is a calibrated estimate for this time control and test setup, not an official rating.")
+    if args.json_output:
+        args.json_output.parent.mkdir(parents=True, exist_ok=True)
+        report = {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "engine": "Shadowbot",
+            "estimated_elo": round(rating, 2),
+            "confidence_95_margin": round(margin, 2),
+            "confidence_95_low": round(rating - margin, 2),
+            "confidence_95_high": round(rating + margin, 2),
+            "levels": per_level,
+            "minimum_games_per_level": 20,
+            "method": "maximum-likelihood logistic Elo fit; approximate 95% interval",
+        }
+        args.json_output.write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+        print(f"JSON report: {args.json_output}")
     return 0
 
 
