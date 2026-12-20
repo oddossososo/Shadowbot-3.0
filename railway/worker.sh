@@ -96,7 +96,7 @@ while true; do
     mark_done "$RUN/nnue-ready"
   fi
 
-  run_stage "$RUN/validated" bash -lc '
+  run_stage "$RUN/validated" bash -c '
     printf "uci\nsetoption name NNUEFile value '"$RUN"'/artifacts/shadowbot-sbnnue2.nnue\nisready\nposition startpos\ngo depth 4\nquit\n" |
       build/shadowbot | tee "'"$RUN"'/nnue-validation.txt"
     grep -q "NNUE loaded" "'"$RUN"'/nnue-validation.txt"
