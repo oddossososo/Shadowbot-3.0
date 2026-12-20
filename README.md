@@ -89,6 +89,21 @@ moves. Switching to SQLite is opt-in and local to the bot runtime; use a persist
 volume for it, because the default GitHub Actions runner filesystem is temporary. JSON
 remains the default and continues publishing to GitHub Pages.
 
+## Opponent analysis from PGN
+
+Analyse completed Shadowbot games against each opponent without changing live-game
+behaviour:
+
+```sh
+python tools/analyze_opponents.py games/*.pgn --output opponent-report.json
+```
+
+The JSON report includes W/D/L and score percentage, recurring opening move
+sequences (UCI), and the opponent's most frequent SAN moves by ply. Increase or
+reduce the opening sample with `--opening-plies 6`. The report is descriptive:
+it does not label moves as blunders or infer intent. PGN headers are used only
+as opponent labels in the local report; no data is uploaded by this tool.
+
 ## Build
 Requires CMake 3.20+ and a C++20 compiler.
 
