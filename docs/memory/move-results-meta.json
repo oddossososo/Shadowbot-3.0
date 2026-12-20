@@ -1,8 +1,8 @@
 {
-  "experience_book_positions": 487,
+  "experience_book_positions": 505,
   "minimum_games_per_move": 3,
   "minimum_smoothed_win_rate": 0.45,
-  "positions": 487,
+  "positions": 505,
   "selfplay_move_results": 0,
   "selfplay_position_moves": 0,
   "source": "Legacy WDL seed + engine-filtered live bot games + engine-filtered idle self-play"
