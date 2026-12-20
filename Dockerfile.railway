@@ -6,8 +6,18 @@ WORKDIR /workspace
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake git curl ca-certificates pkg-config \
     libopenblas-dev zlib1g-dev libprotobuf-dev protobuf-compiler \
-    clang libclang-dev cutechess util-linux \
+    clang libclang-dev qt6-base-dev qt6-svg-dev util-linux \
     && rm -rf /var/lib/apt/lists/*
+
+# Debian does not package cutechess-cli under the name "cutechess".
+# Build the official CLI from source, matching the GitHub benchmark workflow.
+RUN git clone --depth 1 https://github.com/cutechess/cutechess.git /tmp/cutechess \
+    && cmake -S /tmp/cutechess -B /tmp/cutechess-build \
+       -DCMAKE_BUILD_TYPE=Release -DWITH_TESTS=OFF \
+    && cmake --build /tmp/cutechess-build --target cli --parallel 1 \
+    && install -m 0755 /tmp/cutechess-build/cutechess-cli /usr/local/bin/cutechess-cli \
+    && cutechess-cli --version \
+    && rm -rf /tmp/cutechess /tmp/cutechess-build
 
 # Independent UCI teachers used only for offline labels and validation.
 WORKDIR /opt/teachers
