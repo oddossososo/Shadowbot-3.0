@@ -103,20 +103,16 @@ while true; do
     grep -Eq "^bestmove [a-h][1-8][a-h][1-8][qrbn]?$" "'"$RUN"'/nnue-validation.txt"
   '
 
-  if [[ ! -f "$RUN/gauntlets-ready" ]]; then
-    log "Running Stockfish 2200 and 2400 validation gauntlets"
-    cutechess-cli \
-      -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile="$RUN/artifacts/shadowbot-sbnnue2.nnue" \
-      -engine cmd="$STOCKFISH_ENGINE_PATH" name=Stockfish-2200 option.UCI_LimitStrength=true option.UCI_Elo=2200 \
-      -each tc="${GAUNTLET_TC:-10+0.1}" -rounds "${GAUNTLET_ROUNDS:-10}" -repeat -concurrency "${GAUNTLET_CONCURRENCY:-2}" \
-      -pgnout "$RUN/artifacts/sbnnue2-vs-sf2200.pgn"
-    cutechess-cli \
-      -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile="$RUN/artifacts/shadowbot-sbnnue2.nnue" \
-      -engine cmd="$STOCKFISH_ENGINE_PATH" name=Stockfish-2400 option.UCI_LimitStrength=true option.UCI_Elo=2400 \
-      -each tc="${GAUNTLET_TC:-10+0.1}" -rounds "${GAUNTLET_ROUNDS:-10}" -repeat -concurrency "${GAUNTLET_CONCURRENCY:-2}" \
-      -pgnout "$RUN/artifacts/sbnnue2-vs-sf2400.pgn"
-    mark_done "$RUN/gauntlets-ready"
-  fi
+  run_stage "$RUN/sf2200-ready" cutechess-cli \
+    -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile="$RUN/artifacts/shadowbot-sbnnue2.nnue" \
+    -engine cmd="$STOCKFISH_ENGINE_PATH" name=Stockfish-2200 option.UCI_LimitStrength=true option.UCI_Elo=2200 \
+    -each tc="${GAUNTLET_TC:-10+0.1}" -rounds "${GAUNTLET_ROUNDS:-10}" -repeat -concurrency "${GAUNTLET_CONCURRENCY:-2}" \
+    -pgnout "$RUN/artifacts/sbnnue2-vs-sf2200.pgn"
+  run_stage "$RUN/sf2400-ready" cutechess-cli \
+    -engine cmd=build/shadowbot name=Shadowbot option.NNUEFile="$RUN/artifacts/shadowbot-sbnnue2.nnue" \
+    -engine cmd="$STOCKFISH_ENGINE_PATH" name=Stockfish-2400 option.UCI_LimitStrength=true option.UCI_Elo=2400 \
+    -each tc="${GAUNTLET_TC:-10+0.1}" -rounds "${GAUNTLET_ROUNDS:-10}" -repeat -concurrency "${GAUNTLET_CONCURRENCY:-2}" \
+    -pgnout "$RUN/artifacts/sbnnue2-vs-sf2400.pgn"
 
   cp "$RUN/artifacts/shadowbot-sbnnue2.nnue" "$DATA/latest/shadowbot-sbnnue2.nnue.tmp"
   mv "$DATA/latest/shadowbot-sbnnue2.nnue.tmp" "$DATA/latest/shadowbot-sbnnue2.nnue"
