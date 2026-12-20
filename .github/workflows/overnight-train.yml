@@ -139,7 +139,7 @@ jobs:
               -each tc=10+0.1 -rounds 10 -repeat -concurrency 2 \
               -pgnout training/artifacts/sbnnue2-vs-sf2400.pgn
           '
-            - name: Promote candidate only after all validation and gauntlets pass
+      - name: Promote candidate only after all validation and gauntlets pass
         run: |
           set -euo pipefail
           CANDIDATE=training/artifacts/shadowbot-sbnnue2.candidate.nnue
@@ -155,7 +155,7 @@ jobs:
           rm -f "$CANDIDATE"
           echo "Candidate passed all gates and is now the champion network."
 
-- uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: shadowbot-sbnnue2-overnight-results
           path: |
