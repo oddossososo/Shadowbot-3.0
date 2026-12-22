@@ -8,10 +8,6 @@ on:
         required: false
         default: ""
         type: string
-      lc0_weights_url:
-        description: HTTPS URL to a compatible Lc0 weights file
-        required: false
-        type: string
       teacher_weights:
         description: Three-coach relative weights: Stockfish, Triumviratus, Reckless
         required: false
@@ -84,7 +80,7 @@ jobs:
         env:
           MAX_POSITIONS: ${{ inputs.max_positions || '20000' }}
           TEACHER_DEPTH: ${{ inputs.teacher_depth || '12' }}
-          TEACHER_WEIGHTS: ${{ inputs.teacher_weights || 'stockfish=0.50,lc0=0.30,reckless=0.20,triumviratus=0.30' }}
+          TEACHER_WEIGHTS: ${{ inputs.teacher_weights || 'stockfish=0.50,triumviratus=0.50,reckless=0.30' }}
         run: |
           docker run --rm -e MAX_POSITIONS -e TEACHER_DEPTH -e TEACHER_WEIGHTS -v "$PWD:/workspace" -w /workspace --entrypoint bash shadowbot-teachers -lc '
             set -euo pipefail
