@@ -65,7 +65,7 @@ jobs:
           [[ "$SELFPLAY_GAMES" =~ ^[0-9]+$ ]] && (( SELFPLAY_GAMES >= 2 && SELFPLAY_GAMES <= 200 ))
           [[ "$SELFPLAY_DEPTH" =~ ^[0-9]+$ ]] && (( SELFPLAY_DEPTH >= 1 && SELFPLAY_DEPTH <= 20 ))
           python -m pip install --disable-pip-version-check -r requirements.txt
-          python -m py_compile training/generate_selfplay.py training/build_teacher_dataset.py training/train_nnue.py
+          python -m py_compile training/generate_selfplay.py training/build_teacher_dataset.py training/analyze_move_costs.py training/train_nnue.py
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release --parallel 2
           python training/generate_selfplay.py \
@@ -85,6 +85,10 @@ jobs:
           docker run --rm -e MAX_POSITIONS -e TEACHER_DEPTH -e TEACHER_WEIGHTS -v "$PWD:/workspace" -w /workspace --entrypoint bash shadowbot-teachers -lc '
             set -euo pipefail
             echo "Teacher weights: $TEACHER_WEIGHTS"
+            python /opt/teachers/analyze_move_costs.py \
+              --pgn /workspace/training/data/overnight.pgn \
+              --output /workspace/training/data/move-costs.jsonl \
+              --depth "$TEACHER_DEPTH"
             for engine in "$STOCKFISH_ENGINE_PATH" "$RECKLESS_ENGINE_PATH" "$TRIUMVIRATUS_ENGINE_PATH"; do
               test -x "$engine" || { echo "Missing teacher executable: $engine" >&2; exit 1; }
             done
@@ -98,6 +102,7 @@ jobs:
               --max-positions "$MAX_POSITIONS"
             python /opt/teachers/train_nnue.py \
               --dataset /workspace/training/data/teacher-dataset.jsonl \
+              --move-costs /workspace/training/data/move-costs.jsonl \
               --output /workspace/training/artifacts/shadowbot-sbnnue2.candidate.nnue \
               --epochs 24 --wdl-lambda 0.25
           '
@@ -183,6 +188,7 @@ jobs:
           path: |
             training/artifacts/
             training/data/teacher-dataset.jsonl.summary.json
+            training/data/move-costs.jsonl
             nnue-validation.txt
       - name: Commit trained weights to the dispatch branch
         run: |
