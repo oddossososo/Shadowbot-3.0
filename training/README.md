@@ -14,10 +14,10 @@ combined with the supplied PGN corpus.
 The teacher dataset deduplicates full FEN positions and splits by game to keep
 validation positions separate. It retains tactical positions (checks, captures,
 and checking moves) and stratifies closed/locked-pawn middlegames, dynamic king
-attacks, complex endgames, and tactics. Stockfish and Reckless are required.
-Lc0 is preferred when a compatible weights file is provided; Triumviratus 9.0
-is used as the fallback if Lc0 cannot start or analyse. If both optional
-teachers fail, the required teachers continue.
+attacks, complex endgames, and tactics. The three required coaches are Stockfish, Triumviratus 9.0, and Reckless.
+Their default relative weights are 50:50:30, normalised to approximately
+38.46% Stockfish, 38.46% Triumviratus, and 23.08% Reckless. Lc0 is not part
+of this three-coach configuration.
 
 Teacher consensus is blended with game WDL in probability space:
 `p = lambda * p_wdl + (1-lambda) * sigmoid(consensus_cp / 400)`.
@@ -36,7 +36,6 @@ loader and runs Cute Chess gauntlets against Stockfish limited to 2200 and
 ## Run
 
 Open **Actions → Overnight SBNNUE2 training → Run workflow**. A reachable HTTPS
-PGN corpus URL is still required. A compatible Lc0 weights URL is optional;
-without it, Triumviratus is the fallback teacher. The workflow has a
+PGN corpus URL is still required. The default three-coach blend is Stockfish 50, Triumviratus 50, and Reckless 30 (relative weights). The workflow has a
 330-minute job limit and commits the trained network to the selected branch
 after successful validation and gauntlets.
