@@ -91,7 +91,11 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                if not engines.get(name) or not Path(engines[name]).is_file()]
     if missing:
         raise FileNotFoundError("Required teacher executable(s) missing: " + ", ".join(missing))
-    # This three-coach configuration deliberately excludes Lc0.\n    # Triumviratus is a first-class coach here, not an Lc0 fallback.\n    if weights.get("lc0", 0) <= 0:\n        engines.pop("lc0", None)\n    if not engines.get("lc0") or not Path(engines["lc0"]).is_file():
+    # This three-coach configuration deliberately excludes Lc0.
+    # Triumviratus is a first-class coach here, not an Lc0 fallback.
+    engines.pop("lc0", None)
+    weights.pop("lc0", None)
+    if not engines.get("lc0") or not Path(engines["lc0"]).is_file():
         engines.pop("lc0", None)
         weights.pop("lc0", None)
         engines.pop("triumviratus", None) if not engines.get("triumviratus") else None
