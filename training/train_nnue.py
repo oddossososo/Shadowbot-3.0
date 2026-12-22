@@ -80,9 +80,9 @@ def load_rows(path, wdl_lambda, move_costs=None):
             move = json.loads(line)
             board = chess.Board(move["after_fen"])
             idx = feature_indices(board)
-            white_cp = int(move["evaluation_after_cp"]) * (1 if move["mover"] == "white" else -1)
+            stm_cp = -int(move["evaluation_after_cp"])  # post-move side to move is the opponent
             tags = ["move_cost"]
-            item = (idx, float(white_cp), 1.5 if move["cost_cp"] >= 100 else 1.2)
+            item = (idx, float(stm_cp), 1.5 if move["cost_cp"] >= 100 else 1.2)
             (valid if move.get("split") == "validation" else train).append(item)
             move_count += 1
     print(f"Loaded {move_count} per-move post-move training positions", flush=True)
