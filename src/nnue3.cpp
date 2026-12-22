@@ -111,7 +111,7 @@ int feature_index(const sb::Position& p,sb::Square square,sb::Color perspective)
     if(perspective==sb::BLACK) sq^=56;
     int file=sb::file_of(sq), rank=sb::rank_of(sq);
     if(k>=0 && sb::file_of(k)>=4) file=7-file;
-    const int relative=(pc.color()==perspective?0:6)+int(pc.type());
+    const int relative=(sb::color_of(pc)==perspective?0:6)+int(sb::type_of(pc));
     return king_bucket(p,perspective)*INPUTS+relative*64+rank*8+file;
 }
 bool load(Network& net,const std::string& path) {
@@ -154,6 +154,7 @@ void refresh(const Network& n,const sb::Position& p,Accumulator& a) {
     refresh_perspective(n,p,sb::BLACK,a);
 }
 void update(const Network& n,const sb::Position& before,const sb::Position& after,Accumulator& a) {
+    if(!n.loaded||n.feature_weights.size()!=std::size_t(FEATURES)*ACC_SIZE) { refresh(n,after,a); return; }
     // Correctness-first incremental path: retain cached accumulators only when
     // the perspective's king bucket and horizontal mirror are unchanged.
     for(sb::Color c:{sb::WHITE,sb::BLACK}) {
