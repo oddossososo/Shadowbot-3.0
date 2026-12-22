@@ -35,6 +35,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --pr
 COPY requirements.txt /opt/teachers/requirements.txt
 RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY training/build_teacher_dataset.py /opt/teachers/build_teacher_dataset.py
+COPY training/analyze_move_costs.py /opt/teachers/analyze_move_costs.py
 COPY training/train_nnue.py /opt/teachers/train_nnue.py
 
 ENV STOCKFISH_ENGINE_PATH=/opt/teachers/stockfish/src/stockfish
