@@ -17,7 +17,7 @@ import chess
 import chess.engine
 import chess.pgn
 
-DEFAULT_WEIGHTS = {"stockfish": 0.50, "lc0": 0.30, "reckless": 0.20, "triumviratus": 0.30}
+DEFAULT_WEIGHTS = {"stockfish": 0.50, "triumviratus": 0.50, "reckless": 0.30}
 
 
 def parse_weights(raw: str) -> dict[str, float]:
@@ -28,7 +28,7 @@ def parse_weights(raw: str) -> dict[str, float]:
             raise ValueError(f"Invalid teacher weight: {item!r}; use name=value")
         values[name.strip().lower()] = float(value)
     if not {"stockfish", "reckless"}.issubset(values) or set(values) - set(DEFAULT_WEIGHTS):
-        raise ValueError("Weights must include stockfish and reckless; lc0 and triumviratus are optional")
+        raise ValueError("Weights must include stockfish and reckless; triumviratus is the third coach")
     if any(v < 0 for v in values.values()) or sum(values.values()) <= 0:
         raise ValueError("Teacher weights must be non-negative and have a positive sum")
     total = sum(values.values())
@@ -91,7 +91,7 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                if not engines.get(name) or not Path(engines[name]).is_file()]
     if missing:
         raise FileNotFoundError("Required teacher executable(s) missing: " + ", ".join(missing))
-    if not engines.get("lc0") or not Path(engines["lc0"]).is_file():
+    # This three-coach configuration deliberately excludes Lc0.\n    # Triumviratus is a first-class coach here, not an Lc0 fallback.\n    if weights.get("lc0", 0) <= 0:\n        engines.pop("lc0", None)\n    if not engines.get("lc0") or not Path(engines["lc0"]).is_file():
         engines.pop("lc0", None)
         weights.pop("lc0", None)
         engines.pop("triumviratus", None) if not engines.get("triumviratus") else None
@@ -263,7 +263,7 @@ def main() -> None:
     parser.add_argument("--depth", type=int, default=16)
     parser.add_argument("--max-positions", type=int, default=10000)
     parser.add_argument("--validation-percent", type=int, default=20)
-    parser.add_argument("--weights", default="stockfish=0.50,lc0=0.30,reckless=0.20")
+    parser.add_argument("--weights", default="stockfish=0.50,triumviratus=0.50,reckless=0.30")
     args = parser.parse_args()
     if not 10 <= args.validation_percent <= 40:
         parser.error("--validation-percent must be between 10 and 40")
