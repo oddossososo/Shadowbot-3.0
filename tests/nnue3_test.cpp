@@ -17,24 +17,24 @@ int main() {
       {"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","e2e4"},
       {"r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1","e1g1"},
       {"4k3/P7/8/8/8/8/8/4K3 w - - 0 1","a7a8q"},
-      {"4k3/8/8/3pP3/8/8/8/4K3 w - - 0 1","e5d6"},
+      {"4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1","e5d6"},
       {"r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1","e1c1"}
     };
     for(const auto& item:cases) {
         sb::Position before;
-        if(!before.set_fen(item.first)) return 1;
+        if(!before.set_fen(item.first)) { std::cerr<<"FEN setup failed: "<<item.first<<"\\n"; return 1; }
         Accumulator incremental{}; refresh(n,before,incremental);
         sb::Move m;
-        if(!sb::parse_uci_move(before,item.second,m)) return 2;
+        if(!sb::parse_uci_move(before,item.second,m)) { std::cerr<<"move parse failed: "<<item.second<<"\\n"; return 2; }
         sb::StateInfo state;
         sb::Position after=before;
-        if(!after.make_move(m.from,m.to,m.promotion,state,m.ep,m.castle)) return 3;
+        if(!after.make_move(m.from,m.to,m.promotion,state,m.ep,m.castle)) { std::cerr<<"move application failed: "<<item.second<<"\\n"; return 3; }
         update(n,before,after,incremental);
         Accumulator full{}; refresh(n,after,full);
         if(incremental.white!=full.white||incremental.black!=full.black) {
             std::cerr<<"incremental/full refresh mismatch: "<<item.second<<"\n"; return 4;
         }
-        if(evaluate(n,after,&incremental)!=evaluate(n,after,&full)) return 5;
+        if(evaluate(n,after,&incremental)!=evaluate(n,after,&full)) { std::cerr<<"evaluation mismatch: "<<item.second<<"\\n"; return 5; }
     }
     std::cout<<"SBNNUE3 scalar correctness checks passed\n";
 }
