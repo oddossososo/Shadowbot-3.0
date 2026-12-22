@@ -39,3 +39,18 @@ Open **Actions → Overnight SBNNUE2 training → Run workflow**. A reachable HT
 PGN corpus URL is still required. The default three-coach blend is Stockfish 50, Triumviratus 50, and Reckless 30 (relative weights). The workflow has a
 330-minute job limit and commits the trained network to the selected branch
 after successful validation and gauntlets.
+
+
+## Per-move cost analysis
+
+Before building the training dataset, the offline workflow analyses every played
+ply for both colours with Stockfish, Triumviratus, and Reckless. It records the
+played SAN move, coach evaluation before and after the move, centipawn/pawn
+cost, and a coach-recommended alternative in `training/data/move-costs.jsonl`.
+Post-move positions are added to NNUE training, with extra weight for larger
+evaluation swings. This runs only in the offline training container and is not
+called by the live Lichess bot. The JSONL is uploaded as a workflow artifact.
+
+Mistake labels are based on evaluation loss, not a guaranteed tactical-motif
+classifier: 2.00+ pawns is a major tactical/positional mistake, 1.00+ is a
+tactical or strategic mistake, and 0.50+ is an inaccuracy.
