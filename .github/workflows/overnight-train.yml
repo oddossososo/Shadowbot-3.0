@@ -13,9 +13,9 @@ on:
         required: false
         type: string
       teacher_weights:
-        description: Consensus weights; Triumviratus is used only if Lc0 fails
+        description: Three-coach relative weights: Stockfish, Triumviratus, Reckless
         required: false
-        default: "stockfish=0.50,lc0=0.30,reckless=0.20,triumviratus=0.30"
+        default: "stockfish=0.50,triumviratus=0.50,reckless=0.30"
         type: string
       selfplay_games:
         description: Additional self-play games to diversify training positions
@@ -48,10 +48,9 @@ jobs:
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v5
-      - name: Download PGN and optional Lc0 network
+      - name: Prepare PGN corpus
         env:
           PGN_URL: ${{ inputs.pgn_url || '' }}
-          LC0_WEIGHTS_URL: ${{ inputs.lc0_weights_url || '' }}
         run: |
           mkdir -p training/data training/artifacts
           : > training/data/overnight.pgn
@@ -60,14 +59,6 @@ jobs:
             test -s training/data/overnight.pgn
           else
             echo "No external PGN supplied; using generated Shadowbot self-play games."
-          fi
-          if [ -n "$LC0_WEIGHTS_URL" ]; then
-            if ! curl --fail --location --retry 3 "$LC0_WEIGHTS_URL" -o training/data/lc0-network.pb.gz; then
-              echo "Lc0 weights download failed; Triumviratus 9.0 will be used as fallback."
-              rm -f training/data/lc0-network.pb.gz
-            fi
-          else
-            echo "No Lc0 weights URL supplied; Triumviratus 9.0 will be used as fallback."
           fi
       - name: Generate additional Shadowbot self-play games
         env:
@@ -87,9 +78,9 @@ jobs:
             --games "$SELFPLAY_GAMES" --depth "$SELFPLAY_DEPTH"
           cat training/data/shadowbot-selfplay.pgn >> training/data/overnight.pgn
           test -s training/data/overnight.pgn
-      - name: Build offline three-teacher image
+      - name: Build offline three-coach image
         run: docker build -f Dockerfile.training -t shadowbot-teachers .
-      - name: Build three-teacher consensus dataset and train SBNNUE2
+      - name: Build three-coach consensus dataset and train SBNNUE2
         env:
           MAX_POSITIONS: ${{ inputs.max_positions || '20000' }}
           TEACHER_DEPTH: ${{ inputs.teacher_depth || '12' }}
@@ -97,7 +88,6 @@ jobs:
         run: |
           docker run --rm -e MAX_POSITIONS -e TEACHER_DEPTH -e TEACHER_WEIGHTS -v "$PWD:/workspace" -w /workspace --entrypoint bash shadowbot-teachers -lc '
             set -euo pipefail
-            export LC0_WEIGHTS_PATH=/workspace/training/data/lc0-network.pb.gz
             echo "Teacher weights: $TEACHER_WEIGHTS"
             for engine in "$STOCKFISH_ENGINE_PATH" "$RECKLESS_ENGINE_PATH" "$TRIUMVIRATUS_ENGINE_PATH"; do
               test -x "$engine" || { echo "Missing teacher executable: $engine" >&2; exit 1; }
@@ -106,7 +96,6 @@ jobs:
               --pgn /workspace/training/data/overnight.pgn \
               --output /workspace/training/data/teacher-dataset.jsonl \
               --stockfish "$STOCKFISH_ENGINE_PATH" \
-              --lc0 "$LC0_ENGINE_PATH" \
               --reckless "$RECKLESS_ENGINE_PATH" \
               --weights "$TEACHER_WEIGHTS" \
               --depth "$TEACHER_DEPTH" \
