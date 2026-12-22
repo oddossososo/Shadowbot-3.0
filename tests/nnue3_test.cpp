@@ -1,4 +1,5 @@
 #include "nnue3.hpp"
+#include "movegen.hpp"
 #include "attacks.hpp"
 #include <iostream>
 #include <vector>
