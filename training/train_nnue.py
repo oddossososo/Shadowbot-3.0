@@ -58,7 +58,7 @@ def blended_target(row, board, wdl_lambda):
     return 400.0 * math.log(p / (1.0 - p))
 
 
-def load_rows(path, wdl_lambda):
+def load_rows(path, wdl_lambda, move_costs=None):
     train, valid = [], []
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         row = json.loads(line)
@@ -73,6 +73,19 @@ def load_rows(path, wdl_lambda):
         if "tactical" in tags: weight *= 1.25
         item = (idx, target, weight)
         (valid if row.get("split") == "validation" else train).append(item)
+    move_count = 0
+    if move_costs:
+        for line in Path(move_costs).read_text(encoding="utf-8").splitlines():
+            if not line.strip(): continue
+            move = json.loads(line)
+            board = chess.Board(move["after_fen"])
+            idx = feature_indices(board)
+            white_cp = int(move["evaluation_after_cp"]) * (1 if move["mover"] == "white" else -1)
+            tags = ["move_cost"]
+            item = (idx, float(white_cp), 1.5 if move["cost_cp"] >= 100 else 1.2)
+            (valid if move.get("split") == "validation" else train).append(item)
+            move_count += 1
+    print(f"Loaded {move_count} per-move post-move training positions", flush=True)
     if len(train) < 32 or len(valid) < 8:
         raise ValueError(f"Need >=32 train and >=8 validation positions; got {len(train)}/{len(valid)}")
     def arrays(rows):
@@ -287,6 +300,7 @@ def export_network(path, params):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", required=True)
+    ap.add_argument("--move-costs", default=None, help="Optional per-ply coach analysis JSONL")
     ap.add_argument("--output", default="training/artifacts/shadowbot-sbnnue2.nnue")
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--batch-size", type=int, default=128)
@@ -295,7 +309,7 @@ def main():
     ap.add_argument("--wdl-lambda", type=float, default=0.25)
     args = ap.parse_args()
     if not 0.0 <= args.wdl_lambda <= 1.0: ap.error("--wdl-lambda must be in [0,1]")
-    train_data, valid_data = load_rows(args.dataset, args.wdl_lambda)
+    train_data, valid_data = load_rows(args.dataset, args.wdl_lambda, args.move_costs)
     print(f"Loaded stratified dataset: train={len(train_data[0])}, validation={len(valid_data[0])}", flush=True)
     params = train(train_data, valid_data, args.epochs, args.seed, args.batch_size, args.checkpoint)
     export_network(args.output, params)
