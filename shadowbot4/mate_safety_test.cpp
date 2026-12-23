@@ -100,6 +100,28 @@ bool check_passed_pawn_conversion(sb4::Engine& engine){
     return true;
 }
 
+
+bool check_repetition_history(sb4::Engine& engine){
+    sb::Position root;
+    if(!root.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"))return false;
+    sb::MoveList legal;sb::generate_legal(root,legal);
+    sb4::Limits limits;limits.depth=3;
+    for(const auto& move:legal){
+        sb::Position child=root;sb::StateInfo st;
+        if(!child.make_move(move.from,move.to,move.promotion,st,move.ep,move.castle))return false;
+        // Two earlier occurrences mean every root move is an immediate draw.
+        limits.repetition_keys.push_back(child.key);
+        limits.repetition_keys.push_back(child.key);
+    }
+    const auto result=engine.search(root,limits);
+    if(result.score!=0){
+        std::cerr<<"Search failed to score repeated root continuations as draws: "<<result.score<<"\\n";
+        return false;
+    }
+    std::cout<<"Search-path repetition regression passed\\n";
+    return true;
+}
+
 int main(){
     sb::init_attacks();sb::init_zobrist();
     const std::string before="rnb2knr/pppp1ppp/8/4Q3/8/8/PPP1K1PP/RNB3q1 b - - 1 9";
@@ -127,5 +149,6 @@ int main(){
     ok=check_mate_first(engine,true)&&ok;
     ok=randomized_search_legality(engine)&&ok;
     ok=check_passed_pawn_conversion(engine)&&ok;
+    ok=check_repetition_history(engine)&&ok;
     return ok?0:1;
 }
