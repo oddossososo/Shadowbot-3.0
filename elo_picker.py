@@ -1,5 +1,5 @@
 """Dependency-free parser for Shadowbot's Lichess Elo picker."""
-ELO_MIN = 400
+ELO_MIN = 100
 ELO_MAX = 3000
 
 def parse_elo_command(message, ply=0):
