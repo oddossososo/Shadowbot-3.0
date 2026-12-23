@@ -25,6 +25,7 @@ std::thread worker;
 std::atomic<bool> searching{false};
 int move_overhead_ms=50;
 bool uci_limit_strength=false;
+bool uci_out_of_book=false;
 int uci_elo=3000;
 void apply_strength(sb4::Limits& l){
  if(!uci_limit_strength)return;
@@ -64,7 +65,7 @@ void start_position(const std::vector<std::string>& t){
 }
 std::vector<std::string> split(const std::string& line){std::istringstream in(line);std::vector<std::string> v;std::string s;while(in>>s)v.push_back(s);return v;}
 void go(const std::vector<std::string>& t){
- sb4::Limits l; l.move_overhead_ms=move_overhead_ms;apply_strength(l);
+ sb4::Limits l; l.move_overhead_ms=move_overhead_ms;l.out_of_book=uci_out_of_book;apply_strength(l);
  for(std::size_t i=1;i<t.size();++i){
   auto number=[&](int& out){if(i+1<t.size()){try{out=std::stoi(t[++i]);}catch(...){out=0;}}};
   if(t[i]=="depth")number(l.depth);else if(t[i]=="movetime")number(l.movetime_ms);
@@ -107,6 +108,8 @@ int main(){
       std::cout<<"info string Threads fixed at 1 (single-thread build)"<<std::endl;
      } else if(name=="Move Overhead"){
       move_overhead_ms=std::clamp(std::stoi(value),0,5000);std::cout<<"info string Move Overhead set to "<<move_overhead_ms<<" ms"<<std::endl;
+     } else if(name=="OutOfBook"){
+      uci_out_of_book=(value=="true"||value=="1");std::cout<<"info string OutOfBook "<<(uci_out_of_book?"true":"false")<<std::endl;
      } else if(name=="UCI_LimitStrength"){
       uci_limit_strength=(value=="true"||value=="1");std::cout<<"info string UCI_LimitStrength "<<(uci_limit_strength?"true":"false")<<std::endl;
      } else if(name=="UCI_Elo"){
