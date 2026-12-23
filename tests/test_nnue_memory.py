@@ -33,6 +33,7 @@ class NNUEMemoryImportTests(unittest.TestCase):
                 start: {
                     "e2e4": {"w": 24, "d": 1, "l": 7},
                     "d2d4": {"w": 15, "d": 2, "l": 3},
+                    "c2c4": {"w": 9, "d": 1, "l": 2},
                 }
             }), encoding="utf-8")
 
