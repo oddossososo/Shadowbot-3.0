@@ -1,89 +1,57 @@
-name: Shadowbot 3.0 Bot Startup
+name: Shadowbot 4.0 Bot Startup
 
 on:
-  # Start immediately after the verified main-branch runtime is packaged.
-  workflow_run:
-    workflows: ["Shadowbot 3.0 Build and Verification"]
+  # The live process is started only from main. Do not chain it to the old
+  # Shadowbot 3.0 build or to the expensive Cute Chess validation workflow.
+  push:
     branches: [main]
-    types: [completed]
-  # Keep manual recovery/restarts available.
+    paths:
+      - ".github/workflows/bot-start.yml"
+      - "bot.py"
+      - "fair_play.py"
+      - "elo_picker.py"
+      - "tablebase.py"
+      - "learning.py"
+      - "selfplay.py"
+      - "game_insights.py"
+      - "requirements.txt"
+      - "shadowbot4/**"
+      - "training/artifacts/*.nnue"
+      - "docs/memory/verified-move-results.json"
   workflow_dispatch:
 
 permissions:
   actions: read
   contents: write
 
-# Keep only the newest verified bot session. A newer startup replaces a stale
-# session so a stuck runner cannot block recovery indefinitely.
 concurrency:
   group: shadowbot-live-bot
   cancel-in-progress: true
 
 jobs:
   start-bot:
-    if: >-
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_branch == 'main') ||
-      (github.event_name == 'workflow_dispatch' &&
-       github.ref == 'refs/heads/main')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
-      - name: Check out matching bot source
+      - name: Check out Shadowbot 4.0
         uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
-      - name: Resolve latest successful build for manual startup
-        id: latest-build
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install C++20 build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++
+
+      - name: Build Shadowbot 4.0 Release engine
         run: |
           set -euo pipefail
-          RUN_ID="$(gh run list --workflow lichess-bot.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
-          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "No successful main-branch build is available to start."
-            exit 1
-          fi
-          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
-
-      - name: Download runtime from triggering build
-        if: github.event_name == 'workflow_run'
-        uses: actions/download-artifact@v7
-        with:
-          name: shadowbot-runtime
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: runtime
-
-      - name: Download runtime from latest successful build
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/download-artifact@v7
-        with:
-          name: shadowbot-runtime
-          run-id: ${{ steps.latest-build.outputs.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: runtime
-
-      - name: Prepare runtime paths
-        run: |
-          set -euo pipefail
-          mkdir -p build
-          cp runtime/build/shadowbot build/shadowbot
-          cp runtime/book.bin book.bin
-          cp -a runtime/syzygy syzygy
-          if [ -f runtime/eval-weights.json ]; then
-            cp runtime/eval-weights.json eval-weights.json
-            echo "Loaded trained evaluation weights"
-          else
-            echo "No trained weights artifact yet; using built-in evaluation defaults"
-          fi
-          chmod +x build/shadowbot
-          test -s book.bin
-          test -x build/shadowbot
-          test -d syzygy
+          cmake -S shadowbot4 -B build-sb4 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-sb4 --parallel 2
+          test -x build-sb4/shadowbot4
+          printf 'uci\nisready\nquit\n' | build-sb4/shadowbot4 | tee /tmp/sb4-uci.txt
+          grep -q 'id name Shadowbot 4.0' /tmp/sb4-uci.txt
+          grep -q 'uciok' /tmp/sb4-uci.txt
+          grep -q 'readyok' /tmp/sb4-uci.txt
 
       - uses: actions/setup-python@v6
         with:
@@ -92,24 +60,37 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Install bot dependencies
-        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m py_compile bot.py fair_play.py elo_picker.py tablebase.py learning.py selfplay.py game_insights.py
 
-      - name: Start Shadowbot on Lichess
+      - name: Verify optional SBNNUE3 network
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f training/artifacts/shadowbot4-sbnnue3.nnue ]; then
+            echo "Promoted SBNNUE3 network found."
+          elif [ -f training/artifacts/shadowbot4-sbnnue3-candidate.nnue ]; then
+            echo "Candidate SBNNUE3 network found."
+          else
+            echo "No trained SBNNUE3 network is present; engine will use its documented handcrafted fallback."
+          fi
+
+      - name: Start Shadowbot 4.0 on Lichess
         env:
           LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
           SHADOWBOT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHADOWBOT_ENGINE_PATH: build-sb4/shadowbot4
+          SHADOWBOT_NNUE_PATH: training/artifacts/shadowbot4-sbnnue3.nnue
           SHADOWBOT_MEMORY_PATH: docs/memory/verified-move-results.json
-          SHADOWBOT_PAGES_MEMORY_URL: https://oddossososo.github.io/Shadowbot-3.0/memory/verified-move-results.json
+          SHADOWBOT_PAGES_MEMORY_URL: https://oddossososo.github.io/Shadowbot-4.0/memory/verified-move-results.json
           SHADOWBOT_LEARNING_BACKEND: ${{ vars.SHADOWBOT_LEARNING_BACKEND || 'json' }}
           SHADOWBOT_LEARNING_MIN_GAMES: '5'
           SHADOWBOT_LEARNING_MIN_WIN_RATE: ${{ vars.SHADOWBOT_LEARNING_MIN_WIN_RATE || '0.45' }}
           SHADOWBOT_LEARNING_UCB_EXPLORATION: ${{ vars.SHADOWBOT_LEARNING_UCB_EXPLORATION || '0.08' }}
-          SHADOWBOT_BOOK_VERIFY_DEPTH: ${{ vars.SHADOWBOT_BOOK_VERIFY_DEPTH || '4' }}
-          SHADOWBOT_BOOK_MAX_EVAL_DROP_CP: ${{ vars.SHADOWBOT_BOOK_MAX_EVAL_DROP_CP || '250' }}
-          SHADOWBOT_ENGINE_PATH: build/shadowbot
-          SHADOWBOT_BOOK_PATH: book.bin
-          SHADOWBOT_SYZYGY_PATH: syzygy
-          SHADOWBOT_EVAL_WEIGHTS_PATH: eval-weights.json
+          SHADOWBOT_BOOK_VERIFY_DEPTH: ${{ vars.SHADOWBOT_BOOK_VERIFY_DEPTH || '6' }}
+          SHADOWBOT_BOOK_MAX_EVAL_DROP_CP: ${{ vars.SHADOWBOT_BOOK_MAX_EVAL_DROP_CP || '150' }}
           LOG_LEVEL: INFO
         shell: bash
         run: |
@@ -117,7 +98,7 @@ jobs:
           timeout --signal=TERM --kill-after=30s 350m python -u bot.py
           status=$?
           if [ "$status" -eq 124 ] || [ "$status" -eq 143 ]; then
-            echo "Scheduled run window ended; the next verified build will restart Shadowbot."
+            echo "Scheduled run window ended; dispatch the next verified Shadowbot 4.0 session."
             exit 0
           fi
           exit "$status"
