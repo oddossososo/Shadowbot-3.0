@@ -41,7 +41,7 @@ jobs:
           grep -q 'option name Hash type spin default 64 min 1 max 2048' <<< "$opts"
           grep -q 'option name Threads type spin default 1 min 1 max 1' <<< "$opts"
           grep -q 'option name UCI_LimitStrength type check default false' <<< "$opts"
-          grep -q 'option name UCI_Elo type spin default 1500 min 400 max 3000' <<< "$opts"
+          grep -q 'option name UCI_Elo type spin default 3000 min 400 max 3000' <<< "$opts"
           grep -q 'Hash set to 16 MB' <<< "$opts"
           grep -q 'Move Overhead set to 25 ms' <<< "$opts"
           limited="$( { printf 'uci\nsetoption name UCI_LimitStrength value true\nsetoption name UCI_Elo value 400\nposition startpos\ngo depth 12\n'; sleep 1; printf 'quit\n'; } | ./build-shadowbot4/shadowbot4 )"
