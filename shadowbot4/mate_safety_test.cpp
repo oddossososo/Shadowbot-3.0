@@ -45,6 +45,35 @@ bool check_mate_first(sb4::Engine& engine,bool limited){
 
 }
 
+
+bool randomized_search_legality(sb4::Engine& engine){
+    sb::Position p;
+    if(!p.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"))return false;
+    std::uint32_t rng=0x5A17B07u;
+    for(int ply=0;ply<48;++ply){
+        sb::MoveList legal;sb::generate_legal(p,legal);
+        if(legal.empty())break;
+        sb4::Limits limits;limits.depth=3;
+        const auto result=engine.search(p,limits);
+        bool found=false;
+        for(const auto& move:legal)if(move==result.best){found=true;break;}
+        if(!found){
+            std::cerr<<"Search legality regression at generated position "<<ply
+                     <<": returned "<<sb::move_to_uci(result.best)<<"\n";
+            return false;
+        }
+        rng=rng*1664525u+1013904223u;
+        const auto& chosen=legal[static_cast<int>(rng%static_cast<std::uint32_t>(legal.size()))];
+        sb::StateInfo st;
+        if(!p.make_move(chosen.from,chosen.to,chosen.promotion,st,chosen.ep,chosen.castle)){
+            std::cerr<<"Generated legal move failed to apply at ply "<<ply<<"\n";
+            return false;
+        }
+    }
+    std::cout<<"48-position deterministic search-legality regression passed\n";
+    return true;
+}
+
 int main(){
     sb::init_attacks();sb::init_zobrist();
     const std::string before="rnb2knr/pppp1ppp/8/4Q3/8/8/PPP1K1PP/RNB3q1 b - - 1 9";
@@ -70,5 +99,6 @@ int main(){
     ok=check_root_safety(engine,after,true)&&ok;
     ok=check_mate_first(engine,false)&&ok;
     ok=check_mate_first(engine,true)&&ok;
+    ok=randomized_search_legality(engine)&&ok;
     return ok?0:1;
 }
