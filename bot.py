@@ -132,11 +132,12 @@ HASH_OVERRIDE=os.environ.get("STOCKFISH_HASH_MB","").strip()
 EVALFILE=os.environ.get("STOCKFISH_EVALFILE","").strip()
 
 def _stop_shadowbot():
- global SHADOWBOT_PROCESS
+ global SHADOWBOT_PROCESS, CURRENT_ENGINE_ELO
  if SHADOWBOT_PROCESS is not None:
   try:SHADOWBOT_PROCESS.quit()
   except Exception:pass
   SHADOWBOT_PROCESS=None
+  CURRENT_ENGINE_ELO=None
 
 def _fallback_move(board):
  values={chess.PAWN:100,chess.KNIGHT:320,chess.BISHOP:335,
@@ -587,6 +588,7 @@ def game(gid,botid):
  except Exception:
   LOG.exception("Game worker stopped: game=%s",gid)
  finally:
+  GAME_ELO.pop(gid,None)
   with LOCK:ACTIVE.discard(gid)
 # UPDATED: Training ladder. Move to the next opponent only when the current
 # opponent explicitly declines; accepted games are handled by the normal game
