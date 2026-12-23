@@ -23,7 +23,11 @@ NNUE training. It is not a web server and does not need a public domain.
   read/write permission for `oddossososo/Shadowbot-3.0`. Publishes the validated
   NNUE to `training/artifacts/shadowbot-sbnnue2.nnue`, triggering the repo's
   normal deployment/build workflows.
-- `GITHUB_REPOSITORY`: defaults to `oddossososo/Shadowbot-3.0`.
+- `GITHUB_REPOSITORY`: defaults to `oddossososo/Shadowbot-4.0`.
+- `GITHUB_BRANCH`: defaults to `shadowbot4-nnue3-search`; change it to the active release branch when the PR is merged.
+- `LICHESS_BOT_USERNAME`: defaults to `OfficalShadowBot`; imports up to `LICHESS_MAX_GAMES` historical games (default 500) for teacher review. Set blank to disable the Lichess import.
+- `LICHESS_MAX_GAMES`: number of recent games requested from the Lichess export API.
+- `MOVE_RESULTS_URL`: defaults to the published `memory/move-results.json` URL. Every FEN/move WDL record is converted into a labelled post-move NNUE training position each cycle.
 - `GITHUB_BRANCH`: defaults to `main`.
 - `PGN_URL`: optional HTTPS PGN corpus. Self-play is generated even when blank.
 - `LC0_WEIGHTS_URL`: optional compatible Lc0 network. Triumviratus is the
