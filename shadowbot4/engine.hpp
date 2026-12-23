@@ -51,6 +51,9 @@ private:
     std::array<std::array<std::array<int,64>,64>,2> history_{};
     std::array<std::array<sb::Move,64>,64> countermove_{};
     std::array<std::array<int,64>,64> continuation_{};
+    std::array<std::uint64_t,MAX_PLY> path_keys_{};
+    std::array<bool,MAX_PLY> repetition_path_{};
+    std::vector<std::uint64_t> repetition_history_{};
     nnue3::Network net_{};
     std::string eval_file_;
     std::atomic<bool> stop_{false};
