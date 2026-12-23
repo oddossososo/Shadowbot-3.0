@@ -266,17 +266,6 @@ int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int bet
     if(should_stop()) return evaluate(p,acc);
     ++nodes_;
     if(p.halfmove>=100||p.isInsufficientMaterial())return 0;
-    const bool already_recorded=repetition_path_[ply]&&path_keys_[ply]==p.key;
-    if(!already_recorded){
-        const bool allowed=ply>0&&repetition_path_[ply-1];
-        repetition_path_[ply]=allowed;
-        if(allowed){
-            int occurrences=0;
-            for(const auto key:repetition_history_)if(key==p.key&&++occurrences>=2)return 0;
-            for(int i=0;i<ply;++i)if(repetition_path_[i]&&path_keys_[i]==p.key&&++occurrences>=2)return 0;
-        }
-        path_keys_[ply]=p.key;
-    }
     const bool check=p.in_check(p.side);const int stand=check?-INF:evaluate(p,acc);
     if(!check){if(stand>=beta)return beta;if(stand>alpha)alpha=stand;}
     sb::MoveList moves;sb::generate_legal(p,moves);
