@@ -21,6 +21,7 @@ bool opponent_has_mate_in_1(sb::Position position);
 constexpr int INF=32000, MATE=30000, MAX_PLY=128;
 struct Limits {
     int depth=64, movetime_ms=0, wtime_ms=-1, btime_ms=-1, winc_ms=0, binc_ms=0, move_overhead_ms=50;
+    int elo=3000;
     bool strength_limit=false;
     bool out_of_book=false;
     std::uint64_t node_limit=0;
