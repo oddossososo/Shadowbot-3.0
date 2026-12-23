@@ -4,6 +4,7 @@ import json,logging,math,os,shutil,subprocess,threading,time,zipfile
 from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
 from tablebase import get_online_tablebase_move
+from elo_picker import parse_elo_command, default_elo_for_opponent
 # UPDATED: expose confidence-aware FEN book lookup without changing bot interfaces.
 from learning import record_game, has_position_data as learning_has_position, suggest_move as learning_suggest_move
 # UPDATED: Reuse self-play's exact evaluation-drop gate for live-game learning.
@@ -162,10 +163,10 @@ def _start_shadowbot_engine():
  hash_budget_mb=stockfish_hash_mb()
  hash_mb=max(16,min(hash_budget_mb,int(HASH_OVERRIDE))) if HASH_OVERRIDE else hash_budget_mb
  # UPDATED: Use an explicit override when set; otherwise use the container-aware physical-core estimate.
- threads=max(1,min(64,int(THREADS_OVERRIDE))) if THREADS_OVERRIDE else min(64,physical_core_count())
+ threads=1  # Shadowbot 4.0 deliberately advertises a single search thread.
  options={"Hash":hash_mb,"Threads":threads,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
           "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":7,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True,
-          "BookDepth":BOOK_DEPTH}
+          "BookDepth":BOOK_DEPTH,"UCI_LimitStrength":False,"UCI_Elo":1500}
  eval_weights_path=os.environ.get("SHADOWBOT_EVAL_WEIGHTS_PATH","eval-weights.json")
  if Path(eval_weights_path).is_file():
   options["EvalWeightsFile"]=str(Path(eval_weights_path).resolve())
@@ -179,6 +180,19 @@ def _start_shadowbot_engine():
  LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Threads=%d, Move Overhead=%d ms, book=%s, Syzygy=%s, NNUE=%s",
           hash_mb,threads,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH,
           str(nnue_path) if nnue_path is not None else "not found (handcrafted fallback)")
+
+def configure_elo_picker(limit_strength, elo=1500):
+ """Apply Elo settings to the live UCI engine without changing standalone defaults."""
+ global SHADOWBOT_PROCESS
+ with SHADOWBOT_LOCK:
+  if SHADOWBOT_PROCESS is None:
+   _start_shadowbot_engine()
+  supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
+  settings={"UCI_LimitStrength":bool(limit_strength),"UCI_Elo":max(400,min(3000,int(elo)))}
+  configured={supported[k.lower()]:v for k,v in settings.items() if k.lower() in supported}
+  if len(configured)!=2:
+   raise RuntimeError("Shadowbot engine does not advertise both Elo picker UCI options")
+  SHADOWBOT_PROCESS.configure(configured)
 
 def run_shadowbot(board,state):
  global SHADOWBOT_PROCESS
@@ -344,13 +358,34 @@ FUN_COMPLIMENTS = [
 
 EVAL_OVERRIDE_OWNER = "imgoodatchesslilbro"
 
-def chat_command(gid, username, message, board=None):
+def chat_command(gid, username, message, board=None, ply=0):
     """Respond to supported chat commands; evaluation override is owner-only."""
     command = message.strip().split()[0].lower() if message.strip() else ""
-    if not command.startswith("/") and command not in ("!coin", "!eval", "!evaloverride"):
+    elo_command, elo_value = parse_elo_command(message, ply)
+    if elo_command == "max":
+        try:
+            configure_elo_picker(False)
+            reply = "Shadowbot unleashed at full power!"
+        except Exception:
+            LOG.exception("Could not enable full-strength mode")
+            reply = "I couldn't change strength right now."
+    elif elo_command == "number":
+        try:
+            configure_elo_picker(True, elo_value)
+            reply = f"Shadowbot set to {elo_value} Elo! Type !elo max for full power."
+        except Exception:
+            LOG.exception("Could not apply requested Elo")
+            reply = "I couldn't change strength right now."
+    elif elo_command == "expired":
+        reply = "You can choose a custom Elo only during the first 4 plies. Type !elo max for full power."
+    elif not command.startswith("/") and command not in ("!coin", "!eval", "!evaloverride"):
         return
+    else:
+        reply = None
     # Public evaluation requests never reveal engine information.
-    if command == "!eval":
+    if elo_command in ("max", "number", "expired"):
+        pass
+    elif command == "!eval":
         reply = "I don't share that with my opponent. 😉"
     elif command == "!evaloverride":
         if username.casefold() != EVAL_OVERRIDE_OWNER.casefold():
@@ -378,7 +413,7 @@ def chat_command(gid, username, message, board=None):
     # UPDATED: Support the requested plain-text coin command as well as slash commands.
     elif command == "!coin":
         reply = random.choice(("🪙 Heads!", "🪙 Tails!"))
-    else:
+    elif elo_command is None:
         reply = None
     replies = {
         "/shadow": f"I'm Shadowbot 3.0 — an independent C++ chess engine. Ready to play, {username}!",
@@ -426,7 +461,7 @@ def game(gid,botid):
      username=(e.get("username") or "").strip()
      message=(e.get("text") or "")
      if username and username.casefold()!=botid.casefold() and chat in ("player","spectator"):
-      chat_command(gid,username,message,current_board)
+      chat_command(gid,username,message,current_board,len(current_board.move_stack))
      continue
     if event_type=="gameFull":
      fen=e.get("initialFen","startpos")
@@ -437,9 +472,25 @@ def game(gid,botid):
      else:
       raise RuntimeError(f"Bot account {botid} is not a player in game {gid}")
      st=e.get("state") or {}
-     LOG.info("Game ready: game=%s bot_color=%s opponent=%s",
-              gid,"white" if color==chess.WHITE else "black",
-              (e.get("black") or {}).get("name") if color==chess.WHITE else (e.get("white") or {}).get("name"))
+     opponent=(e.get("black") or {}) if color==chess.WHITE else (e.get("white") or {})
+     opponent_name=opponent.get("name") or opponent.get("id") or "opponent"
+     is_bot=(opponent.get("title") or "").upper()=="BOT"
+     speed=e.get("speed") or e.get("perf") or "blitz"
+     if is_bot:
+      configure_elo_picker(False)
+      welcome="Shadowbot is playing at full power. Type !elo 400-3000 during the first 4 plies, or !elo max anytime."
+      active_elo="full power"
+     else:
+      active_elo=default_elo_for_opponent(opponent,speed)
+      configure_elo_picker(True,active_elo)
+      welcome=f"Shadowbot is set to {active_elo} Elo. Type !elo 400-3000 during the first 4 plies, or !elo max anytime for full power."
+     try:
+      post(f"/api/bot/game/{gid}/chat",data={"room":"player","text":welcome})
+      hello_sent=True
+     except Exception:
+      LOG.exception("Could not send Elo picker welcome: game=%s",gid)
+     LOG.info("Game ready: game=%s bot_color=%s opponent=%s elo=%s",
+              gid,"white" if color==chess.WHITE else "black",opponent_name,active_elo)
     elif event_type=="gameState":
      st=e
     else:
