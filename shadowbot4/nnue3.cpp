@@ -381,4 +381,26 @@ int evaluate(const Network& n,const sb::Position& p,const Accumulator* given) {
     const std::int64_t sum=dot_output(x.data(),weights);
     return std::clamp(trunc_div(sum*SCALE,QA*QB)+n.output_bias,-12000,12000);
 }
+
+bool simd_parity_test() {
+    std::array<std::int16_t,ACC_SIZE> accum{};
+    std::array<std::int16_t,PERSPECTIVE_OUTPUTS> scalar_pair{},simd_pair{};
+    std::array<std::int16_t,OUTPUTS> input{};
+    std::array<std::int8_t,OUTPUTS> weights{};
+    std::array<std::int32_t,ACC_SIZE> scalar_sum{},simd_sum{};
+    std::uint32_t state=0x91e10da5u;
+    auto next=[&](){state^=state<<13;state^=state>>17;state^=state<<5;return state;};
+    for(int i=0;i<ACC_SIZE;++i){accum[i]=static_cast<std::int16_t>(int(next()%900)-300);scalar_sum[i]=simd_sum[i]=int(next()%20000)-10000;}
+    for(int i=0;i<OUTPUTS;++i){input[i]=static_cast<std::int16_t>(next()%256);weights[i]=static_cast<std::int8_t>(int(next()%255)-127);}
+    pairwise_scalar(accum.data(),scalar_pair.data());pairwise(accum.data(),simd_pair.data());
+    if(scalar_pair!=simd_pair)return false;
+    std::int64_t scalar_dot=0;
+    for(int i=0;i<OUTPUTS;++i)scalar_dot+=std::int32_t(input[i])*std::int32_t(weights[i]);
+    if(scalar_dot!=dot_output(input.data(),weights.data()))return false;
+    const auto delta=accum;
+    for(int i=0;i<ACC_SIZE;++i)scalar_sum[i]+=delta[i];
+    add_feature(simd_sum,delta.data(),1);
+    return scalar_sum==simd_sum;
+}
+
 }
