@@ -511,7 +511,7 @@ def game(gid,botid):
      # Maximum playing strength is the default for every opponent.
      # Lower Elo is an explicit opt-in through the in-game !elo command.
      configure_elo_picker(False,3000,game_id=gid)
-     welcome="Shadowbot is playing at maximum strength by default. Type !elo 400-3000 during the first 4 plies to lower its strength."
+     welcome="Shadowbot is playing at maximum strength by default. Type !elo 400-3000 during the first 4 plies to lower its strength, or !elo max anytime."
      active_elo="maximum strength"
      try:
       post(f"/api/bot/game/{gid}/chat",data={"room":"player","text":welcome})
