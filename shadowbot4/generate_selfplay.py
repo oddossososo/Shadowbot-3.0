@@ -27,12 +27,12 @@ def validate_engine_move(board: chess.Board, result, engine, game_no: int, role:
     raw_move = move.uci() if move is not None else "(no move)"
     info = getattr(result, "info", {})
     raise RuntimeError(
-        f"{role} engine returned an illegal/no move in game {game_no}: {raw_move}\\n"
-        f"FEN: {board.fen(en_passant='fen')}\\n"
-        f"Side to move: {'white' if board.turn == chess.WHITE else 'black'}\\n"
-        f"Last move: {last_move}\\n"
-        f"Engine: {json.dumps(engine_id, sort_keys=True, default=str)}\\n"
-        f"Engine info: {json.dumps(info, sort_keys=True, default=str)}\\n"
+        f"{role} engine returned an illegal/no move in game {game_no}: {raw_move}\n"
+        f"FEN: {board.fen(en_passant='fen')}\n"
+        f"Side to move: {'white' if board.turn == chess.WHITE else 'black'}\n"
+        f"Last move: {last_move}\n"
+        f"Engine: {json.dumps(engine_id, sort_keys=True, default=str)}\n"
+        f"Engine info: {json.dumps(info, sort_keys=True, default=str)}\n"
         f"Legal UCI moves ({len(legal)}): {' '.join(legal)}"
     )
 
