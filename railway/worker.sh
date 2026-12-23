@@ -50,8 +50,8 @@ CYCLE="$(date -u +%G-W%V)"
     # Review the bot's own historical Lichess games as additional training PGNs.
     # The username and cap are configurable; a failed export is non-fatal because
     # self-play and any PGN_URL corpus remain available.
-    LICHESS_USER="${LICHESS_BOT_USERNAME:-OfficalShadowBot}"
-    LICHESS_MAX="${LICHESS_MAX_GAMES:-500}"
+    LICHESS_USER="${LICHESS_BOT_USERNAME-OfficalShadowBot}"
+    LICHESS_MAX="${LICHESS_MAX_GAMES:-300}"
     if [[ -n "$LICHESS_USER" ]]; then
       log "Fetching up to $LICHESS_MAX past Lichess games for $LICHESS_USER"
       if curl --fail --location --retry 3 --retry-all-errors \
