@@ -5,7 +5,7 @@ from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
 from tablebase import get_online_tablebase_move
 from elo_picker import parse_elo_command, default_elo_for_opponent
-from fair_play import RATED_ELO_REPLY, elo_settings_for_game
+from fair_play import RATED_ELO_REPLY, elo_settings_for_game, elo_request_policy
 # UPDATED: expose confidence-aware FEN book lookup without changing bot interfaces.
 from learning import record_game, has_position_data as learning_has_position, suggest_move as learning_suggest_move
 from game_insights import adaptive_time_limit_ms, record_game_insights, opening_key, detect_tactical_drops
@@ -403,9 +403,9 @@ def chat_command(gid, username, message, board=None, ply=0, room="player", rated
     room = room if room in ("player", "spectator") else "player"
     command = message.strip().split()[0].lower() if message.strip() else ""
     elo_command, elo_value = parse_elo_command(message, ply)
-    if rated and elo_command in ("number", "max"):
-        configure_elo_picker(False, 3000, game_id=gid)
-        reply = RATED_ELO_REPLY
+    action, policy_limit, policy_elo, policy_reply = elo_request_policy(rated, elo_command, elo_value)
+    if action == "reject":
+        reply = policy_reply
     elif elo_command == "help":
         reply = "Elo commands: !elo 100-3000 (first 4 plies), !elo max (full strength, anytime)."
     elif elo_command == "max":
