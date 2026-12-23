@@ -326,8 +326,45 @@ void update(const Network& n,const sb::Position&,const sb::Position& after,Accum
     refresh_perspective(n,after,sb::BLACK,a);
 }
 
+namespace {
+int legacy2_eval(const Network& n,const sb::Position& p) {
+    std::array<std::int16_t,256> white{},black{};
+    white=n.legacy_feature_bias;black=n.legacy_feature_bias;
+    auto add_legacy=[&](std::array<std::int16_t,256>& acc,const std::int16_t* weights) {
+        for(int i=0;i<256;++i)acc[i]=static_cast<std::int16_t>(std::clamp<int>(int(acc[i])+int(weights[i]),-30000,30000));
+    };
+    for(sb::Color perspective:{sb::WHITE,sb::BLACK}) {
+        const int king=p.king_square(perspective);
+        const int file=king<0?0:std::min(sb::file_of(king),7-sb::file_of(king));
+        const int rank=king<0?0:sb::rank_of(king);
+        const int bucket=std::min(4,rank*5/8)*2+(file>=2);
+        auto& acc=perspective==sb::WHITE?white:black;
+        for(int sq=0;sq<64;++sq) {
+            const auto pc=p.board[sq];if(pc==sb::EMPTY)continue;
+            int f=sb::file_of(sq);if(king>=0&&sb::file_of(king)>=4)f=7-f;
+            const int feature=bucket*768+((sb::color_of(pc)==perspective?0:6)+int(sb::type_of(pc)))*64+sb::rank_of(sq)*8+f;
+            add_legacy(acc,n.legacy_feature_weights.data()+std::size_t(feature)*256);
+        }
+    }
+    std::array<std::int16_t,512> input{};
+    const auto& stm=p.side==sb::WHITE?white:black;
+    const auto& other=p.side==sb::WHITE?black:white;
+    for(int i=0;i<256;++i){input[i]=std::clamp<int>(stm[i],0,127);input[256+i]=std::clamp<int>(other[i],0,127);}
+    std::int64_t output=0;
+    for(int h=0;h<32;++h) {
+        std::int64_t sum=n.legacy_hidden_bias[h];
+        const auto* weights=n.legacy_hidden_weights.data()+std::size_t(h)*512;
+        for(int i=0;i<512;++i)sum+=std::int32_t(input[i])*std::int32_t(weights[i]);
+        const int hidden=std::clamp<std::int64_t>(sum/64,0,127);
+        output+=std::int64_t(hidden)*n.legacy_final_weights[h];
+    }
+    return std::clamp<int>(static_cast<int>(output/256)+n.legacy_final_bias+n.legacy_output_bias,-12000,12000);
+}
+}
 int evaluate(const Network& n,const sb::Position& p,const Accumulator* given) {
-    if(!n.loaded||n.feature_weights.size()!=std::size_t(FEATURES)*ACC_SIZE) return 0;
+    if(!n.loaded) return 0;
+    if(n.legacy2)return legacy2_eval(n,p);
+    if(n.feature_weights.size()!=std::size_t(FEATURES)*ACC_SIZE) return 0;
     Accumulator local;
     if(!given) { refresh(n,p,local); given=&local; }
     std::array<std::int16_t,OUTPUTS> x{};
