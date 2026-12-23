@@ -1,5 +1,6 @@
 #pragma once
 #include "movegen.hpp"
+#include "nnue3.hpp"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -18,6 +19,9 @@ public:
     Engine();
     void new_game();
     void stop() noexcept { stop_.store(true,std::memory_order_relaxed); }
+    bool set_eval_file(const std::string& path);
+    const std::string& eval_file() const noexcept { return eval_file_; }
+    bool nnue_loaded() const noexcept { return net_.loaded; }
     SearchResult search(sb::Position root,const Limits& limits);
     std::uint64_t perft(sb::Position& p,int depth) const { return sb::perft(p,depth); }
 private:
@@ -25,14 +29,19 @@ private:
     std::vector<Entry> tt_;
     std::array<std::array<sb::Move,2>,MAX_PLY> killers_{};
     std::array<std::array<std::array<int,64>,64>,2> history_{};
+    std::array<std::array<sb::Move,64>,64> countermove_{};
+    std::array<std::array<int,64>,64> continuation_{};
+    nnue3::Network net_{};
+    std::string eval_file_;
     std::atomic<bool> stop_{false};
     std::chrono::steady_clock::time_point deadline_{};
     bool timed_=false;
     std::uint64_t nodes_=0;
-    int evaluate(const sb::Position& p) const;
-    int search_node(sb::Position& p,int depth,int alpha,int beta,int ply,bool pv);
-    int quiescence(sb::Position& p,int alpha,int beta,int ply);
-    int move_score(const sb::Position& p,const sb::Move& m,const sb::Move& ttmove,int ply) const;
+    int evaluate(const sb::Position& p,const nnue3::Accumulator& acc) const;
+    int search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int alpha,int beta,int ply,bool pv,const sb::Move& previous);
+    int quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int beta,int ply);
+    int move_score(const sb::Position& p,const sb::Move& m,const sb::Move& ttmove,int ply,const sb::Move& previous) const;
+    int see(sb::Position p,const sb::Move& m) const;
     bool should_stop();
     static int score_to_tt(int score,int ply);
     static int score_from_tt(int score,int ply);
