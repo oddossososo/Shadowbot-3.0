@@ -10,7 +10,7 @@ The SNN3 feature transformer uses 768 piece-square inputs across 32 king buckets
 - The x86 build runtime-dispatches AVX2 and SSE2 paths.
 - A NEON implementation exists in the evaluator source, but the current CMake platform guard targets x86-64.
 - The network is optional. Without a valid SNN3 artifact, the engine uses its handcrafted evaluation.
-- When training/artifacts/shadowbot4-sbnnue3.nnue exists at CMake configure time, GNU/Clang builds include its bytes in the executable and default EvalFile to <embedded>.
+- When training/artifacts/shadowbot4-sbnnue3.nnue exists at CMake configure time, GNU/Clang builds include its bytes in the executable and default EvalFile to &lt;embedded&gt;.
 
 ## Search and UCI
 
