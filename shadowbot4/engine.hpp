@@ -1,4 +1,5 @@
 #pragma once
+static_assert(sizeof(void*) == 8, "64-bit build required");
 #include "movegen.hpp"
 #include "nnue3.hpp"
 #include <array>
