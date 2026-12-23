@@ -197,7 +197,7 @@ def _start_shadowbot_engine():
 def configure_elo_picker(limit_strength, elo=3000, game_id=None):
  """Apply Elo settings to the live UCI engine without changing standalone defaults."""
  global SHADOWBOT_PROCESS, CURRENT_ENGINE_ELO
- normalized=(bool(limit_strength),max(400,min(3000,int(elo))))
+ normalized=(bool(limit_strength),max(100,min(3000,int(elo))))
  if game_id is not None:
   GAME_ELO[game_id]=normalized
  with SHADOWBOT_LOCK:
@@ -230,7 +230,7 @@ def run_shadowbot(board,state):
     # declines to supply a move, so mark the search as out-of-book.
     if "outofbook" in {name.lower() for name in SHADOWBOT_PROCESS.options}:
      SHADOWBOT_PROCESS.configure({"OutOfBook":True})
-    desired=(bool(state.get("_elo_limit",False)),max(400,min(3000,int(state.get("_elo_value",3000)))))
+    desired=(bool(state.get("_elo_limit",False)),max(100,min(3000,int(state.get("_elo_value",3000)))))
     global CURRENT_ENGINE_ELO
     if desired!=CURRENT_ENGINE_ELO:
      supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
