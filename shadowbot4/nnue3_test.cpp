@@ -2,6 +2,8 @@
 #include "movegen.hpp"
 #include "attacks.hpp"
 #include <iostream>
+#include <fstream>
+#include <cstdio>
 #include <vector>
 using namespace shadowbot::nnue3;
 int main() {
@@ -38,5 +40,31 @@ int main() {
         }
         if(evaluate(n,after,&incremental)!=evaluate(cold,after,&full)) { std::cerr<<"evaluation mismatch: "<<item.second<<"\\n"; return 5; }
     }
+    const char magic[8]={'S','B','N','N','U','E','2','\\0'};
+    const std::uint32_t in=7680,hidden=256,layer=32,outputs=1;
+    const std::int32_t output_bias=0,final_bias=0;
+    std::array<std::int16_t,256> legacy_fb{};
+    std::vector<std::int16_t> legacy_fw(std::size_t(7680)*256);
+    std::array<std::int32_t,32> legacy_hb{};
+    std::vector<std::int8_t> legacy_hw(std::size_t(512)*32);
+    std::array<std::int16_t,32> legacy_out{};
+    const char* legacy_path="sbnnue2-compat-test.nnue";
+    {
+        std::ofstream out(legacy_path,std::ios::binary);
+        out.write(magic,8);out.write(reinterpret_cast<const char*>(&in),4);
+        out.write(reinterpret_cast<const char*>(&hidden),4);out.write(reinterpret_cast<const char*>(&layer),4);
+        out.write(reinterpret_cast<const char*>(&outputs),4);out.write(reinterpret_cast<const char*>(&output_bias),4);
+        out.write(reinterpret_cast<const char*>(legacy_fb.data()),legacy_fb.size()*sizeof(legacy_fb[0]));
+        out.write(reinterpret_cast<const char*>(legacy_fw.data()),legacy_fw.size()*sizeof(legacy_fw[0]));
+        out.write(reinterpret_cast<const char*>(legacy_hb.data()),legacy_hb.size()*sizeof(legacy_hb[0]));
+        out.write(reinterpret_cast<const char*>(legacy_hw.data()),legacy_hw.size()*sizeof(legacy_hw[0]));
+        out.write(reinterpret_cast<const char*>(&final_bias),4);
+        out.write(reinterpret_cast<const char*>(legacy_out.data()),legacy_out.size()*sizeof(legacy_out[0]));
+        if(!out){std::cerr<<"failed to write SBNNUE2 compatibility fixture\\n";return 7;}
+    }
+    Network legacy;
+    const bool legacy_ok=load(legacy,legacy_path)&&legacy.loaded&&legacy.legacy2&&evaluate(legacy,before)==0;
+    std::remove(legacy_path);
+    if(!legacy_ok){std::cerr<<"SBNNUE2 compatibility load/evaluation failed\\n";return 8;}
     std::cout<<"SBNNUE3 scalar correctness checks passed\n";
 }
