@@ -83,7 +83,7 @@ def get_online_tablebase_move(board: chess.Board, state: dict[str, Any] | None =
     state = state or {}
     if not 3 <= _piece_count(board) <= MAX_PIECES:
         return None
-    if _clock_seconds(board, state) <= MIN_CLOCK_SECONDS:
+    if _clock_seconds(board, state) < MIN_CLOCK_SECONDS:
         return None
 
     now = time.monotonic()
