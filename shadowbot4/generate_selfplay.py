@@ -16,6 +16,21 @@ import chess.polyglot
 SOURCE = "shadowbot4-selfplay"
 
 
+def apply_random_opening(board: chess.Board, rng: random.Random,
+                         min_plies: int = 4, max_plies: int = 10) -> int:
+    """Deterministic legal-opening fallback used when a book move is unavailable."""
+    if min_plies < 0 or max_plies < min_plies:
+        raise ValueError("invalid random opening ply range")
+    target = rng.randint(min_plies, max_plies)
+    played = 0
+    for _ in range(target):
+        if board.is_game_over(claim_draw=True):
+            break
+        board.push(rng.choice(list(board.legal_moves)))
+        played += 1
+    return played
+
+
 def cp_white(engine, board, depth):
     info = engine.analyse(board, chess.engine.Limit(depth=depth))
     score = info["score"].pov(chess.WHITE).score(mate_score=12000)
@@ -87,14 +102,14 @@ def play_one(shadow, sparring, game_no, args, reader, rng, stream):
         return
     result_white = 0 if outcome.winner is None else (1 if outcome.winner == chess.WHITE else -1)
     split = "validation" if game_no % 5 == 0 else "train"
-    selected = rows + [row for row in mistakes for _ in range(3)]
-    for row in selected:
+    selected = [(row, False) for row in rows] + [(row, True) for row in mistakes for _ in range(3)]
+    for row, mined in selected:
         # 70% Shadowbot search score + 30% actual result, in White POV centipawns.
         blended = max(-12000, min(12000, 0.70 * row["cp"] + 0.30 * result_white * 1000.0))
         payload = {"source": SOURCE, "game_id": f"shadowbot4-selfplay-{game_no:06d}",
                    "fen": row["fen"], "cp": row["cp"], "target_cp": blended,
                    "result": result_white, "split": split,
-                   "mined": row in mistakes}
+                   "mined": mined}
         stream.write(json.dumps(payload, separators=(",", ":")) + "\n")
     stream.flush()
     print(f"game {game_no}: result={result_white} shadow_positions={len(rows)} "
