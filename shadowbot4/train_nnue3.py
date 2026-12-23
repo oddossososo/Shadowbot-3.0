@@ -41,7 +41,12 @@ def feature_indices(board: chess.Board) -> np.ndarray:
 
 
 def target_cp(row: dict, board: chess.Board) -> float:
-    """Convert a result or move-memory WDL target to side-to-move centipawns."""
+    """Return Shadowbot's blended white-perspective CP target as side-to-move CP."""
+    if "target_cp" in row:
+        value = float(row["target_cp"])
+        if not math.isfinite(value) or not -12000.0 <= value <= 12000.0:
+            raise ValueError("target_cp must be finite and within engine score bounds")
+        return value if board.turn == chess.WHITE else -value
     result = float(row["result"])
     if not -1.0 <= result <= 1.0:
         raise ValueError("result must be in [-1, 1]")
@@ -53,17 +58,16 @@ def load_dataset(path: str, move_results_path: str | None = None):
     seen_games = set()
     def add(row, board):
         source = row.get("source")
-        if source not in ("shadowbot4-selfplay", "shadowbot4-move-memory"):
-            raise ValueError("Rejected unsupported training source")
-        if source == "shadowbot4-selfplay":
-            if "consensus_cp" in row or "teacher" in row or "teacher_cp" in row:
-                raise ValueError("Rejected teacher-labelled self-play row")
-            game_id = row.get("game_id")
-            if not isinstance(game_id, str) or not game_id:
-                raise ValueError("Every self-play row must contain a game_id")
-            if float(row["result"]) not in (-1.0, 0.0, 1.0):
-                raise ValueError("Self-play result must be -1, 0, or 1")
-            seen_games.add(game_id)
+        if source != "shadowbot4-selfplay":
+            raise ValueError("Rejected row: source must be exactly shadowbot4-selfplay")
+        if any(key in row for key in ("consensus_cp", "teacher", "teacher_cp", "external_cp", "stockfish_cp")):
+            raise ValueError("Rejected external-engine or teacher-labelled row")
+        game_id = row.get("game_id")
+        if not isinstance(game_id, str) or not game_id:
+            raise ValueError("Every self-play row must contain a game_id")
+        if float(row["result"]) not in (-1.0, 0.0, 1.0):
+            raise ValueError("Self-play result must be -1, 0, or 1")
+        seen_games.add(game_id)
         result = float(row["result"])
         if not -1.0 <= result <= 1.0:
             raise ValueError("result must be in [-1, 1]")
@@ -79,60 +83,8 @@ def load_dataset(path: str, move_results_path: str | None = None):
         board = chess.Board(row["fen"])
         if not board.is_valid(): raise ValueError("Invalid FEN in self-play dataset: "+row["fen"])
         add(row, board)
-    memory_count = 0
     if move_results_path:
-        import hashlib
-        memory = json.loads(Path(move_results_path).read_text(encoding="utf-8"))
-        if not isinstance(memory, dict):
-            raise ValueError("move-results memory must be a JSON object keyed by FEN")
-        for fen, moves in memory.items():
-            if not isinstance(moves, dict):
-                continue
-            try:
-                fields = str(fen).split()
-                if len(fields) == 4:
-                    fen_for_board = str(fen) + " 0 1"
-                elif len(fields) == 5:
-                    fen_for_board = str(fen) + " 1"
-                elif len(fields) == 6:
-                    fen_for_board = str(fen)
-                else:
-                    continue
-                before = chess.Board(fen_for_board)
-                if not before.is_valid():
-                    continue
-            except Exception:
-                continue
-            for uci, counts in moves.items():
-                if not isinstance(counts, dict):
-                    continue
-                try:
-                    move = chess.Move.from_uci(uci)
-                    if not before.is_legal(move):
-                        continue
-                    wins = max(0, int(counts.get("w", 0)))
-                    draws = max(0, int(counts.get("d", 0)))
-                    losses = max(0, int(counts.get("l", 0)))
-                    total = wins + draws + losses
-                    if total < 3:
-                        continue
-                    mover_score = (wins + 0.5 * draws) / total
-                    white_score = mover_score if before.turn == chess.WHITE else 1.0 - mover_score
-                    after = before.copy()
-                    after.push(move)
-                    digest = hashlib.sha256((str(fen) + "|" + uci).encode("utf-8")).digest()
-                    split = "validation" if int.from_bytes(digest[:8], "big") % 100 < 20 else "train"
-                    row = {
-                        "source": "shadowbot4-move-memory",
-                        "result": 2.0 * white_score - 1.0,
-                        "weight": min(4.0, max(1.0, math.sqrt(total) / 4.0)),
-                        "split": split,
-                    }
-                    add(row, after)
-                    memory_count += 1
-                except (ValueError, TypeError, OverflowError):
-                    continue
-        print(f"Loaded {memory_count} published move-memory positions from {move_results_path}", flush=True)
+        raise ValueError("move-memory labels are disabled; only pure shadowbot4-selfplay rows are accepted")
     if len(train) < 32 or len(valid) < 8:
         raise ValueError(f"Need >=32 train and >=8 validation positions after memory import; got {len(train)}/{len(valid)}")
     print(f"Verified source=self-play games={len(seen_games)}", flush=True)
