@@ -12,6 +12,7 @@
 #include <windows.h>
 #endif
 #include <iostream>
+#include <cmath>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -23,6 +24,18 @@ sb4::Engine engine;
 std::thread worker;
 std::atomic<bool> searching{false};
 int move_overhead_ms=50;
+bool uci_limit_strength=false;
+int uci_elo=1500;
+void apply_strength(sb4::Limits& l){
+ if(!uci_limit_strength)return;
+ const int elo=std::clamp(uci_elo,400,3000);
+ const double exponent=double(std::min(elo,2600)-400)/2200.0;
+ l.strength_limit=true;
+ l.node_limit=static_cast<std::uint64_t>(std::max(20.0,20.0*std::pow(25000.0,exponent)));
+ if(elo>2600)l.node_limit=static_cast<std::uint64_t>(std::min(2500000.0,500000.0*std::pow(5.0,double(elo-2600)/400.0)));
+ const double remaining=std::max(0.0,double(2600-elo)/2200.0);
+ l.strength_tolerance_cp=static_cast<int>(std::round(300.0*std::pow(remaining,1.25)));
+}
 std::filesystem::path executable_directory(){
 #ifdef _WIN32
  char buffer[MAX_PATH]{}; const DWORD n=GetModuleFileNameA(nullptr,buffer,MAX_PATH);
@@ -51,7 +64,7 @@ void start_position(const std::vector<std::string>& t){
 }
 std::vector<std::string> split(const std::string& line){std::istringstream in(line);std::vector<std::string> v;std::string s;while(in>>s)v.push_back(s);return v;}
 void go(const std::vector<std::string>& t){
- sb4::Limits l; l.move_overhead_ms=move_overhead_ms;
+ sb4::Limits l; l.move_overhead_ms=move_overhead_ms;apply_strength(l);
  for(std::size_t i=1;i<t.size();++i){
   auto number=[&](int& out){if(i+1<t.size()){try{out=std::stoi(t[++i]);}catch(...){out=0;}}};
   if(t[i]=="depth")number(l.depth);else if(t[i]=="movetime")number(l.movetime_ms);
@@ -78,7 +91,7 @@ int main(){
  while(std::getline(std::cin,line)){
   const auto t=split(line);if(t.empty())continue;
   if(t[0]=="uci"){
-   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name EvalFile type string default\nuciok"<<std::endl;
+   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name EvalFile type string default\noption name UCI_LimitStrength type check default false\noption name UCI_Elo type spin default 1500 min 400 max 3000\nuciok"<<std::endl;
   }
   else if(t[0]=="setoption"){
    const auto name_pos=line.find("name ");
@@ -94,6 +107,10 @@ int main(){
       std::cout<<"info string Threads fixed at 1 (single-thread build)"<<std::endl;
      } else if(name=="Move Overhead"){
       move_overhead_ms=std::clamp(std::stoi(value),0,5000);std::cout<<"info string Move Overhead set to "<<move_overhead_ms<<" ms"<<std::endl;
+     } else if(name=="UCI_LimitStrength"){
+      uci_limit_strength=(value=="true"||value=="1");std::cout<<"info string UCI_LimitStrength "<<(uci_limit_strength?"true":"false")<<std::endl;
+     } else if(name=="UCI_Elo"){
+      uci_elo=std::clamp(std::stoi(value),400,3000);std::cout<<"info string UCI_Elo set to "<<uci_elo<<std::endl;
      } else if(name=="EvalFile"){
       engine.stop();join_worker();const std::string resolved=resolve_eval_path(value);
       if(engine.set_eval_file(value.empty()?std::string{}:resolved))
