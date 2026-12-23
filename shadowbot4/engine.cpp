@@ -1,0 +1,408 @@
+#include "engine.hpp"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <new>
+#include <random>
+
+namespace sb4 {
+namespace {
+constexpr int VALUE[6]={100,320,335,500,950,20000};
+bool is_promotion(const sb::Move& m){return m.promotion!=sb::NO_PIECE;}
+int victim_value(const sb::Position& p,const sb::Move& m){
+    if(m.ep)return VALUE[sb::PAWN];
+    if(!p.is_capture(m)||p.board[m.to]==sb::EMPTY)return 0;
+    return VALUE[sb::type_of(p.board[m.to])];
+}
+int center_bonus(int sq){const int f=sb::file_of(sq),r=sb::rank_of(sq);return 7-(std::abs(3-f)+std::abs(3-r));}
+int relative_rank(sb::Color c,int sq){return c==sb::WHITE?sb::rank_of(sq):7-sb::rank_of(sq);}
+
+// Detect a king trapped on g1/g8 behind the f/g/h pawn wall.
+int back_rank_trap_penalty(const sb::Position& p,sb::Color side){
+    const int king=p.king_square(side);
+    if(king<0)return 0;
+    const int rank=side==sb::WHITE?0:7;
+    if(sb::rank_of(king)!=rank||sb::file_of(king)!=6)return 0;
+    bool enemy_heavy=false;
+    for(int sq=0;sq<64;++sq){const auto pc=p.board[sq];if(!pc||sb::color_of(pc)==side)continue;
+        const auto t=sb::type_of(pc);if(t==sb::QUEEN||t==sb::ROOK){enemy_heavy=true;break;}}
+    if(!enemy_heavy)return 0;
+    const int pawn_rank=side==sb::WHITE?1:6;
+    for(int f=5;f<=7;++f){const auto pc=p.board[sb::make_square(f,pawn_rank)];
+        if(!pc||sb::color_of(pc)!=side||sb::type_of(pc)!=sb::PAWN)return 0;}
+    int luft=0;
+    const int escape_rank=side==sb::WHITE?1:6;
+    for(int f=5;f<=7;++f){const int sq=sb::make_square(f,escape_rank);if(!p.board[sq])++luft;}
+    return luft==0?240:0;
+}
+
+// Penalize early queen adventures and an uncastled king while several
+// minor pieces remain undeveloped on their original squares.
+int anti_greed_penalty(const sb::Position& p,sb::Color side){
+    const int home_rank=side==sb::WHITE?0:7;
+    const int queen_home=sb::make_square(3,home_rank);
+    int undeveloped=0;
+    const int homes[4]={sb::make_square(1,home_rank),sb::make_square(6,home_rank),
+                        sb::make_square(2,home_rank),sb::make_square(5,home_rank)};
+    for(int i=0;i<4;++i){
+        const auto pc=p.board[homes[i]];
+        if(pc&&sb::color_of(pc)==side&&
+           ((i<2&&sb::type_of(pc)==sb::KNIGHT)||(i>=2&&sb::type_of(pc)==sb::BISHOP)))
+            ++undeveloped;
+    }
+    int penalty=0;
+    for(int sq=0;sq<64;++sq){
+        const auto pc=p.board[sq];
+        if(!pc||sb::color_of(pc)!=side||sb::type_of(pc)!=sb::QUEEN)continue;
+        const int rr=relative_rank(side,sq);
+        if(sq!=queen_home&&rr>=3){
+            penalty+=std::min(65,25+(rr-3)*12);
+        }
+        break;
+    }
+    const int king=p.king_square(side);
+    const bool castled=king>=0&&sb::rank_of(king)==home_rank&&
+                       (sb::file_of(king)==2||sb::file_of(king)==6);
+    if(!castled&&undeveloped>=2)
+        penalty+=std::min(65,15*undeveloped);
+    return penalty;
+}
+
+// p.side is the side being tested: can it make one legal move that checkmates?
+bool has_mate_in_one(sb::Position& p){
+    sb::MoveList moves;sb::generate_legal(p,moves);
+    for(const auto& m:moves){sb::StateInfo st;
+        if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
+        bool mate=false;
+        if(p.in_check(p.side)){sb::MoveList replies;sb::generate_legal(p,replies);mate=replies.empty();}
+        p.unmake_move(st);
+        if(mate)return true;
+    }
+    return false;
+}
+bool move_allows_mate_in_one(const sb::Position& root,const sb::Move& m){
+    sb::Position child=root;sb::StateInfo st;
+    if(!child.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))return true;
+    return has_mate_in_one(child);
+}
+bool back_rank_mate_pressure(const sb::Position& p){
+    const int king=p.king_square(p.side);
+    if(king<0||sb::rank_of(king)!=(p.side==sb::WHITE?0:7))return false;
+    for(int sq=0;sq<64;++sq){const auto pc=p.board[sq];if(!pc||sb::color_of(pc)==p.side)continue;
+        const auto t=sb::type_of(pc);if(t==sb::QUEEN||t==sb::ROOK)return true;}
+    return false;
+}
+}
+bool opponent_has_mate_in_1(sb::Position position){return has_mate_in_one(position);}
+Engine::Engine(){resize_hash(64);new_game();}
+bool Engine::resize_hash(int mb){
+    mb=std::clamp(mb,1,2048);
+    const std::size_t bytes=std::size_t(mb)*1024u*1024u;
+    const std::size_t count=bytes/sizeof(Entry);
+    try { std::vector<Entry> fresh(count); tt_.swap(fresh); hash_mb_=mb; return true; }
+    catch(const std::bad_alloc&) { return false; }
+}
+void Engine::new_game(){
+    std::fill(tt_.begin(),tt_.end(),Entry{});
+    for(auto& k:killers_)k={sb::Move::NO_MOVE,sb::Move::NO_MOVE};
+    for(auto& s:history_)for(auto& f:s)f.fill(0);
+    for(auto& row:countermove_)row.fill(sb::Move::NO_MOVE);
+    for(auto& row:continuation_)row.fill(0);
+    stop_.store(false);nodes_=0;
+}
+bool Engine::set_eval_file(const std::string& path){
+    if(path.empty()){net_=nnue3::Network{};eval_file_.clear();return true;}
+    nnue3::Network candidate;
+    if(!nnue3::load(candidate,path))return false;
+    net_=std::move(candidate);eval_file_=path;return true;
+}
+bool Engine::should_stop(){
+    if(stop_.load(std::memory_order_relaxed))return true;
+    if(node_limit_ && nodes_>=node_limit_){stop_.store(true,std::memory_order_relaxed);return true;}
+    if(timed_&&(nodes_&2047u)==0&&std::chrono::steady_clock::now()>=deadline_){stop_.store(true);return true;}
+    return false;
+}
+int Engine::score_to_tt(int s,int ply){if(s>MATE-MAX_PLY)return s+ply;if(s< -MATE+MAX_PLY)return s-ply;return s;}
+int Engine::score_from_tt(int s,int ply){if(s>MATE-MAX_PLY)return s-ply;if(s< -MATE+MAX_PLY)return s+ply;return s;}
+int Engine::evaluate(const sb::Position& p,const nnue3::Accumulator& acc)const{
+    if(net_.loaded){
+        int score=nnue3::evaluate(net_,p,&acc);
+        score-=back_rank_trap_penalty(p,p.side);
+        score+=back_rank_trap_penalty(p,~p.side);
+        score-=anti_greed_penalty(p,p.side);
+        score+=anti_greed_penalty(p,~p.side);
+        return score;
+    }
+    // Handcrafted tapered fallback remains available when EvalFile is unset.
+    int mg=0,eg=0,phase=0;int bishops[2]={0,0};int pawn_files[2][8]{};
+    for(int sq=0;sq<64;++sq){const sb::Piece pc=p.board[sq];if(!pc)continue;const auto c=sb::color_of(pc);const int side=c==sb::WHITE?0:1,sign=side==0?1:-1;const auto t=sb::type_of(pc);const int rr=relative_rank(c,sq),cb=center_bonus(sq);int m=VALUE[t],e=VALUE[t];
+        switch(t){
+        case sb::PAWN:pawn_files[side][sb::file_of(sq)]++;m+=rr*7+cb*2;e+=rr*12+cb;break;
+        case sb::KNIGHT:m+=cb*9-12;e+=cb*5;phase+=1;break;
+        case sb::BISHOP:m+=cb*5;e+=cb*6;bishops[side]++;phase+=1;break;
+        case sb::ROOK:m+=(rr==6?18:0);e+=rr*4;phase+=2;break;
+        case sb::QUEEN:m+=cb*2;e+=cb*3;phase+=4;break;
+        case sb::KING:m-=cb*7+rr*2;e+=cb*10;break;
+        case sb::NO_PIECE:break;
+        }
+        mg+=sign*m;eg+=sign*e;
+    }
+    for(int side=0;side<2;++side){const int sign=side==0?1:-1;if(bishops[side]>=2){mg+=sign*28;eg+=sign*42;}
+        for(int f=0;f<8;++f)if(pawn_files[side][f]>1){mg-=sign*12;eg-=sign*18;}
+    }
+    for(int sq=0;sq<64;++sq){const auto pc=p.board[sq];if(!pc||sb::type_of(pc)!=sb::PAWN)continue;const auto c=sb::color_of(pc);const int sign=c==sb::WHITE?1:-1;const int f=sb::file_of(sq),r=sb::rank_of(sq);bool blocked=false;
+        for(int q=0;q<64&&!blocked;++q){const auto enemy=p.board[q];if(!enemy||sb::type_of(enemy)!=sb::PAWN||sb::color_of(enemy)==c)continue;if(std::abs(sb::file_of(q)-f)>1)continue;if((c==sb::WHITE&&sb::rank_of(q)>r)||(c==sb::BLACK&&sb::rank_of(q)<r))blocked=true;}
+        if(!blocked){const int advance=relative_rank(c,sq);mg+=sign*(advance*advance*2);eg+=sign*(advance*advance*5);}
+    }
+    for(int side=0;side<2;++side){const auto c=side==0?sb::WHITE:sb::BLACK;const int sign=side==0?1:-1;const int k=p.king_square(c);if(k<0)continue;const int f=sb::file_of(k),r=sb::rank_of(k);int shield=0;const int dr=c==sb::WHITE?1:-1;for(int df=-1;df<=1;++df){const int nf=f+df,nr=r+dr;if(nf>=0&&nf<8&&nr>=0&&nr<8){const auto q=p.board[sb::make_square(nf,nr)];if(q&&sb::color_of(q)==c&&sb::type_of(q)==sb::PAWN)++shield;}}mg+=sign*(shield*12-center_bonus(k)*2);}
+    // Strongly discourage a back-rank king boxed in by f/g/h pawns while
+    // the opponent retains a queen or rook. Applied to fallback and NNUE.
+    mg-=back_rank_trap_penalty(p,sb::WHITE);mg+=back_rank_trap_penalty(p,sb::BLACK);
+    mg-=anti_greed_penalty(p,sb::WHITE);mg+=anti_greed_penalty(p,sb::BLACK);
+    phase=std::min(24,phase);const int score=(mg*phase+eg*(24-phase))/24;return p.side==sb::WHITE?score:-score;
+}
+int Engine::see(sb::Position p,const sb::Move& first)const{
+    if(!p.is_capture(first)&&!is_promotion(first))return 0;
+    const int target=first.to;
+    int gain[32]{};gain[0]=victim_value(p,first);
+    if(is_promotion(first))gain[0]+=VALUE[first.promotion]-VALUE[sb::PAWN];
+    sb::StateInfo st;
+    if(!p.make_move(first.from,first.to,first.promotion,st,first.ep,first.castle))return -INF;
+    int depth=0;
+    while(depth<30){
+        sb::MoveList moves;sb::generate_legal(p,moves);
+        int chosen=-1,least=INF;
+        for(int i=0;i<moves.size();++i){
+            const auto& m=moves[i];
+            if(m.to!=target||!p.is_capture(m)||m.ep)continue;
+            const int attacker=VALUE[sb::type_of(p.board[m.from])];
+            if(attacker<least){least=attacker;chosen=i;}
+        }
+        if(chosen<0)break;
+        const int current=p.board[target]==sb::EMPTY?0:VALUE[sb::type_of(p.board[target])];
+        const auto m=moves[chosen];
+        ++depth;
+        gain[depth]=current-gain[depth-1];
+        if(is_promotion(m))gain[depth]+=VALUE[m.promotion]-VALUE[sb::PAWN];
+        sb::StateInfo next;
+        if(!p.make_move(m.from,m.to,m.promotion,next,m.ep,m.castle)){--depth;break;}
+    }
+    while(depth>0){gain[depth-1]=-std::max(-gain[depth-1],gain[depth]);--depth;}
+    return gain[0];
+}
+int Engine::move_score(const sb::Position& p,const sb::Move& m,const sb::Move& ttmove,int ply,const sb::Move& previous)const{
+    if(m==ttmove)return 3000000;
+    if(is_promotion(m))return 2000000+VALUE[m.promotion];
+    if(p.is_capture(m)){
+        const int see_score=see(p,m);
+        return 1000000+victim_value(p,m)*16-VALUE[sb::type_of(p.board[m.from])]+see_score*8;
+    }
+    if(ply<MAX_PLY&&m==killers_[ply][0])return 900000;
+    if(ply<MAX_PLY&&m==killers_[ply][1])return 850000;
+    int score=history_[p.side][m.from][m.to];
+    if(previous.from>=0&&previous.to>=0){
+        if(m==countermove_[previous.from][previous.to])score+=500000;
+        score+=continuation_[previous.to][m.to];
+    }
+    return score;
+}
+int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int beta,int ply,int qply){
+    if(ply>=MAX_PLY-1)return evaluate(p,acc);
+    if(should_stop()) return evaluate(p,acc);
+    ++nodes_;
+    if(p.halfmove>=100||p.isInsufficientMaterial())return 0;
+    const bool check=p.in_check(p.side);const int stand=check?-INF:evaluate(p,acc);
+    if(!check){if(stand>=beta)return beta;if(stand>alpha)alpha=stand;}
+    sb::MoveList moves;sb::generate_legal(p,moves);
+    std::array<int,256> scores{};
+    for(int i=0;i<moves.size();++i){
+        const auto& m=moves[i];
+        if(check)scores[i]=move_score(p,m,sb::Move::NO_MOVE,ply,sb::Move::NO_MOVE);
+        else if(p.is_capture(m)||is_promotion(m))scores[i]=move_score(p,m,sb::Move::NO_MOVE,ply,sb::Move::NO_MOVE);
+        else if(qply<2)scores[i]=0; // Quiet checks are verified after making the move.
+        else scores[i]=-1000000;
+    }
+    for(int i=0;i<moves.size();++i){
+        int best=i;for(int j=i+1;j<moves.size();++j)if(scores[j]>scores[best])best=j;
+        std::swap(scores[i],scores[best]);std::swap(moves[i],moves[best]);
+        const auto m=moves[i];if(scores[i]<0&&!check)break;
+        if(!check&&qply>=2&&p.is_capture(m)&&see(p,m)<-40)continue;
+        const sb::Position before=p;auto child_acc=acc;sb::StateInfo st;
+        if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
+        const bool gives_check=p.in_check(p.side);
+        if(!check&&!p.is_capture(m)&&!is_promotion(m)&&!(qply<2&&gives_check)){
+            p.unmake_move(st);continue;
+        }
+        if(net_.loaded)nnue3::update(net_,before,p,child_acc);
+        const int score=-quiescence(p,child_acc,-beta,-alpha,ply+1,qply+1);
+        p.unmake_move(st);
+        if(stop_.load())return alpha;
+        if(score>=beta) return beta;
+        if(score>alpha) alpha=score;
+    }
+    if(check&&moves.empty())return -MATE+ply;
+    return alpha;
+}
+int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int alpha,int beta,int ply,bool pv,const sb::Move& previous){
+    if(should_stop()) return evaluate(p,acc);
+    ++nodes_;
+    if(p.halfmove>=100||p.isInsufficientMaterial())return 0;
+    if(ply>=MAX_PLY-1)return evaluate(p,acc);
+    const bool check=p.in_check(p.side);
+    if(check&&depth>0&&ply<MAX_PLY-2)++depth;
+    // If passing the move would let the opponent deliver mate immediately,
+    // extend this node so all defensive replies are searched one ply deeper.
+    if(!check&&depth>1&&ply<MAX_PLY-2&&back_rank_mate_pressure(p)){
+        sb::Position passed=p;sb::StateInfo null_state;passed.make_null(null_state);
+        if(has_mate_in_one(passed))++depth;
+    }
+    if(depth<=0)return quiescence(p,acc,alpha,beta,ply);
+    const int original_alpha=alpha;Entry& entry=tt_[p.key%tt_.size()];sb::Move ttmove=sb::Move::NO_MOVE;
+    if(entry.key==p.key){ttmove=entry.move;if(entry.depth>=depth&&!pv){const int v=score_from_tt(entry.score,ply);if(entry.flag==0)return v;if(entry.flag==1&&v<=alpha)return v;if(entry.flag==2&&v>=beta)return v;}}
+    const int static_eval=evaluate(p,acc);
+    if(!pv&&!check&&depth<=6&&static_eval-110*depth>=beta)return static_eval-110*depth;
+    if(depth>=3&&!check&&ply>0){
+        sb::StateInfo ns;p.make_null(ns);
+        const int reduction=2+depth/4;
+        const int v=-search_node(p,acc,depth-1-reduction,-beta,-beta+1,ply+1,false,sb::Move::NO_MOVE);
+        p.unmake_null(ns);if(v>=beta)return beta;
+    }
+    sb::MoveList moves;sb::generate_legal(p,moves);if(moves.empty())return check?-MATE+ply:0;
+    std::array<int,256> scores{};for(int i=0;i<moves.size();++i)scores[i]=move_score(p,moves[i],ttmove,ply,previous);
+    int best=-INF;sb::Move bestmove=sb::Move::NO_MOVE;int searched=0;
+    for(int i=0;i<moves.size();++i){
+        int pick=i;for(int j=i+1;j<moves.size();++j)if(scores[j]>scores[pick])pick=j;
+        std::swap(scores[i],scores[pick]);std::swap(moves[i],moves[pick]);const auto m=moves[i];
+        const bool capture=p.is_capture(m);const bool quiet=!capture&&!is_promotion(m);
+        if(!check&&capture&&depth<=5&&see(p,m)<-depth*55)continue;
+        const sb::Position before=p;auto child_acc=acc;sb::StateInfo st;
+        if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
+        if(net_.loaded)nnue3::update(net_,before,p,child_acc);
+        const int d=depth-1;int score;
+        if(searched==0)score=-search_node(p,child_acc,d,-beta,-alpha,ply+1,pv,m);
+        else{
+            int reduction=(depth>=3&&searched>=3&&quiet&&!check)?std::min(3,1+int(std::log2(depth)*std::log2(searched+1)/2.0)):0;
+            score=-search_node(p,child_acc,d-reduction,-alpha-1,-alpha,ply+1,false,m);
+            if(score>alpha&&reduction)score=-search_node(p,child_acc,d,-alpha-1,-alpha,ply+1,false,m);
+            if(score>alpha&&score<beta)score=-search_node(p,child_acc,d,-beta,-alpha,ply+1,pv,m);
+        }
+        p.unmake_move(st);if(stop_.load())return alpha;++searched;
+        if(score>best){best=score;bestmove=m;}
+        if(ply==0)root_scores_.push_back({m,score});
+        if(score>alpha){
+            alpha=score;
+            if(quiet&&ply<MAX_PLY)history_[p.side][m.from][m.to]=std::min(100000,history_[p.side][m.from][m.to]+depth*depth);
+        }
+        if(alpha>=beta){
+            if(quiet&&ply<MAX_PLY){
+                if(m!=killers_[ply][0]){killers_[ply][1]=killers_[ply][0];killers_[ply][0]=m;}
+                history_[p.side][m.from][m.to]=std::min(100000,history_[p.side][m.from][m.to]+depth*depth*2);
+                if(previous.from>=0&&previous.to>=0){
+                    countermove_[previous.from][previous.to]=m;
+                    continuation_[previous.to][m.to]=std::min(100000,continuation_[previous.to][m.to]+depth*depth*2);
+                }
+            }
+            break;
+        }
+    }
+    if(searched==0&&best==-INF)return static_eval;
+    const std::uint8_t flag=best<=original_alpha?1:(best>=beta?2:0);
+    entry={p.key,bestmove,static_cast<std::int16_t>(score_to_tt(best,ply)),static_cast<std::uint8_t>(std::clamp(depth,0,255)),flag};
+    return best;
+}
+SearchResult Engine::search(sb::Position root,const Limits& limits){
+    stop_.store(false);nodes_=0;timed_=false;node_limit_=limits.strength_limit?limits.node_limit:0;root_scores_.clear();int budget=limits.movetime_ms;
+    if(budget<=0){const int remaining=root.side==sb::WHITE?limits.wtime_ms:limits.btime_ms;const int inc=root.side==sb::WHITE?limits.winc_ms:limits.binc_ms;if(remaining>=0){budget=std::max(1,std::min(remaining/20+inc*3/4,remaining-100));budget=std::max(1,budget-std::min(250,budget/5));}}
+    if(budget>0){
+        const int overhead=std::clamp(limits.move_overhead_ms,0,5000);
+        budget=std::max(1,budget-overhead);
+        timed_=true;soft_timed_=true;search_start_=std::chrono::steady_clock::now();
+        deadline_=search_start_+std::chrono::milliseconds(budget); // Absolute hard deadline.
+        normal_soft_budget_ms_=std::max(1,budget/2);
+        const int initial_soft=limits.out_of_book?std::min(budget,normal_soft_budget_ms_*3/2):normal_soft_budget_ms_;
+        soft_deadline_=search_start_+std::chrono::milliseconds(initial_soft);
+    } else { soft_timed_=false;normal_soft_budget_ms_=0; }
+    SearchResult result;sb::MoveList legal;sb::generate_legal(root,legal);if(legal.empty())return result;result.best=legal[0];
+    nnue3::Accumulator root_acc{};if(net_.loaded)nnue3::refresh(net_,root,root_acc);
+    std::vector<std::pair<sb::Move,int>> fallback_root_scores;
+    for(int i=0;i<legal.size();++i){
+            const auto m=legal[i];const sb::Position before=root;auto child_acc=root_acc;sb::StateInfo st;
+            if(!root.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
+            if(net_.loaded)nnue3::update(net_,before,root,child_acc);
+            const int score=-evaluate(root,child_acc);
+            root.unmake_move(st);
+        fallback_root_scores.push_back({m,score});
+    }
+    int previous_score=0;
+    std::vector<std::pair<sb::Move,int>> completed_root_scores;
+    for(int d=1;d<=std::clamp(limits.depth,1,MAX_PLY-2);++d){
+        int alpha=d>1?std::max(-INF,previous_score-45):-INF;
+        int beta=d>1?std::min(INF,previous_score+45):INF;
+        int score=0;
+        while(true){
+            root_scores_.clear();
+            score=search_node(root,root_acc,d,alpha,beta,0,true,sb::Move::NO_MOVE);
+            if(stop_.load())break;
+            if(score<=alpha){alpha=std::max(-INF,alpha-120);beta=std::min(INF,beta+40);continue;}
+            if(score>=beta){beta=std::min(INF,beta+120);alpha=std::max(-INF,alpha-40);continue;}
+            break;
+        }
+        if(stop_.load())break;
+        completed_root_scores=root_scores_;
+        Entry& e=tt_[root.key%tt_.size()];if(e.key==root.key&&e.move.from>=0)result.best=e.move;
+        result.score=score;result.depth=d;result.nodes=nodes_;
+        const bool score_spike=d>1&&std::abs(score-previous_score)>120;
+        previous_score=score;
+        if(score_spike&&soft_timed_){
+            const auto extended=search_start_+std::chrono::milliseconds(normal_soft_budget_ms_*2);
+            soft_deadline_=std::min(deadline_,std::max(soft_deadline_,extended));
+        }
+        if(soft_timed_&&std::chrono::steady_clock::now()>=soft_deadline_){
+            stop_.store(true,std::memory_order_relaxed);
+            break;
+        }
+    }
+    // Safety floor: never select a root move that permits an immediate
+    // checkmate when at least one legal move avoids mate-in-one. This is
+    // deliberately independent of UCI_LimitStrength.
+    std::vector<std::pair<sb::Move,int>> all_root_scores=fallback_root_scores;
+    auto merge_scores=[&](const auto& source){for(const auto& item:source){
+        auto it=std::find_if(all_root_scores.begin(),all_root_scores.end(),[&](const auto& x){return x.first==item.first;});
+        if(it==all_root_scores.end())all_root_scores.push_back(item);else it->second=item.second;
+    }};
+    merge_scores(completed_root_scores);
+    merge_scores(root_scores_);
+    std::vector<std::pair<sb::Move,int>> safe_root_scores;
+    for(const auto& item:all_root_scores)if(!move_allows_mate_in_one(root,item.first))safe_root_scores.push_back(item);
+    const bool has_safe_root=!safe_root_scores.empty();
+    if(has_safe_root){
+        const auto chosen=std::find_if(safe_root_scores.begin(),safe_root_scores.end(),[&](const auto& x){return x.first==result.best;});
+        if(chosen==safe_root_scores.end()){
+            const auto best_safe=std::max_element(safe_root_scores.begin(),safe_root_scores.end(),[](const auto& a,const auto& b){return a.second<b.second;});
+            result.best=best_safe->first;
+        }
+    }
+    if(limits.strength_limit){
+        const auto* candidates=&safe_root_scores;
+        if(candidates->empty())candidates=&all_root_scores;
+        if(!candidates->empty()){
+            int best_score=-INF;
+            for(const auto& item:*candidates)best_score=std::max(best_score,item.second);
+            std::vector<double> weights;weights.reserve(candidates->size());double total=0.0;
+            const double temperature=std::max(1.0,limits.strength_tolerance_cp/3.0);
+            for(const auto& item:*candidates){
+                const int loss=best_score-item.second;
+                const double w=loss>limits.strength_tolerance_cp?0.0:std::exp(-double(loss)/temperature);
+                weights.push_back(w);total+=w;
+            }
+            if(total>0.0){
+                static thread_local std::mt19937_64 rng(std::random_device{}());
+                std::uniform_real_distribution<double> pick(0.0,total);
+                double x=pick(rng);
+                for(std::size_t i=0;i<candidates->size();++i){x-=weights[i];if(x<=0.0&&weights[i]>0.0){result.best=(*candidates)[i].first;break;}}
+            }
+        }
+    }
+    return result;
+}
+}
