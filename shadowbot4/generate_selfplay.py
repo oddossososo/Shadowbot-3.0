@@ -34,7 +34,12 @@ def main():
                     raise RuntimeError(f"Shadowbot returned no legal move in {game_id}")
                 board.push(result.move)
             outcome = board.outcome(claim_draw=True)
-            white_result = 0 if outcome is None or outcome.winner is None else (1 if outcome.winner == chess.WHITE else -1)
+            # Never invent a draw for a game that merely hit the ply cap.
+            # Unfinished games are excluded from result-labelled training.
+            if outcome is None:
+                print(f"{game_id}: unfinished after {len(positions)} plies; excluded", flush=True)
+                continue
+            white_result = 0 if outcome.winner is None else (1 if outcome.winner == chess.WHITE else -1)
             split = "validation" if number % 5 == 0 else "train"
             for fen in positions:
                 row = {"source": "shadowbot4-selfplay", "game_id": game_id,
