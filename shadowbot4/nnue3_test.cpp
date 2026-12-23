@@ -8,6 +8,14 @@
 using namespace shadowbot::nnue3;
 int main(int argc, char** argv) {
     sb::init_attacks(); sb::init_zobrist();
+#ifdef SHADOWBOT_HAS_EMBEDDED_NNUE3
+    Network embedded_network;
+    if (!load(embedded_network, "<embedded>") || !embedded_network.loaded ||
+        embedded_network.feature_weights.size() != std::size_t(FEATURES) * ACC_SIZE) {
+        std::cerr << "embedded SNN3 load failed\\n";
+        return 10;
+    }
+#endif
     if (argc > 1) {
         Network roundtrip;
         sb::Position start;
