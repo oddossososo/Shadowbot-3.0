@@ -15,6 +15,11 @@ int victim_value(const sb::Position& p,const sb::Move& m){
     return VALUE[sb::type_of(p.board[m.to])];
 }
 int center_bonus(int sq){const int f=sb::file_of(sq),r=sb::rank_of(sq);return 7-(std::abs(3-f)+std::abs(3-r));}
+void update_history_score(int& value,int bonus){
+    bonus=std::clamp(bonus,-2048,2048);
+    value+=bonus-(value*std::abs(bonus))/16384;
+    value=std::clamp(value,-16384,16384);
+}
 int relative_rank(sb::Color c,int sq){return c==sb::WHITE?sb::rank_of(sq):7-sb::rank_of(sq);}
 bool has_non_pawn_material(const sb::Position& p,sb::Color side){
     for(int sq=0;sq<64;++sq){const auto pc=p.board[sq];if(pc&&sb::color_of(pc)==side){
@@ -313,13 +318,21 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         std::swap(scores[i],scores[pick]);std::swap(moves[i],moves[pick]);const auto m=moves[i];
         const bool capture=p.is_capture(m);const bool quiet=!capture&&!is_promotion(m);
         if(!check&&capture&&depth<=5&&see(p,m)<-depth*55)continue;
+        const sb::Color mover=p.side;
+        const int move_history=quiet?history_[mover][m.from][m.to]:0;
         const sb::Position before=p;auto child_acc=acc;sb::StateInfo st;
         if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
         if(net_.loaded)nnue3::update(net_,before,p,child_acc);
+        const bool gives_check=p.in_check(p.side);
         const int d=depth-1;int score;
         if(searched==0)score=-search_node(p,child_acc,d,-beta,-alpha,ply+1,pv,m);
         else{
             int reduction=(depth>=3&&searched>=3&&quiet&&!check)?std::min(3,1+int(std::log2(depth)*std::log2(searched+1)/2.0)):0;
+            if(pv&&reduction>0)--reduction;
+            if(gives_check)reduction=0;
+            if(move_history>2048&&reduction>0)--reduction;
+            else if(move_history< -2048)++reduction;
+            reduction=std::clamp(reduction,0,std::min(3,d-1));
             score=-search_node(p,child_acc,d-reduction,-alpha-1,-alpha,ply+1,false,m);
             if(score>alpha&&reduction)score=-search_node(p,child_acc,d,-alpha-1,-alpha,ply+1,false,m);
             if(score>alpha&&score<beta)score=-search_node(p,child_acc,d,-beta,-alpha,ply+1,pv,m);
@@ -329,15 +342,15 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         if(ply==0)root_scores_.push_back({m,score});
         if(score>alpha){
             alpha=score;
-            if(quiet&&ply<MAX_PLY)history_[p.side][m.from][m.to]=std::min(100000,history_[p.side][m.from][m.to]+depth*depth);
+            if(quiet&&ply<MAX_PLY)update_history_score(history_[mover][m.from][m.to],depth*depth);
         }
         if(alpha>=beta){
             if(quiet&&ply<MAX_PLY){
                 if(m!=killers_[ply][0]){killers_[ply][1]=killers_[ply][0];killers_[ply][0]=m;}
-                history_[p.side][m.from][m.to]=std::min(100000,history_[p.side][m.from][m.to]+depth*depth*2);
+                update_history_score(history_[mover][m.from][m.to],depth*depth*2);
                 if(previous.from>=0&&previous.to>=0){
                     countermove_[previous.from][previous.to]=m;
-                    continuation_[previous.to][m.to]=std::min(100000,continuation_[previous.to][m.to]+depth*depth*2);
+                    update_history_score(continuation_[previous.to][m.to],depth*depth*2);
                 }
             }
             break;
@@ -379,6 +392,7 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
         fallback_root_scores.push_back({m,score});
     }
     int previous_score=0;
+    sb::Move previous_iteration_best=result.best;
     std::vector<std::pair<sb::Move,int>> completed_root_scores;
     for(int d=1;d<=std::clamp(limits.depth,1,MAX_PLY-2);++d){
         int alpha=d>1?std::max(-INF,previous_score-45):-INF;
@@ -397,9 +411,12 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
         Entry& e=tt_[root.key%tt_.size()];if(e.key==root.key&&e.move.from>=0)result.best=e.move;
         result.score=score;result.depth=d;result.nodes=nodes_;
         const bool score_spike=d>1&&std::abs(score-previous_score)>120;
+        const bool best_move_changed=d>1&&result.best!=previous_iteration_best;
         previous_score=score;
-        if(score_spike&&soft_timed_){
-            const auto extended=search_start_+std::chrono::milliseconds(normal_soft_budget_ms_*2);
+        previous_iteration_best=result.best;
+        if(soft_timed_&&(score_spike||best_move_changed)){
+            const int extra=score_spike?normal_soft_budget_ms_*2:normal_soft_budget_ms_/4;
+            const auto extended=search_start_+std::chrono::milliseconds(extra);
             soft_deadline_=std::min(deadline_,std::max(soft_deadline_,extended));
         }
         if(soft_timed_&&std::chrono::steady_clock::now()>=soft_deadline_){
