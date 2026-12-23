@@ -23,8 +23,14 @@ struct alignas(64) Accumulator {
     alignas(64) std::array<std::int16_t, ACC_SIZE> white{};
     alignas(64) std::array<std::int16_t, ACC_SIZE> black{};
 };
+struct alignas(64) FinnyEntry {
+    alignas(64) std::array<std::int16_t, ACC_SIZE> accumulator{};
+    std::array<std::uint64_t,12> piece_bitboards{};
+    bool valid=false;
+};
 struct Network {
     bool loaded = false;
+    mutable std::array<std::array<FinnyEntry,KING_BUCKETS>,2> finny{};
     std::int32_t output_bias = 0;
     std::array<std::int16_t, ACC_SIZE> feature_bias{};
     std::vector<std::int16_t> feature_weights;
