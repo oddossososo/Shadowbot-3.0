@@ -53,20 +53,21 @@ void pairwise_scalar(const std::int16_t* acc, std::int16_t* out) {
 __attribute__((target("avx2")))
 void pairwise_avx2(const std::int16_t* acc, std::int16_t* out) {
     const __m256i zero=_mm256_setzero_si256();
-    const __m256i cap=_mm256_set1_epi16(QA);
-    for(int i=0;i<PERSPECTIVE_OUTPUTS;i+=16) {
-        __m256i a=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(acc+i));
-        __m256i b=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(acc+i+PERSPECTIVE_OUTPUTS));
-        a=_mm256_min_epi16(_mm256_max_epi16(a,zero),cap);
-        b=_mm256_min_epi16(_mm256_max_epi16(b,zero),cap);
-        const __m256i p=_mm256_srli_epi16(_mm256_mullo_epi16(a,b),8);
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(out+i),p);
+    const __m256i cap=_mm256_set1_epi32(QA);
+    for(int i=0;i<PERSPECTIVE_OUTPUTS;i+=8) {
+        const __m128i al=_mm_loadu_si128(reinterpret_cast<const __m128i*>(acc+i));
+        const __m128i bl=_mm_loadu_si128(reinterpret_cast<const __m128i*>(acc+i+PERSPECTIVE_OUTPUTS));
+        __m256i a=_mm256_cvtepi16_epi32(al), b=_mm256_cvtepi16_epi32(bl);
+        a=_mm256_min_epi32(_mm256_max_epi32(a,zero),cap);
+        b=_mm256_min_epi32(_mm256_max_epi32(b,zero),cap);
+        const __m256i p=_mm256_srli_epi32(_mm256_mullo_epi32(a,b),8);
+        const __m128i packed=_mm_packus_epi32(_mm256_castsi256_si128(p),_mm256_extracti128_si256(p,1));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out+i),packed);
     }
 }
 __attribute__((target("avx2")))
 std::int64_t dot_avx2(const std::int16_t* x,const std::int8_t* w,int n) {
     std::int64_t total=0;
-    const __m256i zero=_mm256_setzero_si256();
     for(int i=0;i<n;i+=16) {
         __m128i wb=_mm_loadu_si128(reinterpret_cast<const __m128i*>(w+i));
         __m256i ww=_mm256_cvtepi8_epi16(wb);
