@@ -115,7 +115,7 @@ jobs:
             -engine name=Shadowbot4 cmd=./build-shadowbot4/shadowbot4 proto=uci \
             -engine name=Stockfish cmd=stockfish proto=uci option.UCI_LimitStrength=true option.UCI_Elo=2200 \
             -each tc=5+0.05 \
-            -rounds 10 -repeat -concurrency 2 \
+            -rounds 20 -repeat -concurrency 2 \
             -pgnout artifacts/shadowbot4-vs-stockfish-2200.pgn \
             -recover \
             | tee artifacts/match-summary.txt
