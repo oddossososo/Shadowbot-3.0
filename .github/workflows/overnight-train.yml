@@ -49,7 +49,12 @@ jobs:
       - name: Install build, chess and PyTorch dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ cutechess
+          sudo apt-get install -y cmake ninja-build g++ git qt6-base-dev qt6-svg-dev
+          git clone --depth 1 https://github.com/cutechess/cutechess.git /tmp/cutechess
+          cmake -S /tmp/cutechess -B /tmp/cutechess-build -DCMAKE_BUILD_TYPE=Release -DWITH_TESTS=OFF
+          cmake --build /tmp/cutechess-build --target cli --parallel 2
+          sudo install -m 0755 /tmp/cutechess-build/cutechess-cli /usr/local/bin/cutechess-cli
+          cutechess-cli --version
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
