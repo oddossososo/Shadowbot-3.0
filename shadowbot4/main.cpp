@@ -3,6 +3,14 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <system_error>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -14,6 +22,26 @@ sb::Position board;
 sb4::Engine engine;
 std::thread worker;
 std::atomic<bool> searching{false};
+int move_overhead_ms=50;
+int threads_option=1;
+std::filesystem::path executable_directory(){
+#ifdef _WIN32
+ char buffer[MAX_PATH]{}; const DWORD n=GetModuleFileNameA(nullptr,buffer,MAX_PATH);
+ if(n>0&&n<MAX_PATH)return std::filesystem::path(std::string(buffer,n)).parent_path();
+#else
+ std::error_code ec; auto p=std::filesystem::read_symlink("/proc/self/exe",ec);
+ if(!ec&&!p.empty())return p.parent_path();
+#endif
+ return std::filesystem::current_path();
+}
+std::string resolve_eval_path(const std::string& raw){
+ if(raw.empty())return raw;
+ std::filesystem::path p(raw);
+ if(p.is_absolute())return p.lexically_normal().string();
+ std::error_code ec; auto beside=executable_directory()/p;
+ if(std::filesystem::exists(beside,ec)&&!ec)return beside.lexically_normal().string();
+ return (std::filesystem::current_path()/p).lexically_normal().string();
+}
 void join_worker(){if(worker.joinable())worker.join();searching.store(false);}
 void start_position(const std::vector<std::string>& t){
  std::size_t i=1;bool ok=false;
@@ -24,7 +52,7 @@ void start_position(const std::vector<std::string>& t){
 }
 std::vector<std::string> split(const std::string& line){std::istringstream in(line);std::vector<std::string> v;std::string s;while(in>>s)v.push_back(s);return v;}
 void go(const std::vector<std::string>& t){
- sb4::Limits l;
+ sb4::Limits l; l.move_overhead_ms=move_overhead_ms;
  for(std::size_t i=1;i<t.size();++i){
   auto number=[&](int& out){if(i+1<t.size()){try{out=std::stoi(t[++i]);}catch(...){out=0;}}};
   if(t[i]=="depth")number(l.depth);else if(t[i]=="movetime")number(l.movetime_ms);
@@ -51,17 +79,29 @@ int main(){
  while(std::getline(std::cin,line)){
   const auto t=split(line);if(t.empty())continue;
   if(t[0]=="uci"){
-   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name EvalFile type string default\nuciok"<<std::endl;
+   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name EvalFile type string default\nuciok"<<std::endl;
   }
   else if(t[0]=="setoption"){
-   const auto pos=line.find("name EvalFile");
-   const auto value=line.find("value",pos==std::string::npos?0:pos);
-   if(pos!=std::string::npos){
-    std::string path=value==std::string::npos?std::string{}:line.substr(value+5);
-    while(!path.empty()&&path.front()==' ')path.erase(path.begin());
-    engine.stop();join_worker();
-    if(engine.set_eval_file(path))std::cout<<"info string "<<(path.empty()?"NNUE disabled; handcrafted fallback active":"loaded SBNNUE3 "+path)<<std::endl;
-    else std::cout<<"info string failed to load SBNNUE3; previous evaluator retained"<<std::endl;
+   const auto name_pos=line.find("name ");
+   const auto value_pos=line.find(" value ",name_pos==std::string::npos?0:name_pos);
+   if(name_pos!=std::string::npos){
+    const std::string name=line.substr(name_pos+5,(value_pos==std::string::npos?line.size():value_pos)-(name_pos+5));
+    const std::string value=value_pos==std::string::npos?std::string{}:line.substr(value_pos+7);
+    try {
+     if(name=="Hash"){
+      const int mb=std::clamp(std::stoi(value),1,2048);engine.stop();join_worker();
+      std::cout<<"info string Hash "<<(engine.resize_hash(mb)?"set to "+std::to_string(engine.hash_megabytes())+" MB":"resize failed; previous Hash retained")<<std::endl;
+     } else if(name=="Threads"){
+      threads_option=1;std::cout<<"info string Threads fixed at 1 (single-thread build)"<<std::endl;
+     } else if(name=="Move Overhead"){
+      move_overhead_ms=std::clamp(std::stoi(value),0,5000);std::cout<<"info string Move Overhead set to "<<move_overhead_ms<<" ms"<<std::endl;
+     } else if(name=="EvalFile"){
+      engine.stop();join_worker();const std::string resolved=resolve_eval_path(value);
+      if(engine.set_eval_file(value.empty()?std::string{}:resolved))
+       std::cout<<"info string "<<(value.empty()?"NNUE disabled; handcrafted fallback active":"loaded SBNNUE3 "+resolved)<<std::endl;
+      else std::cout<<"info string failed to load SBNNUE3; previous evaluator retained"<<std::endl;
+     }
+    } catch(const std::exception&) { std::cout<<"info string invalid setoption value"<<std::endl; }
    }
   }
   else if(t[0]=="isready")std::cout<<"readyok"<<std::endl;
