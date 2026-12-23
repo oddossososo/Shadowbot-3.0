@@ -113,9 +113,9 @@ def record_game_insights(opponent, result, speed, opening, opponent_moves,
 
 def opening_key(board, max_plies=10):
     """Stable SAN prefix used to group opening results."""
-    copy = board.copy()
+    copy = board.root()
     sans = []
-    for move in copy.move_stack[:max_plies]:
+    for move in board.move_stack[:max_plies]:
         sans.append(copy.san(move))
         copy.push(move)
     return " ".join(sans) if sans else "unclassified"
