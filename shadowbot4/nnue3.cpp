@@ -194,6 +194,9 @@ int feature_index_for_piece(int bucket,int canonical_square,sb::Piece pc,sb::Col
     const int relative=(sb::color_of(pc)==perspective?0:6)+int(sb::type_of(pc));
     return bucket*INPUTS+relative*64+sb::rank_of(canonical_square)*8+sb::file_of(canonical_square);
 }
+#if defined(__x86_64__) || defined(__i386__)
+__attribute__((target("avx2")))
+#endif
 void add_feature(std::array<std::int32_t,ACC_SIZE>& sums,const std::int16_t* weights,int sign) {
 #if defined(__x86_64__) || defined(__i386__)
     if(has_avx2()) {
