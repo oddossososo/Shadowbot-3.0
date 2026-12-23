@@ -20,7 +20,7 @@ class SBNNUE3TrainingTests(unittest.TestCase):
                 "result": 0,
                 "split": "train",
             }
-            dataset.write_text(json.dumps(row) + "\\n", encoding="utf-8")
+            dataset.write_text(json.dumps(row) + "\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "source must be exactly"):
                 load_dataset(str(dataset))
 
