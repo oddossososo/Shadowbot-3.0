@@ -1,5 +1,8 @@
 #pragma once
 static_assert(sizeof(void*) == 8, "64-bit build required");
+#if !defined(__x86_64__) && !defined(_M_X64)
+#error "Shadowbot 4.0 Release targets x86_64 only"
+#endif
 #include "movegen.hpp"
 #include "nnue3.hpp"
 #include <array>
