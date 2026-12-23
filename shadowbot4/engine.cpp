@@ -244,7 +244,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         }
         p.unmake_move(st);if(stop_.load())return alpha;++searched;
         if(score>best){best=score;bestmove=m;}
-        if(node_limit_&&ply==0)root_scores_.push_back({m,score});
+        if(ply==0)root_scores_.push_back({m,score});
         if(score>alpha){
             alpha=score;
             if(quiet&&ply<MAX_PLY)history_[p.side][m.from][m.to]=std::min(100000,history_[p.side][m.from][m.to]+depth*depth);
@@ -277,15 +277,13 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
     SearchResult result;sb::MoveList legal;sb::generate_legal(root,legal);if(legal.empty())return result;result.best=legal[0];
     nnue3::Accumulator root_acc{};if(net_.loaded)nnue3::refresh(net_,root,root_acc);
     std::vector<std::pair<sb::Move,int>> fallback_root_scores;
-    if(limits.strength_limit){
-        for(int i=0;i<legal.size();++i){
+    for(int i=0;i<legal.size();++i){
             const auto m=legal[i];const sb::Position before=root;auto child_acc=root_acc;sb::StateInfo st;
             if(!root.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
             if(net_.loaded)nnue3::update(net_,before,root,child_acc);
             const int score=-evaluate(root,child_acc);
             root.unmake_move(st);
-            fallback_root_scores.push_back({m,score});
-        }
+        fallback_root_scores.push_back({m,score});
     }
     int previous_score=0;
     std::vector<std::pair<sb::Move,int>> completed_root_scores;
