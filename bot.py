@@ -7,6 +7,7 @@ from tablebase import get_online_tablebase_move
 from elo_picker import parse_elo_command, default_elo_for_opponent
 # UPDATED: expose confidence-aware FEN book lookup without changing bot interfaces.
 from learning import record_game, has_position_data as learning_has_position, suggest_move as learning_suggest_move
+from game_insights import adaptive_time_limit_ms, record_game_insights, opening_key, detect_tactical_drops
 # UPDATED: Reuse self-play's exact evaluation-drop gate for live-game learning.
 from selfplay import selfplay_scheduler, _move_is_quality
 API="https://lichess.org"
@@ -219,7 +220,8 @@ def run_shadowbot(board,state):
  # normal engine move, capped below the remaining clock to avoid flagging.
  # The C++ engine subtracts its configured move overhead before searching.
  remaining_seconds=max(0.0,(wtime if board.turn==chess.WHITE else btime)/1000.0)
- search_seconds=min(3.0,max(0.05,remaining_seconds-0.20))
+ search_ms=adaptive_time_limit_ms(board,state,MOVE_OVERHEAD_MS)
+ search_seconds=min(search_ms/1000.0,max(0.05,remaining_seconds-0.20))
  limit=chess.engine.Limit(time=search_seconds)
  with SHADOWBOT_LOCK:
   for attempt in range(2):
@@ -490,7 +492,7 @@ def game(gid,botid):
    r.raise_for_status()
    LOG.info("Game stream connected: game=%s HTTP=%s content-type=%s",
             gid,r.status_code,r.headers.get("Content-Type","unknown"))
-   fen="startpos";color=None;last=-1;training_positions=[];hello_sent=False;current_board=chess.Board()
+   fen="startpos";color=None;last=-1;training_positions=[];hello_sent=False;current_board=chess.Board();opponent_name="unknown";speed="unknown";opponent_moves=[];audit_positions=[];last_opponent_ply=-1
    for e in iter_json_events(r,f"game {gid}"):
     event_type=e.get("type")
     if event_type=="chatLine":
@@ -539,6 +541,16 @@ def game(gid,botid):
      if result is not None:
       try:record_game(training_positions,result)
       except Exception:LOG.exception("Could not save completed-game learning data")
+      try:
+       final_board=parse(fen,st.get("moves",""))
+       tactical=[]
+       with SHADOWBOT_LOCK:
+        if SHADOWBOT_PROCESS is not None:
+         tactical=detect_tactical_drops(SHADOWBOT_PROCESS,audit_positions,color,depth=4,threshold_cp=180)
+       record_game_insights(opponent_name,result,speed,opening_key(final_board),opponent_moves,
+                            len(final_board.move_stack),tactical)
+      except Exception:
+       LOG.exception("Could not save post-game analysis and opponent profile")
      else:
       LOG.info("Not training from game without a decisive/draw result: %s",st.get("status"))
      break
@@ -548,6 +560,11 @@ def game(gid,botid):
      continue
     b=parse(fen,moves)
     current_board=b.copy()
+    if b.turn != color and b.move_stack and n != last_opponent_ply:
+     prior=b.copy(); reply_move=prior.pop()
+     opponent_moves.append({"capture":prior.is_capture(reply_move),"check":prior.gives_check(reply_move),
+                            "castle":prior.is_castling(reply_move)})
+     last_opponent_ply=n
     elo_limit,elo_value=GAME_ELO.get(gid,(False,3000))
     st["_elo_limit"]=elo_limit
     st["_elo_value"]=elo_value
@@ -581,6 +598,8 @@ def game(gid,botid):
      # UPDATED: Submit the move immediately. Live-game learning must never run
      # extra engine searches before the opponent receives Shadowbot's move.
      post(f"/api/bot/game/{gid}/move/{m.uci()}")
+     after_board=b.copy();after_board.push(m)
+     audit_positions.append((n+1,b.copy(),m.uci(),after_board))
      LOG.info("Move submitted: game=%s move=%s",gid,m.uci())
      source = getattr(_MOVE_CHOICE, "source", "search")
      if source in ("search", "tablebase", "experience"):
