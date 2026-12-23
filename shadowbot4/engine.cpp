@@ -15,7 +15,16 @@ int victim_value(const sb::Position& p,const sb::Move& m){
 int center_bonus(int sq){const int f=sb::file_of(sq),r=sb::rank_of(sq);return 7-(std::abs(3-f)+std::abs(3-r));}
 int relative_rank(sb::Color c,int sq){return c==sb::WHITE?sb::rank_of(sq):7-sb::rank_of(sq);}
 }
-Engine::Engine():tt_(1u<<20){new_game();}
+Engine::Engine(){resize_hash(64);new_game();}
+bool Engine::resize_hash(int mb){
+    mb=std::clamp(mb,1,2048);
+    const std::size_t bytes=std::size_t(mb)*1024u*1024u;
+    std::size_t count=bytes/sizeof(Entry);
+    std::size_t power=1;
+    while(power<=count/2) power*=2;
+    try { std::vector<Entry> fresh(power); tt_.swap(fresh); hash_mb_=mb; return true; }
+    catch(const std::bad_alloc&) { return false; }
+}
 void Engine::new_game(){
     std::fill(tt_.begin(),tt_.end(),Entry{});
     for(auto& k:killers_)k={sb::Move::NO_MOVE,sb::Move::NO_MOVE};
@@ -198,7 +207,11 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
 SearchResult Engine::search(sb::Position root,const Limits& limits){
     stop_.store(false);nodes_=0;timed_=false;int budget=limits.movetime_ms;
     if(budget<=0){const int remaining=root.side==sb::WHITE?limits.wtime_ms:limits.btime_ms;const int inc=root.side==sb::WHITE?limits.winc_ms:limits.binc_ms;if(remaining>=0){budget=std::max(1,std::min(remaining/20+inc*3/4,remaining-100));budget=std::max(1,budget-std::min(250,budget/5));}}
-    if(budget>0){timed_=true;deadline_=std::chrono::steady_clock::now()+std::chrono::milliseconds(budget);}
+    if(budget>0){
+        const int overhead=std::clamp(limits.move_overhead_ms,0,5000);
+        budget=std::max(1,budget-overhead);
+        timed_=true;deadline_=std::chrono::steady_clock::now()+std::chrono::milliseconds(budget);
+    }
     SearchResult result;sb::MoveList legal;sb::generate_legal(root,legal);if(legal.empty())return result;result.best=legal[0];
     nnue3::Accumulator root_acc{};if(net_.loaded)nnue3::refresh(net_,root,root_acc);
     int previous_score=0;
