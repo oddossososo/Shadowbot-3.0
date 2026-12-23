@@ -97,7 +97,6 @@ int passed_pawn_race_bonus(const sb::Position& p,sb::Color side){
         // A clear passed pawn becomes increasingly urgent near promotion.
         int value=150+(6-std::min(6,steps))*55;
         const int enemy_king=p.king_square(~side);
-        const int promo=sb::make_square(file,promotion_rank);
         if(enemy_king>=0){
             const int king_distance=std::max(std::abs(sb::file_of(enemy_king)-file),
                                              std::abs(sb::rank_of(enemy_king)-promotion_rank));
@@ -298,6 +297,14 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     ++nodes_;
     if(p.halfmove>=100||p.isInsufficientMaterial())return 0;
     if(ply>=MAX_PLY-1)return evaluate(p,acc);
+    const bool repetition_allowed = (ply==0) || (previous.from>=0 && repetition_path_[ply-1]);
+    repetition_path_[ply]=repetition_allowed;
+    if(repetition_allowed){
+        int occurrences=0;
+        for(const auto key:repetition_history_)if(key==p.key && ++occurrences>=2)return 0;
+        for(int i=0;i<ply;++i)if(repetition_path_[i]&&path_keys_[i]==p.key && ++occurrences>=2)return 0;
+    }
+    path_keys_[ply]=p.key;
     const bool check=p.in_check(p.side);
     if(check&&depth>0&&ply<MAX_PLY-2)++depth;
     // If passing the move would let the opponent deliver mate immediately,
@@ -361,7 +368,9 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     return best;
 }
 SearchResult Engine::search(sb::Position root,const Limits& limits){
-    stop_.store(false);nodes_=0;timed_=false;node_limit_=limits.strength_limit?limits.node_limit:0;root_scores_.clear();int budget=limits.movetime_ms;
+    stop_.store(false);nodes_=0;timed_=false;node_limit_=limits.strength_limit?limits.node_limit:0;root_scores_.clear();
+    repetition_history_=limits.repetition_keys;path_keys_.fill(0);repetition_path_.fill(false);
+    int budget=limits.movetime_ms;
     if(budget<=0){const int remaining=root.side==sb::WHITE?limits.wtime_ms:limits.btime_ms;const int inc=root.side==sb::WHITE?limits.winc_ms:limits.binc_ms;if(remaining>=0){budget=std::max(1,std::min(remaining/20+inc*3/4,remaining-100));budget=std::max(1,budget-std::min(250,budget/5));}}
     if(budget>0){
         const int overhead=std::clamp(limits.move_overhead_ms,0,5000);
@@ -427,33 +436,15 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
     }};
     merge_scores(completed_root_scores);
     merge_scores(root_scores_);
-    // Treat a move that creates the third occurrence as a draw. This prevents
-    // winning positions from being thrown away by repetitive king shuffling,
-    // while still allowing a draw when it is better than a loss.
-    bool repetition_adjusted=false;
-    for(auto& item:all_root_scores){
-        sb::Position child=root;sb::StateInfo st;
-        if(!child.make_move(item.first.from,item.first.to,item.first.promotion,st,item.first.ep,item.first.castle))continue;
-        const auto occurrences=std::count(limits.repetition_keys.begin(),limits.repetition_keys.end(),child.key);
-        if(occurrences>=2){item.second=std::min(item.second,0);repetition_adjusted=true;}
-    }
     std::vector<std::pair<sb::Move,int>> safe_root_scores;
     for(const auto& item:all_root_scores)if(!move_allows_mate_in_one(root,item.first))safe_root_scores.push_back(item);
     const bool has_safe_root=!safe_root_scores.empty();
     if(has_safe_root){
-        if(repetition_adjusted){
+        const auto chosen=std::find_if(safe_root_scores.begin(),safe_root_scores.end(),[&](const auto& x){return x.first==result.best;});
+        if(chosen==safe_root_scores.end()){
             const auto best_safe=std::max_element(safe_root_scores.begin(),safe_root_scores.end(),[](const auto& a,const auto& b){return a.second<b.second;});
             result.best=best_safe->first;
-        }else{
-            const auto chosen=std::find_if(safe_root_scores.begin(),safe_root_scores.end(),[&](const auto& x){return x.first==result.best;});
-            if(chosen==safe_root_scores.end()){
-                const auto best_safe=std::max_element(safe_root_scores.begin(),safe_root_scores.end(),[](const auto& a,const auto& b){return a.second<b.second;});
-                result.best=best_safe->first;
-            }
         }
-    }else if(repetition_adjusted&&!all_root_scores.empty()){
-        const auto best=std::max_element(all_root_scores.begin(),all_root_scores.end(),[](const auto& a,const auto& b){return a.second<b.second;});
-        result.best=best->first;
     }
     if(limits.strength_limit){
         const auto* candidates=&safe_root_scores;
