@@ -3,9 +3,10 @@ from elo_picker import parse_elo_command, default_elo_for_opponent
 
 class EloPickerTests(unittest.TestCase):
     def test_numeric_command_and_clamping(self):
+        self.assertEqual(parse_elo_command("!elo 100", 0), ("number", 100))
         self.assertEqual(parse_elo_command("!elo 400", 0), ("number", 400))
         self.assertEqual(parse_elo_command("!elo 9999", 3), ("number", 3000))
-        self.assertEqual(parse_elo_command("!elo -50", 2), ("number", 400))
+        self.assertEqual(parse_elo_command("!elo -50", 2), ("number", 100))
 
     def test_numeric_only_first_four_plies(self):
         self.assertEqual(parse_elo_command("!elo 1500", 4), ("expired", None))
