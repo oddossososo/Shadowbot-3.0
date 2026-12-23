@@ -6,8 +6,20 @@
 #include <cstdio>
 #include <vector>
 using namespace shadowbot::nnue3;
-int main() {
+int main(int argc, char** argv) {
     sb::init_attacks(); sb::init_zobrist();
+    if (argc > 1) {
+        Network roundtrip;
+        sb::Position start;
+        start.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+        if (!load(roundtrip, argv[1]) || !roundtrip.loaded || roundtrip.legacy2 ||
+            roundtrip.feature_weights.size() != std::size_t(FEATURES) * ACC_SIZE) {
+            std::cerr << "SNN3 exporter-to-C++ load round-trip failed\\n";
+            return 9;
+        }
+        const int score = evaluate(roundtrip, start);
+        std::cout << "SNN3 round-trip loaded; startpos score cp " << score << "\\n";
+    }
     Network n; n.loaded=true;
     n.feature_weights.resize(std::size_t(FEATURES)*ACC_SIZE);
     for(std::size_t i=0;i<n.feature_weights.size();++i)
