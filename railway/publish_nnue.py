@@ -16,8 +16,8 @@ def main() -> int:
     token = os.environ.get("GITHUB_TOKEN", "")
     if not token:
         raise SystemExit("GITHUB_TOKEN is required")
-    repo = os.environ.get("GITHUB_REPOSITORY", "oddossososo/Shadowbot-3.0")
-    branch = os.environ.get("GITHUB_BRANCH", "main")
+    repo = os.environ.get("GITHUB_REPOSITORY", "oddossososo/Shadowbot-4.0")
+    branch = os.environ.get("GITHUB_BRANCH", "shadowbot4-nnue3-search")
     target = os.environ.get("NNUE_REPO_PATH", "training/artifacts/shadowbot-sbnnue2.nnue")
     path = Path(sys.argv[1])
     content = path.read_bytes()
