@@ -67,7 +67,7 @@ jobs:
           grep -q 'uciok' <<< "$output"
           grep -q 'readyok' <<< "$output"
           grep -q '4865609' <<< "$output"
-          kiwi="$(printf 'position fen r3k2r/p1ppqpb1/bn2pnp1/2pP4/1p2P3/2N2N2/PPQBBPPP/R3K2R w KQkq - 0 1\nperft 4\nquit\n' | "$exe")"
+          kiwi="$(printf 'position fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1\nperft 4\nquit\n' | "$exe")"
           echo "$kiwi"
           grep -q '4085603' <<< "$kiwi"
           bench="$(printf 'position startpos\nbench 8\nquit\n' | "$exe")"
@@ -112,8 +112,8 @@ jobs:
         run: |
           mkdir -p artifacts
           /tmp/cutechess/build/cutechess-cli \
-            -engine name=Shadowbot4 cmd=./build-shadowbot4/shadowbot4 \
-            -engine name=Stockfish cmd=stockfish option.UCI_LimitStrength=true option.UCI_Elo=2200 \
+            -engine name=Shadowbot4 cmd=./build-shadowbot4/shadowbot4 proto=uci \
+            -engine name=Stockfish cmd=stockfish proto=uci option.UCI_LimitStrength=true option.UCI_Elo=2200 \
             -each tc=5+0.05 \
             -rounds 10 -repeat -concurrency 2 \
             -pgnout artifacts/shadowbot4-vs-stockfish-2200.pgn \
@@ -123,8 +123,8 @@ jobs:
       - name: Run 100-game 10s+0.1s self-play stability gauntlet
         run: |
           /tmp/cutechess/build/cutechess-cli \
-            -engine name=Shadowbot4White cmd=./build-shadowbot4/shadowbot4 \
-            -engine name=Shadowbot4Black cmd=./build-shadowbot4/shadowbot4 \
+            -engine name=Shadowbot4White cmd=./build-shadowbot4/shadowbot4 proto=uci \
+            -engine name=Shadowbot4Black cmd=./build-shadowbot4/shadowbot4 proto=uci \
             -each tc=10+0.1 \
             -rounds 50 -repeat -concurrency 2 \
             -pgnout artifacts/shadowbot4-selfplay-100.pgn \
