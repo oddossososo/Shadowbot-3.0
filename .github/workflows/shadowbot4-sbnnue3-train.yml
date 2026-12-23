@@ -1,0 +1,77 @@
+name: Shadowbot 4.0 SBNNUE3 self-play training
+on:
+  push:
+    branches: [shadowbot4-nnue3-search]
+    paths:
+      - ".github/training-requests/start-sbnnue3"
+  workflow_dispatch:
+    inputs:
+      games:
+        description: Number of self-play games
+        required: false
+        default: "50"
+        type: string
+      depth:
+        description: Search depth for self-play
+        required: false
+        default: "2"
+        type: string
+      epochs:
+        description: Training epochs
+        required: false
+        default: "10"
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: shadowbot4-sbnnue3-training
+  cancel-in-progress: false
+jobs:
+  train-sbnnue3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install training dependencies
+        run: python -m pip install --upgrade pip numpy python-chess
+      - name: Build Shadowbot 4.0
+        run: |
+          cmake -S shadowbot4 -B build-shadowbot4 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-shadowbot4 --config Release --parallel 2
+      - name: Generate result-labelled self-play dataset
+        env:
+          GAMES: ${{ inputs.games || '50' }}
+          DEPTH: ${{ inputs.depth || '2' }}
+        run: |
+          set -euo pipefail
+          [[ "$GAMES" =~ ^[0-9]+$ ]] && (( GAMES >= 10 && GAMES <= 500 ))
+          [[ "$DEPTH" =~ ^[0-9]+$ ]] && (( DEPTH >= 1 && DEPTH <= 8 ))
+          python shadowbot4/generate_selfplay.py \
+            --engine ./build-shadowbot4/shadowbot4 \
+            --output training/selfplay/shadowbot4-selfplay.jsonl \
+            --games "$GAMES" --depth "$DEPTH" --max-plies 120
+          test -s training/selfplay/shadowbot4-selfplay.jsonl
+      - name: Train SBNNUE3 from self-play results
+        env:
+          EPOCHS: ${{ inputs.epochs || '10' }}
+        run: |
+          set -euo pipefail
+          [[ "$EPOCHS" =~ ^[0-9]+$ ]] && (( EPOCHS >= 1 && EPOCHS <= 50 ))
+          python -m py_compile shadowbot4/generate_selfplay.py shadowbot4/train_nnue3.py
+          python shadowbot4/train_nnue3.py \
+            --dataset training/selfplay/shadowbot4-selfplay.jsonl \
+            --output training/artifacts/shadowbot4-sbnnue3-float.npz \
+            --epochs "$EPOCHS" --batch-size 32
+          test -s training/artifacts/shadowbot4-sbnnue3-float.npz
+      - name: Upload self-play dataset and trained checkpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowbot4-sbnnue3-training-results
+          path: |
+            training/selfplay/shadowbot4-selfplay.jsonl
+            training/artifacts/shadowbot4-sbnnue3-float.npz
+          if-no-files-found: error
