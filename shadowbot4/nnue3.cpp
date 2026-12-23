@@ -108,7 +108,6 @@ std::int64_t dot_neon(const std::int16_t* x,const std::int8_t* w,int n) {
 void pairwise(const std::int16_t* a,std::int16_t* out) {
 #if defined(__x86_64__) || defined(__i386__)
     if(has_avx2()) { pairwise_avx2(a,out); return; }
-#else
     if(has_sse2()) { pairwise_sse2(a,out); return; }
 #endif
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
@@ -119,7 +118,6 @@ void pairwise(const std::int16_t* a,std::int16_t* out) {
 std::int64_t dot_output(const std::int16_t* x,const std::int8_t* w) {
 #if defined(__x86_64__) || defined(__i386__)
     if(has_avx2()) return dot_avx2(x,w,OUTPUTS);
-#else
     if(has_sse2()) return dot_sse2(x,w,OUTPUTS);
 #endif
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
