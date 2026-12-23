@@ -1,24 +1,6 @@
-name: Shadowbot 3.0 Build and Verification
+name: Legacy Shadowbot 3.0 Build and Verification (manual only)
 on:
-  push:
-    paths:
-      - ".github/workflows/lichess-bot.yml"
-      - ".github/workflows/bot-start.yml"
-      - "bot.py"
-      - "tablebase.py"
-      - "tests/test_tablebase.py"
-      - "tests/test_bot_challenges.py"
-      - "learning.py"
-      - "selfplay.py"
-      - "train.py"
-      - "requirements.txt"
-      - "eval-weights.json"
-      - "CMakeLists.txt"
-      - "src/**"
-      - "tests/**"
   workflow_dispatch:
-  schedule:
-    - cron: "0 */6 * * *" # Start every 6 hours (UTC)
 permissions:
   contents: read
 concurrency:
