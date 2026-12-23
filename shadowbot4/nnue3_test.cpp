@@ -13,6 +13,8 @@ int main() {
     for(int i=0;i<ACC_SIZE;++i) n.feature_bias[i]=static_cast<std::int16_t>(i%7-3);
     for(std::size_t i=0;i<n.output_weights.size();++i)
         n.output_weights[i]=static_cast<std::int8_t>(int(i%7)-3);
+    Network cold=n;
+    if(!simd_parity_test()){std::cerr<<"scalar/SIMD parity failure\n";return 6;}
     const std::vector<std::pair<std::string,std::string>> cases={
       {"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","e2e4"},
       {"r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1","e1g1"},
@@ -30,11 +32,11 @@ int main() {
         sb::Position after=before;
         if(!after.make_move(m.from,m.to,m.promotion,state,m.ep,m.castle)) { std::cerr<<"move application failed: "<<item.second<<"\\n"; return 3; }
         update(n,before,after,incremental);
-        Accumulator full{}; refresh(n,after,full);
+        Accumulator full{}; refresh(cold,after,full);
         if(incremental.white!=full.white||incremental.black!=full.black) {
             std::cerr<<"incremental/full refresh mismatch: "<<item.second<<"\n"; return 4;
         }
-        if(evaluate(n,after,&incremental)!=evaluate(n,after,&full)) { std::cerr<<"evaluation mismatch: "<<item.second<<"\\n"; return 5; }
+        if(evaluate(n,after,&incremental)!=evaluate(cold,after,&full)) { std::cerr<<"evaluation mismatch: "<<item.second<<"\\n"; return 5; }
     }
     std::cout<<"SBNNUE3 scalar correctness checks passed\n";
 }
