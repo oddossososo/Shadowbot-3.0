@@ -41,7 +41,7 @@ def feature_indices(board: chess.Board) -> np.ndarray:
 
 
 def target_cp(row: dict, board: chess.Board) -> float:
-    """Result-only target from a verified Shadowbot 4.0 self-play game."""
+    """Convert a result or move-memory WDL target to side-to-move centipawns."""
     result = float(row["result"])
     if not -1.0 <= result <= 1.0:
         raise ValueError("result must be in [-1, 1]")
@@ -79,8 +79,6 @@ def load_dataset(path: str, move_results_path: str | None = None):
         board = chess.Board(row["fen"])
         if not board.is_valid(): raise ValueError("Invalid FEN in self-play dataset: "+row["fen"])
         add(row, board)
-    if len(train) < 32 or len(valid) < 8:
-        raise ValueError(f"Need >=32 train and >=8 validation self-play rows; got {len(train)}/{len(valid)}")
     memory_count = 0
     if move_results_path:
         import hashlib
@@ -135,6 +133,8 @@ def load_dataset(path: str, move_results_path: str | None = None):
                 except (ValueError, TypeError, OverflowError):
                     continue
         print(f"Loaded {memory_count} published move-memory positions from {move_results_path}", flush=True)
+    if len(train) < 32 or len(valid) < 8:
+        raise ValueError(f"Need >=32 train and >=8 validation positions after memory import; got {len(train)}/{len(valid)}")
     print(f"Verified source=self-play games={len(seen_games)}", flush=True)
     def pack(rows):
         return (np.stack([x[0] for x in rows]), np.asarray([x[1] for x in rows],np.float32),
