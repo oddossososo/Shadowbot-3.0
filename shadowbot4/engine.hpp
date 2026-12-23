@@ -18,6 +18,7 @@ constexpr int INF=32000, MATE=30000, MAX_PLY=128;
 struct Limits {
     int depth=64, movetime_ms=0, wtime_ms=-1, btime_ms=-1, winc_ms=0, binc_ms=0, move_overhead_ms=50;
     bool strength_limit=false;
+    bool out_of_book=false;
     std::uint64_t node_limit=0;
     int strength_tolerance_cp=0;
 };
@@ -48,12 +49,13 @@ private:
     nnue3::Network net_{};
     std::string eval_file_;
     std::atomic<bool> stop_{false};
-    std::chrono::steady_clock::time_point deadline_{};
-    bool timed_=false;
+    std::chrono::steady_clock::time_point deadline_{},soft_deadline_{},search_start_{};
+    int normal_soft_budget_ms_=0;
+    bool timed_=false,soft_timed_=false;
     std::uint64_t nodes_=0;
     int evaluate(const sb::Position& p,const nnue3::Accumulator& acc) const;
     int search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int alpha,int beta,int ply,bool pv,const sb::Move& previous);
-    int quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int beta,int ply);
+    int quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int beta,int ply,int qply=0);
     int move_score(const sb::Position& p,const sb::Move& m,const sb::Move& ttmove,int ply,const sb::Move& previous) const;
     int see(sb::Position p,const sb::Move& m) const;
     bool should_stop();
