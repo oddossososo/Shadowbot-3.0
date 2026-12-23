@@ -54,7 +54,12 @@ bool randomized_search_legality(sb4::Engine& engine){
         sb::MoveList legal;sb::generate_legal(p,legal);
         if(legal.empty())break;
         sb4::Limits limits;limits.depth=3;
+        const std::string root_fen=p.fen();
         const auto result=engine.search(p,limits);
+        if(p.fen()!=root_fen){
+            std::cerr<<"Search mutated the caller's root position at ply "<<ply<<"\n";
+            return false;
+        }
         bool found=false;
         for(const auto& move:legal)if(move==result.best){found=true;break;}
         if(!found){
@@ -70,7 +75,7 @@ bool randomized_search_legality(sb4::Engine& engine){
             return false;
         }
     }
-    std::cout<<"48-position deterministic search-legality regression passed\n";
+    std::cout<<"48-position search-legality and root-state regression passed\n";
     return true;
 }
 
