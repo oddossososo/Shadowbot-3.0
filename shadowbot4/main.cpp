@@ -23,6 +23,7 @@ sb::Position board;
 sb4::Engine engine;
 std::thread worker;
 std::atomic<bool> searching{false};
+std::vector<std::uint64_t> game_history;
 int move_overhead_ms=50;
 bool uci_limit_strength=false;
 bool uci_out_of_book=false;
@@ -61,7 +62,9 @@ void start_position(const std::vector<std::string>& t){
  if(i<t.size()&&t[i]=="startpos"){ok=board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");++i;}
  else if(i<t.size()&&t[i]=="fen"){++i;std::string fen;while(i<t.size()&&t[i]!="moves"){if(!fen.empty())fen+=' ';fen+=t[i++];}ok=board.set_fen(fen);}
  if(!ok){std::cout<<"info string invalid position command\n";return;}
- if(i<t.size()&&t[i]=="moves"){++i;for(;i<t.size();++i){sb::Move m;if(!sb::parse_uci_move(board,t[i],m)){std::cout<<"info string illegal move "<<t[i]<<"\n";break;}sb::StateInfo st;board.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle);}}
+ game_history.clear();
+ game_history.push_back(board.key);
+ if(i<t.size()&&t[i]=="moves"){++i;for(;i<t.size();++i){sb::Move m;if(!sb::parse_uci_move(board,t[i],m)){std::cout<<"info string illegal move "<<t[i]<<"\n";break;}sb::StateInfo st;if(board.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))game_history.push_back(board.key);}}
 }
 std::vector<std::string> split(const std::string& line){std::istringstream in(line);std::vector<std::string> v;std::string s;while(in>>s)v.push_back(s);return v;}
 void go(const std::vector<std::string>& t){
@@ -73,6 +76,7 @@ void go(const std::vector<std::string>& t){
   else if(t[i]=="winc")number(l.winc_ms);else if(t[i]=="binc")number(l.binc_ms);
   else if(t[i]=="infinite")l.depth=120;
  }
+ l.repetition_keys=game_history;
  const sb::Position root=board;searching.store(true);
  worker=std::thread([root,l](){auto r=engine.search(root,l);std::cout<<"info depth "<<r.depth<<" score cp "<<r.score<<" nodes "<<r.nodes<<"\n";std::cout<<"bestmove "<<(r.best.from<0?std::string("0000"):sb::move_to_uci(r.best))<<std::endl;searching.store(false);});
 }
