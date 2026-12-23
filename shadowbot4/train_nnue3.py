@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Offline trainer for the isolated SBNNUE3 32-bucket clipped-pair network."""
 from __future__ import annotations
-import argparse, json, math
+import argparse, json, math, os
 from pathlib import Path
 import numpy as np
 import chess
+import torch
+from torch import nn
 
 INPUTS, BUCKETS, FEATURES, ACC, OUT, HEADS = 768, 32, 24576, 1536, 1536, 8
 QA, QB, SCALE = 255, 64, 400
@@ -19,6 +21,20 @@ def king_bucket(board: chess.Board, color: chess.Color) -> int:
     if color == chess.BLACK:
         rank = 7 - rank
     return rank * 4 + min(file, 7 - file)
+
+
+def mirrored_board(board: chess.Board) -> chess.Board:
+    """Horizontally mirror a position for symmetry-consistency training."""
+    mirrored = chess.Board(None)
+    for square, piece in board.piece_map().items():
+        target = chess.square(7 - chess.square_file(square), chess.square_rank(square))
+        mirrored.set_piece_at(target, piece)
+    mirrored.turn = board.turn
+    mirrored.castling_rights = 0
+    mirrored.ep_square = None
+    mirrored.halfmove_clock = board.halfmove_clock
+    mirrored.fullmove_number = board.fullmove_number
+    return mirrored
 
 
 def feature_indices(board: chess.Board) -> np.ndarray:
@@ -74,7 +90,8 @@ def load_dataset(path: str, move_results_path: str | None = None):
         weight = float(row.get("weight", 1.0))
         if not math.isfinite(weight) or weight <= 0:
             raise ValueError("training weight must be finite and positive")
-        item = (feature_indices(board), target_cp(row, board), weight, board.turn,
+        item = (feature_indices(board), feature_indices(mirrored_board(board)),
+                target_cp(row, board), weight, board.turn,
                 min(HEADS-1, max(0, (len(board.piece_map())-2)//4)))
         (valid if row.get("split") == "validation" else train).append(item)
     for raw in Path(path).read_text(encoding="utf-8").splitlines():
@@ -89,116 +106,167 @@ def load_dataset(path: str, move_results_path: str | None = None):
         raise ValueError(f"Need >=32 train and >=8 validation positions after memory import; got {len(train)}/{len(valid)}")
     print(f"Verified source=self-play games={len(seen_games)}", flush=True)
     def pack(rows):
-        return (np.stack([x[0] for x in rows]), np.asarray([x[1] for x in rows],np.float32),
+        return (np.stack([x[0] for x in rows]), np.stack([x[1] for x in rows]),
                 np.asarray([x[2] for x in rows],np.float32),
-                np.asarray([x[3] for x in rows],np.bool_),
-                np.asarray([x[4] for x in rows],np.int32))
+                np.asarray([x[3] for x in rows],np.float32),
+                np.asarray([x[4] for x in rows],np.bool_),
+                np.asarray([x[5] for x in rows],np.int32))
     return pack(train), pack(valid)
 
 
-def forward(ids, turns, buckets, fb, fw, ow, bias):
-    batch = len(ids)
-    acc = np.broadcast_to(fb, (batch,2,ACC)).copy()
-    for slot in range(PIECE_SLOTS):
-        f = ids[:,:,slot]
-        mask = f >= 0
-        if np.any(mask): acc[mask] += fw[f[mask]]
-    clipped = np.clip(acc, 0, QA)
-    rows = np.arange(batch)
-    stm_view = np.where(turns, 0, 1)
-    a = clipped[rows, stm_view]
-    b = clipped[rows, 1-stm_view]
-    pair = (a*b) / 256.0
-    pred = np.einsum("bi,bi->b", pair, ow[buckets]) * (SCALE/(QA*QB)) + bias
-    return pred, (acc, clipped, a, b, pair, stm_view)
+class SNN3Model(nn.Module):
+    def __init__(self, initial_bias=0.0):
+        super().__init__()
+        self.feature_bias = nn.Parameter(torch.full((ACC,), 12.0, dtype=torch.float32))
+        self.feature_weights = nn.Embedding(FEATURES, ACC)
+        nn.init.normal_(self.feature_weights.weight, mean=0.0, std=0.025)
+        self.output_weights = nn.Parameter(torch.empty(HEADS, OUT, dtype=torch.float32))
+        nn.init.normal_(self.output_weights, mean=0.0, std=0.02)
+        self.output_bias = nn.Parameter(torch.tensor(float(initial_bias), dtype=torch.float32))
+
+    def forward(self, ids, turns, buckets):
+        mask = ids >= 0
+        safe_ids = ids.clamp_min(0)
+        features = self.feature_weights(safe_ids) * mask.unsqueeze(-1)
+        acc = torch.clamp(self.feature_bias + features.sum(dim=2), 0, QA)
+        stm = torch.where(turns, 0, 1)
+        rows = torch.arange(ids.shape[0], device=ids.device)
+        a = acc[rows, stm]
+        b = acc[rows, 1 - stm]
+        pair = (a * b) / 256.0
+        weights = self.output_weights[buckets]
+        return (pair * weights).sum(dim=1) * (SCALE / (QA * QB)) + self.output_bias
 
 
-def train(train_data, valid_data, epochs, batch_size, seed, lr):
-    rng = np.random.default_rng(seed)
-    ids,y,sw,turns,buckets = train_data
-    vi,vy,vs,vturns,vbuckets = valid_data
-    fb = np.full(ACC, 12.0, np.float32)
-    fw = rng.normal(0,0.025,(FEATURES,ACC)).astype(np.float32)
-    ow = rng.normal(0,0.02,(HEADS,OUT)).astype(np.float32)
-    bias = np.float32(np.average(y, weights=sw))
-    # Sparse Adam state for the large feature table: only active rows are updated.
-    m_fw=np.zeros_like(fw); v_fw=np.zeros_like(fw)
-    m_fb=np.zeros_like(fb); v_fb=np.zeros_like(fb)
-    m_ow=np.zeros_like(ow); v_ow=np.zeros_like(ow)
-    m_bias=np.float32(0); v_bias=np.float32(0); step=0
-    beta1,beta2,eps=0.9,0.999,1e-8
-    best = None; best_loss = float("inf"); stale = 0
+def _to_device(data, device):
+    ids, mirror_ids, y, weights, turns, buckets = data
+    return (
+        torch.as_tensor(ids, dtype=torch.long, device=device),
+        torch.as_tensor(mirror_ids, dtype=torch.long, device=device),
+        torch.as_tensor(y, dtype=torch.float32, device=device),
+        torch.as_tensor(weights, dtype=torch.float32, device=device),
+        torch.as_tensor(turns, dtype=torch.bool, device=device),
+        torch.as_tensor(buckets, dtype=torch.long, device=device),
+    )
+
+
+def train(train_data, valid_data, epochs, batch_size, seed, resume_checkpoint=None,
+          replay_data=None, threads=0, device_name="auto", checkpoint_output=None):
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    if threads > 0:
+        torch.set_num_threads(threads)
+    if device_name == "auto":
+        device = torch.device("cuda" if torch.cuda.is_available() else
+                              "mps" if hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+                              else "cpu")
+    else:
+        device = torch.device(device_name)
+    print(f"Training device: {device}; CPU threads={torch.get_num_threads()}", flush=True)
+    ids, mirror_ids, y, sw, turns, buckets = _to_device(train_data, device)
+    vi, vmi, vy, vs, vturns, vbuckets = _to_device(valid_data, device)
+    replay = _to_device(replay_data, device) if replay_data is not None else None
+    initial_bias = float(np.average(train_data[2], weights=train_data[3]))
+    model = SNN3Model(initial_bias).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=1e-6)
+    if resume_checkpoint:
+        checkpoint_path = Path(resume_checkpoint)
+        if checkpoint_path.suffix.lower() == ".npz":
+            with np.load(checkpoint_path, allow_pickle=False) as saved:
+                model.feature_bias.data.copy_(torch.as_tensor(saved["feature_bias"], device=device))
+                model.feature_weights.weight.data.copy_(torch.as_tensor(saved["feature_weights"], device=device))
+                model.output_weights.data.copy_(torch.as_tensor(saved["output_weights"], device=device))
+                model.output_bias.data.copy_(torch.as_tensor(float(saved["output_bias"]), device=device))
+        else:
+            saved = torch.load(checkpoint_path, map_location=device, weights_only=False)
+            model.load_state_dict(saved["model"] if "model" in saved else saved)
+            if isinstance(saved, dict) and "optimizer" in saved:
+                optimizer.load_state_dict(saved["optimizer"])
+        print(f"Resumed SNN3 checkpoint: {checkpoint_path}", flush=True)
+
+    best_state = None
+    best_loss = float("inf")
+    best_optimizer = None
+    n = len(ids)
     for epoch in range(epochs):
-        order = rng.permutation(len(ids)); losses=[]
-        for start in range(0,len(order),batch_size):
-            ix=order[start:start+batch_size]
-            xb,yb,wb,tb,bb=ids[ix],y[ix],sw[ix],turns[ix],buckets[ix]
-            wb=wb/max(1e-6,float(wb.mean()))
-            pred,cache=forward(xb,tb,bb,fb,fw,ow,bias)
-            acc,clipped,a,b,pair,stm_view=cache
-            err=pred-yb; d=(2.0/np.sum(wb))*wb*err
-            losses.append(float(np.sum(wb*err*err)/np.sum(wb)))
-            grad_ow=np.zeros_like(ow)
-            for head in np.unique(bb):
-                mask=bb==head
-                grad_ow[head]=(pair[mask].T@d[mask])*(SCALE/(QA*QB))
-            grad_bias=np.sum(d)
-            gp=d[:,None]*ow[bb]*(SCALE/(QA*QB))
-            ga=gp*b/256.0; gb=gp*a/256.0
-            gacc=np.zeros((len(xb),2,ACC),np.float32)
-            rows=np.arange(len(xb))
-            gacc[rows,stm_view]=ga*((acc[rows,stm_view]>0)&(acc[rows,stm_view]<QA))
-            gacc[rows,1-stm_view]=gb*((acc[rows,1-stm_view]>0)&(acc[rows,1-stm_view]<QA))
-            gfb=gacc.sum(axis=(0,1))
-            active=xb[xb>=0]
-            unique,inverse=np.unique(active,return_inverse=True)
-            step+=1
-            if unique.size:
-                row_grad=np.zeros((len(unique),ACC),np.float32)
-                flat_grad=np.broadcast_to(gacc[:,:,None,:],(len(xb),2,PIECE_SLOTS,ACC)).reshape(-1,ACC)
-                np.add.at(row_grad,inverse,flat_grad[xb.reshape(-1)>=0])
-                m_fw[unique]=beta1*m_fw[unique]+(1-beta1)*row_grad
-                v_fw[unique]=beta2*v_fw[unique]+(1-beta2)*row_grad*row_grad
-                fw[unique]-=lr*(m_fw[unique]/(1-beta1**step))/(np.sqrt(v_fw[unique]/(1-beta2**step))+eps)
-            m_fb=beta1*m_fb+(1-beta1)*gfb
-            v_fb=beta2*v_fb+(1-beta2)*gfb*gfb
-            fb-=lr*(m_fb/(1-beta1**step))/(np.sqrt(v_fb/(1-beta2**step))+eps)
-            m_ow=beta1*m_ow+(1-beta1)*grad_ow
-            v_ow=beta2*v_ow+(1-beta2)*grad_ow*grad_ow
-            ow-=lr*(m_ow/(1-beta1**step))/(np.sqrt(v_ow/(1-beta2**step))+eps)
-            m_bias=np.float32(beta1*m_bias+(1-beta1)*grad_bias)
-            v_bias=np.float32(beta2*v_bias+(1-beta2)*grad_bias*grad_bias)
-            bias-=np.float32(lr*(m_bias/(1-beta1**step))/(math.sqrt(float(v_bias/(1-beta2**step)))+eps))
-            np.clip(fb,-32760,32760,out=fb)
-            np.clip(fw,-32760,32760,out=fw)
-            np.clip(ow,-127,127,out=ow)
-        vp,_=forward(vi,vturns,vbuckets,fb,fw,ow,bias)
-        val=float(np.average((vp-vy)**2,weights=vs))
-        print(f"epoch {epoch+1}/{epochs} train_mse_cp2={np.mean(losses):.1f} validation_mse_cp2={val:.1f}",flush=True)
-        if val<best_loss:
-            best_loss=val; best=(fb.copy(),fw.copy(),ow.copy(),float(bias)); stale=0
-        else: stale+=1
-        if stale>=5:
-            print("Early stopping: validation did not improve for 5 epochs.",flush=True); break
-    if best is None: raise RuntimeError("No valid model checkpoint was produced")
-    return best
+        model.train()
+        lr = 5e-5 + (3e-4 - 5e-5) * 0.5 * (1.0 + math.cos(math.pi * epoch / max(1, epochs - 1)))
+        for group in optimizer.param_groups:
+            group["lr"] = lr
+        order = torch.randperm(n, device=device)
+        losses = []
+        for start in range(0, n, batch_size):
+            chosen = order[start:start + batch_size]
+            new_count = len(chosen)
+            if replay is not None and len(replay[0]) and new_count >= 2:
+                new_count = max(1, round(len(chosen) * 0.70))
+                replay_count = len(chosen) - new_count
+                rid = torch.randint(0, len(replay[0]), (replay_count,), device=device)
+                batch_ids = torch.cat((ids[chosen[:new_count]], replay[0][rid]), dim=0)
+                batch_mirror = torch.cat((mirror_ids[chosen[:new_count]], replay[1][rid]), dim=0)
+                batch_y = torch.cat((y[chosen[:new_count]], replay[2][rid]), dim=0)
+                batch_w = torch.cat((sw[chosen[:new_count]], replay[3][rid]), dim=0)
+                batch_turns = torch.cat((turns[chosen[:new_count]], replay[4][rid]), dim=0)
+                batch_buckets = torch.cat((buckets[chosen[:new_count]], replay[5][rid]), dim=0)
+            else:
+                batch_ids, batch_mirror = ids[chosen], mirror_ids[chosen]
+                batch_y, batch_w = y[chosen], sw[chosen]
+                batch_turns, batch_buckets = turns[chosen], buckets[chosen]
+            batch_w = batch_w / batch_w.mean().clamp_min(1e-6)
+            optimizer.zero_grad(set_to_none=True)
+            amp_enabled = device.type in ("cuda", "mps")
+            with torch.amp.autocast(device_type=device.type, enabled=amp_enabled):
+                pred = model(batch_ids, batch_turns, batch_buckets)
+                mirrored_pred = model(batch_mirror, batch_turns, batch_buckets)
+                mse = ((pred - batch_y).square() * batch_w).mean()
+                symmetry = (pred - mirrored_pred).square().mean()
+                loss = mse + 0.02 * symmetry
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            losses.append(float(loss.detach().float().cpu()))
+        model.eval()
+        with torch.no_grad():
+            val_pred = model(vi, vturns, vbuckets)
+            val_loss = float((((val_pred - vy).square() * vs).mean()).cpu())
+        print(f"epoch {epoch + 1}/{epochs} lr={lr:.6g} train_loss={np.mean(losses):.3f} validation_mse={val_loss:.3f}", flush=True)
+        if val_loss < best_loss:
+            best_loss = val_loss
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            best_optimizer = optimizer.state_dict()
+    if best_state is None:
+        raise RuntimeError("No SNN3 checkpoint was produced")
+    model.load_state_dict(best_state)
+    if checkpoint_output:
+        Path(checkpoint_output).parent.mkdir(parents=True, exist_ok=True)
+        torch.save({"model": model.state_dict(), "optimizer": best_optimizer,
+                    "best_validation_mse": best_loss}, checkpoint_output)
+        print(f"Saved resumable PyTorch checkpoint: {checkpoint_output}", flush=True)
+    return (model.feature_bias.detach().cpu().numpy(),
+            model.feature_weights.weight.detach().cpu().numpy(),
+            model.output_weights.detach().cpu().numpy(),
+            float(model.output_bias.detach().cpu()))
+
 
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dataset",required=True,help="JSONL containing result-labelled self-play positions")
-    ap.add_argument("--move-results",default=None,help="Optional published FEN/move WDL memory JSON")
-    ap.add_argument("--output",default="training/artifacts/sbnnue3-float.npz")
-    ap.add_argument("--epochs",type=int,default=20); ap.add_argument("--batch-size",type=int,default=64)
-    ap.add_argument("--seed",type=int,default=7); ap.add_argument("--learning-rate",type=float,default=0.0005)
-    
+    ap.add_argument("--resume-checkpoint",default=None,help="Previous .pt or .npz SNN3 checkpoint")
+    ap.add_argument("--replay-dataset",default=None,help="Previous pure-self-play JSONL replay buffer (30% of batches)")
+    ap.add_argument("--checkpoint-output",default="training/artifacts/shadowbot4-sbnnue3.pt")
+    ap.add_argument("--output",default="training/artifacts/shadowbot4-sbnnue3-float.npz")
+    ap.add_argument("--epochs",type=int,default=20); ap.add_argument("--batch-size",type=int,default=32)
+    ap.add_argument("--seed",type=int,default=7); ap.add_argument("--threads",type=int,default=0)
+    ap.add_argument("--device",default="auto",choices=("auto","cpu","cuda","mps"))
     a=ap.parse_args()
-    if a.epochs<1 or a.batch_size<1: ap.error("invalid training options")
-    tr,va=load_dataset(a.dataset,a.move_results)
-    print(f"Loaded SBNNUE3 rows: train={len(tr[0])}, validation={len(va[0])}",flush=True)
-    fb,fw,ow,bias=train(tr,va,a.epochs,a.batch_size,a.seed,a.learning_rate)
+    if a.epochs<1 or a.batch_size<2: ap.error("invalid training options")
+    tr,va=load_dataset(a.dataset)
+    replay=load_dataset(a.replay_dataset)[0] if a.replay_dataset else None
+    print(f"Loaded SNN3 rows: train={len(tr[0])}, validation={len(va[0])}, replay={len(replay[0]) if replay else 0}",flush=True)
+    fb,fw,ow,bias=train(tr,va,a.epochs,a.batch_size,a.seed,a.resume_checkpoint,replay,a.threads,a.device,a.checkpoint_output)
     out=Path(a.output); out.parent.mkdir(parents=True,exist_ok=True)
     np.savez(out,feature_bias=fb,feature_weights=fw,output_weights=ow,output_bias=np.asarray(bias,np.float32))
-    print(f"Saved float checkpoint: {out}",flush=True)
+    print(f"Saved exporter-compatible float checkpoint: {out}",flush=True)
 
 if __name__=="__main__": main()
