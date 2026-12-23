@@ -402,12 +402,12 @@ def chat_command(gid, username, message, board=None, ply=0, room="player", rated
     """Respond to supported chat commands in the same Lichess chat room."""
     room = room if room in ("player", "spectator") else "player"
     command = message.strip().split()[0].lower() if message.strip() else ""
-    elo_command, elo_value = parse_elo_command(message, ply)
+    elo_command, elo_value = parse_elo_command(message, 0)
     action, policy_limit, policy_elo, policy_reply = elo_request_policy(rated, elo_command, elo_value)
     if action == "reject":
         reply = policy_reply
     elif elo_command == "help":
-        reply = "Elo commands: !elo 100-3000 (first 4 plies), !elo max (full strength, anytime)."
+        reply = "Elo commands: !elo 100-3000 anytime in Casual games, !elo max for full power."
     elif elo_command == "max":
         try:
             configure_elo_picker(False, game_id=gid)
@@ -532,7 +532,7 @@ def game(gid,botid):
      if rated:
       welcome=RATED_ELO_REPLY
      else:
-      welcome="Shadowbot is playing at maximum strength by default. Type !elo 100-3000 during the first 4 plies to lower its strength, or !elo max anytime."
+      welcome="Shadowbot is playing at maximum strength by default. In Casual games, type !elo 100-3000 anytime to lower its strength, or !elo max for full power."
      active_elo="maximum strength"
      try:
       post(f"/api/bot/game/{gid}/chat",data={"room":"player","text":welcome})
