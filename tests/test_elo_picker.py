@@ -17,7 +17,8 @@ class EloPickerTests(unittest.TestCase):
     def test_ignore_invalid_commands(self):
         self.assertEqual(parse_elo_command("!elo nope", 0), (None, None))
         self.assertEqual(parse_elo_command("!coin", 0), (None, None))
-        self.assertEqual(parse_elo_command("!elo 1200 extra", 0), (None, None))
+        self.assertEqual(parse_elo_command("!elo 1200 extra", 0), ("help", None))
+        self.assertEqual(parse_elo_command("!elo", 0), ("help", None))
 
     def test_time_control_rating_plus_50(self):
         self.assertEqual(default_elo_for_opponent({"blitzRating": 1842}, "blitz"), 1892)
