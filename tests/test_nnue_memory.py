@@ -15,10 +15,11 @@ class NNUEMemoryImportTests(unittest.TestCase):
             dataset = root / "teacher.jsonl"
             memory = root / "move-results.json"
             start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"
+            dataset_fen = start + " 0 1"
             rows = []
             for index in range(40):
                 rows.append({
-                    "fen": start,
+                    "fen": dataset_fen,
                     "consensus_cp": 0,
                     "result": 0,
                     "split": "validation" if index < 8 else "train",
