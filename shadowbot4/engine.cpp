@@ -68,6 +68,46 @@ int anti_greed_penalty(const sb::Position& p,sb::Color side){
     return penalty;
 }
 
+// Reward a genuinely passed pawn in king-and-piece endgames. This is especially
+// important when the opponent has only a king: the engine must advance the pawn
+// instead of wasting tempi with harmless king shuffles.
+int passed_pawn_race_bonus(const sb::Position& p,sb::Color side){
+    int bonus=0;
+    const int promotion_rank=side==sb::WHITE?7:0;
+    for(int sq=0;sq<64;++sq){
+        const auto pc=p.board[sq];
+        if(!pc||sb::color_of(pc)!=side||sb::type_of(pc)!=sb::PAWN)continue;
+        const int file=sb::file_of(sq),rank=sb::rank_of(sq);
+        bool passed=true,clear=true;
+        for(int q=0;q<64;++q){
+            const auto enemy=p.board[q];
+            if(!enemy||sb::color_of(enemy)==side)continue;
+            const auto type=sb::type_of(enemy);
+            if(type==sb::PAWN&&std::abs(sb::file_of(q)-file)<=1&&
+               (side==sb::WHITE?sb::rank_of(q)>rank:sb::rank_of(q)<rank))passed=false;
+        }
+        if(!passed)continue;
+        const int step=side==sb::WHITE?1:-1;
+        for(int r=rank+step;r!=promotion_rank+step;r+=step){
+            const int target=sb::make_square(file,r);
+            if(p.board[target]!=sb::EMPTY){clear=false;break;}
+        }
+        if(!clear)continue;
+        const int steps=side==sb::WHITE?7-rank:rank;
+        // A clear passed pawn becomes increasingly urgent near promotion.
+        int value=150+(6-std::min(6,steps))*55;
+        const int enemy_king=p.king_square(~side);
+        const int promo=sb::make_square(file,promotion_rank);
+        if(enemy_king>=0){
+            const int king_distance=std::max(std::abs(sb::file_of(enemy_king)-file),
+                                             std::abs(sb::rank_of(enemy_king)-promotion_rank));
+            if(king_distance<=steps)value-=100;
+        }
+        bonus+=std::max(0,value);
+    }
+    return bonus;
+}
+
 // Find a legal move that checkmates immediately, before normal search.
 bool find_mate_in_one(const sb::Position& position,sb::Move& mate_move){
     sb::Position p=position;
@@ -137,6 +177,8 @@ int Engine::evaluate(const sb::Position& p,const nnue3::Accumulator& acc)const{
         score+=back_rank_trap_penalty(p,~p.side);
         score-=anti_greed_penalty(p,p.side);
         score+=anti_greed_penalty(p,~p.side);
+        score+=passed_pawn_race_bonus(p,p.side);
+        score-=passed_pawn_race_bonus(p,~p.side);
         return score;
     }
     // Handcrafted tapered fallback remains available when EvalFile is unset.
@@ -165,7 +207,9 @@ int Engine::evaluate(const sb::Position& p,const nnue3::Accumulator& acc)const{
     // the opponent retains a queen or rook. Applied to fallback and NNUE.
     mg-=back_rank_trap_penalty(p,sb::WHITE);mg+=back_rank_trap_penalty(p,sb::BLACK);
     mg-=anti_greed_penalty(p,sb::WHITE);mg+=anti_greed_penalty(p,sb::BLACK);
-    phase=std::min(24,phase);const int score=(mg*phase+eg*(24-phase))/24;return p.side==sb::WHITE?score:-score;
+    phase=std::min(24,phase);const int score=(mg*phase+eg*(24-phase))/24
+        +passed_pawn_race_bonus(p,sb::WHITE)-passed_pawn_race_bonus(p,sb::BLACK);
+    return p.side==sb::WHITE?score:-score;
 }
 int Engine::see(sb::Position p,const sb::Move& first)const{
     if(!p.is_capture(first)&&!is_promotion(first))return 0;
