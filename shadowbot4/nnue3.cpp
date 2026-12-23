@@ -8,6 +8,9 @@
 #include <cpuid.h>
 #include <immintrin.h>
 #endif
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#endif
 
 namespace shadowbot::nnue3 {
 namespace {
@@ -76,15 +79,46 @@ std::int64_t dot_avx2(const std::int16_t* x,const std::int8_t* w,int n) {
     return total;
 }
 #endif
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+void pairwise_neon(const std::int16_t* acc,std::int16_t* out) {
+    const int16x8_t zero=vdupq_n_s16(0),cap=vdupq_n_s16(QA);
+    for(int i=0;i<PERSPECTIVE_OUTPUTS;i+=8) {
+        int16x8_t a=vminq_s16(vmaxq_s16(vld1q_s16(acc+i),zero),cap);
+        int16x8_t b=vminq_s16(vmaxq_s16(vld1q_s16(acc+i+PERSPECTIVE_OUTPUTS),zero),cap);
+        int32x4_t lo=vshrq_n_s32(vmull_s16(vget_low_s16(a),vget_low_s16(b)),8);
+        int32x4_t hi=vshrq_n_s32(vmull_s16(vget_high_s16(a),vget_high_s16(b)),8);
+        vst1q_s16(out+i,vcombine_s16(vqmovn_s32(lo),vqmovn_s32(hi)));
+    }
+}
+std::int64_t dot_neon(const std::int16_t* x,const std::int8_t* w,int n) {
+    std::int64_t total=0;
+    for(int i=0;i<n;i+=8) {
+        const int16x8_t xx=vld1q_s16(x+i);
+        const int16x8_t ww=vmovl_s8(vld1_s8(w+i));
+        const int32x4_t lo=vmull_s16(vget_low_s16(xx),vget_low_s16(ww));
+        const int32x4_t hi=vmull_s16(vget_high_s16(xx),vget_high_s16(ww));
+        alignas(16) std::int32_t lanes[8];
+        vst1q_s32(lanes,lo);vst1q_s32(lanes+4,hi);
+        for(int j=0;j<8;++j)total+=lanes[j];
+    }
+    return total;
+}
+#endif
 void pairwise(const std::int16_t* a,std::int16_t* out) {
 #if defined(__x86_64__) || defined(__i386__)
     if(has_avx2()) { pairwise_avx2(a,out); return; }
+#endif
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    pairwise_neon(a,out); return;
 #endif
     pairwise_scalar(a,out);
 }
 std::int64_t dot_output(const std::int16_t* x,const std::int8_t* w) {
 #if defined(__x86_64__) || defined(__i386__)
     if(has_avx2()) return dot_avx2(x,w,OUTPUTS);
+#endif
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    return dot_neon(x,w,OUTPUTS);
 #endif
     std::int64_t total=0;
     for(int i=0;i<OUTPUTS;++i) total+=std::int32_t(x[i])*std::int32_t(w[i]);
