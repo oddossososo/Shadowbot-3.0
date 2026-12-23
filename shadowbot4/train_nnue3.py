@@ -43,29 +43,36 @@ def feature_indices(board: chess.Board) -> np.ndarray:
 def target_cp(row: dict, board: chess.Board) -> float:
     """Result-only target from a verified Shadowbot 4.0 self-play game."""
     result = float(row["result"])
-    if result not in (-1.0, 0.0, 1.0):
-        raise ValueError("self-play result must be -1, 0, or 1")
+    if not -1.0 <= result <= 1.0:
+        raise ValueError("result must be in [-1, 1]")
     return 400.0 * result * (1 if board.turn else -1)
 
 
-def load_dataset(path: str):
+def load_dataset(path: str, move_results_path: str | None = None):
     train, valid = [], []
     seen_games = set()
     def add(row, board):
-        if row.get("source") != "shadowbot4-selfplay":
-            raise ValueError("Rejected non-self-play row: source must be shadowbot4-selfplay")
-        if "consensus_cp" in row or "teacher" in row or "teacher_cp" in row:
-            raise ValueError("Rejected teacher-labelled row; Shadowbot 4.0 training is result-only self-play")
-        game_id = row.get("game_id")
-        if not isinstance(game_id, str) or not game_id:
-            raise ValueError("Every self-play row must contain a game_id")
+        source = row.get("source")
+        if source not in ("shadowbot4-selfplay", "shadowbot4-move-memory"):
+            raise ValueError("Rejected unsupported training source")
+        if source == "shadowbot4-selfplay":
+            if "consensus_cp" in row or "teacher" in row or "teacher_cp" in row:
+                raise ValueError("Rejected teacher-labelled self-play row")
+            game_id = row.get("game_id")
+            if not isinstance(game_id, str) or not game_id:
+                raise ValueError("Every self-play row must contain a game_id")
+            if float(row["result"]) not in (-1.0, 0.0, 1.0):
+                raise ValueError("Self-play result must be -1, 0, or 1")
+            seen_games.add(game_id)
         result = float(row["result"])
-        if result not in (-1.0, 0.0, 1.0):
-            raise ValueError("result must be -1, 0, or 1")
-        item = (feature_indices(board), target_cp(row, board), 1.0, board.turn,
+        if not -1.0 <= result <= 1.0:
+            raise ValueError("result must be in [-1, 1]")
+        weight = float(row.get("weight", 1.0))
+        if not math.isfinite(weight) or weight <= 0:
+            raise ValueError("training weight must be finite and positive")
+        item = (feature_indices(board), target_cp(row, board), weight, board.turn,
                 min(HEADS-1, max(0, (len(board.piece_map())-2)//4)))
         (valid if row.get("split") == "validation" else train).append(item)
-        seen_games.add(game_id)
     for raw in Path(path).read_text(encoding="utf-8").splitlines():
         if not raw.strip(): continue
         row = json.loads(raw)
@@ -74,7 +81,61 @@ def load_dataset(path: str):
         add(row, board)
     if len(train) < 32 or len(valid) < 8:
         raise ValueError(f"Need >=32 train and >=8 validation self-play rows; got {len(train)}/{len(valid)}")
-    print(f"Verified source=shadowbot4-selfplay games={len(seen_games)}", flush=True)
+    memory_count = 0
+    if move_results_path:
+        import hashlib
+        memory = json.loads(Path(move_results_path).read_text(encoding="utf-8"))
+        if not isinstance(memory, dict):
+            raise ValueError("move-results memory must be a JSON object keyed by FEN")
+        for fen, moves in memory.items():
+            if not isinstance(moves, dict):
+                continue
+            try:
+                fields = str(fen).split()
+                if len(fields) == 4:
+                    fen_for_board = str(fen) + " 0 1"
+                elif len(fields) == 5:
+                    fen_for_board = str(fen) + " 1"
+                elif len(fields) == 6:
+                    fen_for_board = str(fen)
+                else:
+                    continue
+                before = chess.Board(fen_for_board)
+                if not before.is_valid():
+                    continue
+            except Exception:
+                continue
+            for uci, counts in moves.items():
+                if not isinstance(counts, dict):
+                    continue
+                try:
+                    move = chess.Move.from_uci(uci)
+                    if not before.is_legal(move):
+                        continue
+                    wins = max(0, int(counts.get("w", 0)))
+                    draws = max(0, int(counts.get("d", 0)))
+                    losses = max(0, int(counts.get("l", 0)))
+                    total = wins + draws + losses
+                    if total < 3:
+                        continue
+                    mover_score = (wins + 0.5 * draws) / total
+                    white_score = mover_score if before.turn == chess.WHITE else 1.0 - mover_score
+                    after = before.copy()
+                    after.push(move)
+                    digest = hashlib.sha256((str(fen) + "|" + uci).encode("utf-8")).digest()
+                    split = "validation" if int.from_bytes(digest[:8], "big") % 100 < 20 else "train"
+                    row = {
+                        "source": "shadowbot4-move-memory",
+                        "result": 2.0 * white_score - 1.0,
+                        "weight": min(4.0, max(1.0, math.sqrt(total) / 4.0)),
+                        "split": split,
+                    }
+                    add(row, after)
+                    memory_count += 1
+                except (ValueError, TypeError, OverflowError):
+                    continue
+        print(f"Loaded {memory_count} published move-memory positions from {move_results_path}", flush=True)
+    print(f"Verified source=self-play games={len(seen_games)}", flush=True)
     def pack(rows):
         return (np.stack([x[0] for x in rows]), np.asarray([x[1] for x in rows],np.float32),
                 np.asarray([x[2] for x in rows],np.float32),
@@ -173,14 +234,15 @@ def train(train_data, valid_data, epochs, batch_size, seed, lr):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset",required=True,help="JSONL containing source=shadowbot4-selfplay result-only positions")
+    ap.add_argument("--dataset",required=True,help="JSONL containing result-labelled self-play positions")
+    ap.add_argument("--move-results",default=None,help="Optional published FEN/move WDL memory JSON")
     ap.add_argument("--output",default="training/artifacts/sbnnue3-float.npz")
     ap.add_argument("--epochs",type=int,default=20); ap.add_argument("--batch-size",type=int,default=64)
     ap.add_argument("--seed",type=int,default=7); ap.add_argument("--learning-rate",type=float,default=0.0005)
     
     a=ap.parse_args()
     if a.epochs<1 or a.batch_size<1: ap.error("invalid training options")
-    tr,va=load_dataset(a.dataset)
+    tr,va=load_dataset(a.dataset,a.move_results)
     print(f"Loaded SBNNUE3 rows: train={len(tr[0])}, validation={len(va[0])}",flush=True)
     fb,fw,ow,bias=train(tr,va,a.epochs,a.batch_size,a.seed,a.learning_rate)
     out=Path(a.output); out.parent.mkdir(parents=True,exist_ok=True)
