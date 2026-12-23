@@ -4,8 +4,11 @@ import json,logging,math,os,shutil,subprocess,threading,time,zipfile
 from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
 from tablebase import get_online_tablebase_move
+from elo_picker import parse_elo_command, default_elo_for_opponent
+from fair_play import RATED_ELO_REPLY, elo_settings_for_game, elo_request_policy
 # UPDATED: expose confidence-aware FEN book lookup without changing bot interfaces.
 from learning import record_game, has_position_data as learning_has_position, suggest_move as learning_suggest_move
+from game_insights import adaptive_time_limit_ms, record_game_insights, opening_key, detect_tactical_drops
 # UPDATED: Reuse self-play's exact evaluation-drop gate for live-game learning.
 from selfplay import selfplay_scheduler, _move_is_quality
 API="https://lichess.org"
@@ -27,7 +30,9 @@ def nnue_network_path():
  candidates=[]
  override=os.environ.get("SHADOWBOT_NNUE_PATH","").strip()
  if override:candidates.append(Path(override))
- candidates.extend((Path("training/artifacts/shadowbot-sbnnue2.nnue"),Path("shadowbot.nnue")))
+ candidates.extend((Path("training/artifacts/shadowbot4-sbnnue3.nnue"),
+                    Path("training/artifacts/shadowbot4-sbnnue3-candidate.nnue"),
+                    Path("training/artifacts/shadowbot-sbnnue2.nnue"),Path("shadowbot.nnue")))
  return next((path for path in candidates if path.is_file()),None)
 
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson"})
@@ -123,17 +128,21 @@ def stockfish_hash_mb():
 
 SHADOWBOT_PROCESS=None
 SHADOWBOT_LOCK=threading.Lock()
+GAME_ELO={}
+GAME_RATED={}
+CURRENT_ENGINE_ELO=(False,3000)
 MOVE_OVERHEAD_MS=max(150,min(300,int(os.environ.get("STOCKFISH_MOVE_OVERHEAD_MS","200"))))
 THREADS_OVERRIDE=os.environ.get("STOCKFISH_THREADS","").strip()
 HASH_OVERRIDE=os.environ.get("STOCKFISH_HASH_MB","").strip()
 EVALFILE=os.environ.get("STOCKFISH_EVALFILE","").strip()
 
 def _stop_shadowbot():
- global SHADOWBOT_PROCESS
+ global SHADOWBOT_PROCESS, CURRENT_ENGINE_ELO
  if SHADOWBOT_PROCESS is not None:
   try:SHADOWBOT_PROCESS.quit()
   except Exception:pass
   SHADOWBOT_PROCESS=None
+  CURRENT_ENGINE_ELO=None
 
 def _fallback_move(board):
  values={chess.PAWN:100,chess.KNIGHT:320,chess.BISHOP:335,
@@ -154,31 +163,58 @@ def _fallback_move(board):
 
 def _start_shadowbot_engine():
  global SHADOWBOT_PROCESS
- exe=shutil.which(ENGINE)
- if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
- if exe is None:raise RuntimeError("Shadowbot C++ executable missing: "+ENGINE)
+ candidates=[]
+ explicit=os.environ.get("SHADOWBOT_ENGINE_PATH","").strip()
+ if explicit:candidates.append(explicit)
+ candidates.extend(("build-shadowbot4/shadowbot4",ENGINE,"build/shadowbot"))
+ exe=None
+ for candidate in dict.fromkeys(candidates):
+  resolved=shutil.which(candidate)
+  if resolved is None and Path(candidate).is_file():
+   resolved=str(Path(candidate).resolve())
+  if resolved:
+   exe=resolved
+   break
+ if exe is None:raise RuntimeError("Shadowbot C++ executable missing; checked: "+", ".join(candidates))
  SHADOWBOT_PROCESS=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
  # UPDATED: Size Hash from the container-safe RAM budget instead of a fixed 1024 MB ceiling.
  hash_budget_mb=stockfish_hash_mb()
  hash_mb=max(16,min(hash_budget_mb,int(HASH_OVERRIDE))) if HASH_OVERRIDE else hash_budget_mb
  # UPDATED: Use an explicit override when set; otherwise use the container-aware physical-core estimate.
- threads=max(1,min(64,int(THREADS_OVERRIDE))) if THREADS_OVERRIDE else min(64,physical_core_count())
+ threads=1  # Shadowbot 4.0 deliberately advertises a single search thread.
  options={"Hash":hash_mb,"Threads":threads,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
           "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":7,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True,
-          "BookDepth":BOOK_DEPTH}
+          "BookDepth":BOOK_DEPTH,"UCI_LimitStrength":False,"UCI_Elo":3000}
  eval_weights_path=os.environ.get("SHADOWBOT_EVAL_WEIGHTS_PATH","eval-weights.json")
  if Path(eval_weights_path).is_file():
   options["EvalWeightsFile"]=str(Path(eval_weights_path).resolve())
  # Load the network produced by overnight training automatically when present.
  nnue_path=nnue_network_path()
  if nnue_path is not None:
-  options["NNUEFile"]=str(nnue_path.resolve())
+  options["EvalFile"]=str(nnue_path.resolve())
  supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
  configured={supported[k.lower()]:v for k,v in options.items() if k.lower() in supported}
  if configured:SHADOWBOT_PROCESS.configure(configured)
  LOG.info("Shadowbot C++ engine ready: Hash=%d MB, Threads=%d, Move Overhead=%d ms, book=%s, Syzygy=%s, NNUE=%s",
           hash_mb,threads,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH,
           str(nnue_path) if nnue_path is not None else "not found (handcrafted fallback)")
+
+def configure_elo_picker(limit_strength, elo=3000, game_id=None):
+ """Apply Elo settings to the live UCI engine without changing standalone defaults."""
+ global SHADOWBOT_PROCESS, CURRENT_ENGINE_ELO
+ normalized=(bool(limit_strength),max(100,min(3000,int(elo))))
+ if game_id is not None:
+  GAME_ELO[game_id]=normalized
+ with SHADOWBOT_LOCK:
+  if SHADOWBOT_PROCESS is None:
+   _start_shadowbot_engine()
+  supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
+  settings={"UCI_LimitStrength":normalized[0],"UCI_Elo":normalized[1]}
+  configured={supported[k.lower()]:v for k,v in settings.items() if k.lower() in supported}
+  if len(configured)!=2:
+   raise RuntimeError("Shadowbot engine does not advertise both Elo picker UCI options")
+  SHADOWBOT_PROCESS.configure(configured)
+  CURRENT_ENGINE_ELO=normalized
 
 def run_shadowbot(board,state):
  global SHADOWBOT_PROCESS
@@ -188,13 +224,27 @@ def run_shadowbot(board,state):
  # normal engine move, capped below the remaining clock to avoid flagging.
  # The C++ engine subtracts its configured move overhead before searching.
  remaining_seconds=max(0.0,(wtime if board.turn==chess.WHITE else btime)/1000.0)
- search_seconds=min(3.0,max(0.05,remaining_seconds-0.20))
+ search_ms=adaptive_time_limit_ms(board,state,MOVE_OVERHEAD_MS)
+ search_seconds=min(search_ms/1000.0,max(0.05,remaining_seconds-0.20))
  limit=chess.engine.Limit(time=search_seconds)
  with SHADOWBOT_LOCK:
   for attempt in range(2):
    try:
     if SHADOWBOT_PROCESS is None:
      _start_shadowbot_engine()
+    # This entry point is reached only after the opening/tablebase policy
+    # declines to supply a move, so mark the search as out-of-book.
+    if "outofbook" in {name.lower() for name in SHADOWBOT_PROCESS.options}:
+     SHADOWBOT_PROCESS.configure({"OutOfBook":True})
+    desired=(bool(state.get("_elo_limit",False)),max(100,min(3000,int(state.get("_elo_value",3000)))))
+    global CURRENT_ENGINE_ELO
+    if desired!=CURRENT_ENGINE_ELO:
+     supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
+     SHADOWBOT_PROCESS.configure({
+      supported["uci_limitstrength"]:desired[0],
+      supported["uci_elo"]:desired[1]
+     })
+     CURRENT_ENGINE_ELO=desired
     result=SHADOWBOT_PROCESS.play(board,limit)
     if result.move is None:raise RuntimeError("Shadowbot returned no move")
     if result.move not in board.legal_moves:raise RuntimeError("Shadowbot returned illegal move "+result.move.uci())
@@ -218,6 +268,8 @@ def _experience_move_is_safe(board, move, remaining_ms=None):
   if SHADOWBOT_PROCESS is None:
    return False
   try:
+   if "outofbook" in {name.lower() for name in SHADOWBOT_PROCESS.options}:
+    SHADOWBOT_PROCESS.configure({"OutOfBook":False})
    before_info = SHADOWBOT_PROCESS.analyse(board, chess.engine.Limit(depth=depth))
    after_board = board.copy()
    after_board.push(move)
@@ -245,6 +297,8 @@ def choose(b,state):
  if not legal:return None
  if b.is_checkmate() or b.is_stalemate() or b.is_insufficient_material():
   return None
+ if state.get("_elo_limit"):
+  return run_shadowbot(b,state)
 
  # 1. Try the online tablebase first only when the moving side has safe clock
  # headroom. The endpoint may not support eight pieces; failures are harmless.
@@ -344,13 +398,40 @@ FUN_COMPLIMENTS = [
 
 EVAL_OVERRIDE_OWNER = "imgoodatchesslilbro"
 
-def chat_command(gid, username, message, board=None):
-    """Respond to supported chat commands; evaluation override is owner-only."""
+def chat_command(gid, username, message, board=None, ply=0, room="player", rated=False):
+    """Respond to supported chat commands in the same Lichess chat room."""
+    room = room if room in ("player", "spectator") else "player"
     command = message.strip().split()[0].lower() if message.strip() else ""
-    if not command.startswith("/") and command not in ("!coin", "!eval", "!evaloverride"):
+    elo_command, elo_value = parse_elo_command(message, 0)
+    action, policy_limit, policy_elo, policy_reply = elo_request_policy(rated, elo_command, elo_value)
+    if action == "reject":
+        reply = policy_reply
+    elif elo_command == "help":
+        reply = "Elo commands: !elo 100-3000 anytime in Casual games, !elo max for full power."
+    elif elo_command == "max":
+        try:
+            configure_elo_picker(False, game_id=gid)
+            reply = "Shadowbot unleashed at full power!"
+        except Exception:
+            LOG.exception("Could not enable full-strength mode")
+            reply = "I couldn't change strength right now."
+    elif elo_command == "number":
+        try:
+            configure_elo_picker(True, elo_value, game_id=gid)
+            reply = f"Shadowbot set to {elo_value} Elo! Type !elo max for full power."
+        except Exception:
+            LOG.exception("Could not apply requested Elo")
+            reply = "I couldn't change strength right now."
+    elif elo_command == "expired":
+        reply = "You can choose a custom Elo only during the first 4 plies. Type !elo max for full power."
+    elif not command.startswith("/") and command not in ("!coin", "!eval", "!evaloverride"):
         return
+    else:
+        reply = None
     # Public evaluation requests never reveal engine information.
-    if command == "!eval":
+    if elo_command in ("help", "max", "number", "expired"):
+        pass
+    elif command == "!eval":
         reply = "I don't share that with my opponent. 😉"
     elif command == "!evaloverride":
         if username.casefold() != EVAL_OVERRIDE_OWNER.casefold():
@@ -378,7 +459,7 @@ def chat_command(gid, username, message, board=None):
     # UPDATED: Support the requested plain-text coin command as well as slash commands.
     elif command == "!coin":
         reply = random.choice(("🪙 Heads!", "🪙 Tails!"))
-    else:
+    elif elo_command is None:
         reply = None
     replies = {
         "/shadow": f"I'm Shadowbot 3.0 — an independent C++ chess engine. Ready to play, {username}!",
@@ -401,7 +482,7 @@ def chat_command(gid, username, message, board=None):
         reply = replies.get(command)
     if reply:
         try:
-            post(f"/api/bot/game/{gid}/chat", data={"room": "player", "text": reply})
+            post(f"/api/bot/game/{gid}/chat", data={"room": room, "text": reply})
             LOG.info("Chat command %s answered for %s in game %s", command, username, gid)
         except Exception:
             LOG.exception("Could not send chat command reply: game=%s command=%s", gid, command)
@@ -418,15 +499,16 @@ def game(gid,botid):
    r.raise_for_status()
    LOG.info("Game stream connected: game=%s HTTP=%s content-type=%s",
             gid,r.status_code,r.headers.get("Content-Type","unknown"))
-   fen="startpos";color=None;last=-1;training_positions=[];hello_sent=False;current_board=chess.Board()
+   fen="startpos";color=None;last=-1;training_positions=[];hello_sent=False;current_board=chess.Board();opponent_name="unknown";speed="unknown";opponent_moves=[];audit_positions=[];last_opponent_ply=-1
    for e in iter_json_events(r,f"game {gid}"):
     event_type=e.get("type")
     if event_type=="chatLine":
-     chat=(e.get("room") or "")
+     chat=(e.get("room") or "player").lower()
      username=(e.get("username") or "").strip()
      message=(e.get("text") or "")
      if username and username.casefold()!=botid.casefold() and chat in ("player","spectator"):
-      chat_command(gid,username,message,current_board)
+      LOG.info("Received Lichess chat line: game=%s room=%s user=%s text=%r ply=%d", gid,chat,username,message,len(current_board.move_stack))
+      chat_command(gid,username,message,current_board,len(current_board.move_stack),room=chat,rated=GAME_RATED.get(gid,False))
      continue
     if event_type=="gameFull":
      fen=e.get("initialFen","startpos")
@@ -437,9 +519,28 @@ def game(gid,botid):
      else:
       raise RuntimeError(f"Bot account {botid} is not a player in game {gid}")
      st=e.get("state") or {}
-     LOG.info("Game ready: game=%s bot_color=%s opponent=%s",
-              gid,"white" if color==chess.WHITE else "black",
-              (e.get("black") or {}).get("name") if color==chess.WHITE else (e.get("white") or {}).get("name"))
+     rated=bool(e.get("rated",False))
+     GAME_RATED[gid]=rated
+     opponent=(e.get("black") or {}) if color==chess.WHITE else (e.get("white") or {})
+     opponent_name=opponent.get("name") or opponent.get("id") or "opponent"
+     is_bot=(opponent.get("title") or "").upper()=="BOT"
+     speed=e.get("speed") or e.get("perf") or "blitz"
+     # Maximum playing strength is the default for every opponent.
+     # Lower Elo is an explicit opt-in through the in-game !elo command.
+     initial_limit,initial_elo=elo_settings_for_game(rated)
+     configure_elo_picker(initial_limit,initial_elo,game_id=gid)
+     if rated:
+      welcome=RATED_ELO_REPLY
+     else:
+      welcome="Shadowbot is playing at maximum strength by default. In Casual games, type !elo 100-3000 anytime to lower its strength, or !elo max for full power."
+     active_elo="maximum strength"
+     try:
+      post(f"/api/bot/game/{gid}/chat",data={"room":"player","text":welcome})
+      hello_sent=True
+     except Exception:
+      LOG.exception("Could not send Elo picker welcome: game=%s",gid)
+     LOG.info("Game ready: game=%s bot_color=%s opponent=%s elo=%s",
+              gid,"white" if color==chess.WHITE else "black",opponent_name,active_elo)
     elif event_type=="gameState":
      st=e
     else:
@@ -453,6 +554,16 @@ def game(gid,botid):
      if result is not None:
       try:record_game(training_positions,result)
       except Exception:LOG.exception("Could not save completed-game learning data")
+      try:
+       final_board=parse(fen,st.get("moves",""))
+       tactical=[]
+       with SHADOWBOT_LOCK:
+        if SHADOWBOT_PROCESS is not None:
+         tactical=detect_tactical_drops(SHADOWBOT_PROCESS,audit_positions,color,depth=4,threshold_cp=180)
+       record_game_insights(opponent_name,result,speed,opening_key(final_board),opponent_moves,
+                            len(final_board.move_stack),tactical)
+      except Exception:
+       LOG.exception("Could not save post-game analysis and opponent profile")
      else:
       LOG.info("Not training from game without a decisive/draw result: %s",st.get("status"))
      break
@@ -462,6 +573,17 @@ def game(gid,botid):
      continue
     b=parse(fen,moves)
     current_board=b.copy()
+    if b.turn != color and b.move_stack and n != last_opponent_ply:
+     prior=b.copy(); reply_move=prior.pop()
+     opponent_moves.append({"capture":prior.is_capture(reply_move),"check":prior.gives_check(reply_move),
+                            "castle":prior.is_castling(reply_move)})
+     last_opponent_ply=n
+    elo_limit,elo_value=GAME_ELO.get(gid,(False,3000))
+    if GAME_RATED.get(gid,False):
+     elo_limit,elo_value=False,3000
+     GAME_ELO[gid]=(False,3000)
+    st["_elo_limit"]=elo_limit
+    st["_elo_value"]=elo_value
     last=n
     if b.turn!=color:
      continue
@@ -492,6 +614,8 @@ def game(gid,botid):
      # UPDATED: Submit the move immediately. Live-game learning must never run
      # extra engine searches before the opponent receives Shadowbot's move.
      post(f"/api/bot/game/{gid}/move/{m.uci()}")
+     after_board=b.copy();after_board.push(m)
+     audit_positions.append((n+1,b.copy(),m.uci(),after_board))
      LOG.info("Move submitted: game=%s move=%s",gid,m.uci())
      source = getattr(_MOVE_CHOICE, "source", "search")
      if source in ("search", "tablebase", "experience"):
@@ -516,6 +640,8 @@ def game(gid,botid):
  except Exception:
   LOG.exception("Game worker stopped: game=%s",gid)
  finally:
+  GAME_ELO.pop(gid,None)
+  GAME_RATED.pop(gid,None)
   with LOCK:ACTIVE.discard(gid)
 # UPDATED: Training ladder. Move to the next opponent only when the current
 # opponent explicitly declines; accepted games are handled by the normal game

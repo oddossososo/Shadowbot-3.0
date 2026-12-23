@@ -95,3 +95,6 @@ if(EMSCRIPTEN)
 else()
     target_compile_definitions(shadowbot PRIVATE SHADOWBOT_DEFAULT_BOOK_PATH="${SHADOWBOT_BOOK_PATH}")
 endif()
+
+# Standalone, dependency-free Shadowbot 4 target.
+add_subdirectory(shadowbot4)
