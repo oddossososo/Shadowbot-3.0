@@ -16,7 +16,7 @@ Supported commands include `uci`, `isready`, `ucinewgame`, `position`, `go`, `st
 
 ## Neural network
 
-No trained SBNNUE3 network is currently bundled. Until a validated self-play model is produced and embedded, the engine uses its handcrafted evaluation unless an external compatible network is loaded with `EvalFile`.
+No trained SBNNUE3 network is currently bundled. The SBNNUE3 training workflow exports an engine-loadable candidate as `shadowbot4-sbnnue3-candidate.nnue` and verifies it by loading it through UCI. To use that artifact, place it at `training/artifacts/shadowbot4-sbnnue3-candidate.nnue` or set `SHADOWBOT_NNUE_PATH` to its location; the Lichess bot passes it to the engine through the supported `EvalFile` option. Without a network file, the engine uses its handcrafted evaluation.
 
 ## Validation status
 
