@@ -37,7 +37,9 @@ int main(){
     sb::StateInfo mate_state;
     p.make_move(mate.from,mate.to,mate.promotion,mate_state,mate.ep,mate.castle);
     sb::MoveList replies;sb::generate_legal(p,replies);
+    const bool mate=p.in_check(p.side)&&replies.empty();
     std::cout<<"After ...Qxh1 Qd8: check="<<p.in_check(p.side)<<" legal replies="<<replies.size()<<"\\n";
     for(const auto& m:replies)std::cout<<"reply "<<sb::move_to_uci(m)<<"\\n";
+    if(!mate){std::cerr<<"Supplied Qd8# sequence is not checkmate in this position\\n";return 1;}
     return 0;
 }
