@@ -61,6 +61,7 @@ bool back_rank_mate_pressure(const sb::Position& p){
     return false;
 }
 }
+bool opponent_has_mate_in_1(sb::Position position){return has_mate_in_one(position);}
 Engine::Engine(){resize_hash(64);new_game();}
 bool Engine::resize_hash(int mb){
     mb=std::clamp(mb,1,2048);
