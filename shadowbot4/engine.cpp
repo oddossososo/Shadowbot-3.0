@@ -6,7 +6,6 @@
 namespace sb4 {
 namespace {
 constexpr int VALUE[6]={100,320,335,500,950,20000};
-int clamp_score(int x){return std::clamp(x,-29000,29000);}
 bool is_promotion(const sb::Move& m){return m.promotion!=sb::NO_PIECE;}
 int victim_value(const sb::Position& p,const sb::Move& m){
     if(m.ep)return VALUE[sb::PAWN];
@@ -50,6 +49,7 @@ int Engine::evaluate(const sb::Position& p,const nnue3::Accumulator& acc)const{
         case sb::ROOK:m+=(rr==6?18:0);e+=rr*4;phase+=2;break;
         case sb::QUEEN:m+=cb*2;e+=cb*3;phase+=4;break;
         case sb::KING:m-=cb*7+rr*2;e+=cb*10;break;
+        case sb::NO_PIECE:break;
         }
         mg+=sign*m;eg+=sign*e;
     }
@@ -106,7 +106,8 @@ int Engine::move_score(const sb::Position& p,const sb::Move& m,const sb::Move& t
     return score;
 }
 int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int beta,int ply){
-    if(should_stop())return evaluate(p,acc);++nodes_;
+    if(should_stop()) return evaluate(p,acc);
+    ++nodes_;
     if(p.halfmove>=100||p.isInsufficientMaterial())return 0;
     const bool check=p.in_check(p.side);const int stand=check?-INF:evaluate(p,acc);
     if(!check){if(stand>=beta)return beta;if(stand>alpha)alpha=stand;}
@@ -129,13 +130,15 @@ int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int bet
         const int score=-quiescence(p,child_acc,-beta,-alpha,ply+1);
         p.unmake_move(st);
         if(stop_.load())return alpha;
-        if(score>=beta)return beta;if(score>alpha)alpha=score;
+        if(score>=beta) return beta;
+        if(score>alpha) alpha=score;
     }
     if(check&&moves.empty())return -MATE+ply;
     return alpha;
 }
 int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int alpha,int beta,int ply,bool pv,const sb::Move& previous){
-    if(should_stop())return evaluate(p,acc);++nodes_;
+    if(should_stop()) return evaluate(p,acc);
+    ++nodes_;
     if(p.halfmove>=100||p.isInsufficientMaterial())return 0;
     if(ply>=MAX_PLY-1)return evaluate(p,acc);
     const bool check=p.in_check(p.side);if(check&&depth>0)++depth;
