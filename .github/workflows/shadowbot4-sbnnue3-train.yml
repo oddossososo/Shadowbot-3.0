@@ -44,8 +44,8 @@ jobs:
           cmake --build build-shadowbot4 --config Release --parallel 2
       - name: Generate result-labelled self-play dataset
         env:
-          GAMES: ${{ inputs.games || '50' }}
-          DEPTH: ${{ inputs.depth || '2' }}
+          GAMES: ${{ inputs.games || '100' }}
+          DEPTH: ${{ inputs.depth || '3' }}
         run: |
           set -euo pipefail
           [[ "$GAMES" =~ ^[0-9]+$ ]] && (( GAMES >= 10 && GAMES <= 500 ))
@@ -66,7 +66,7 @@ jobs:
           fi
       - name: Train SBNNUE3 from self-play and move memory
         env:
-          EPOCHS: ${{ inputs.epochs || '10' }}
+          EPOCHS: ${{ inputs.epochs || '20' }}
         run: |
           set -euo pipefail
           [[ "$EPOCHS" =~ ^[0-9]+$ ]] && (( EPOCHS >= 1 && EPOCHS <= 50 ))
