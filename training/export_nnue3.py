@@ -31,7 +31,7 @@ def export(source: str, destination: str) -> int:
     qfb=np.clip(np.rint(fb),-32768,32767).astype("<i2")
     qfw=np.clip(np.rint(fw),-32768,32767).astype("<i2")
     qow=np.clip(np.rint(ow),-128,127).astype("i1")
-    qbias=int(np.clip(np.rint(bias*SCALE),-2147483648,2147483647))
+    qbias=int(np.clip(np.rint(bias),-2147483648,2147483647))
     header=struct.pack("<IIIIIhhi",MAGIC,VERSION,INPUTS,ACC,BUCKETS,QA,QB,SCALE)
     out=Path(destination); out.parent.mkdir(parents=True,exist_ok=True)
     fd,tmp=tempfile.mkstemp(prefix=out.name+".",suffix=".tmp",dir=out.parent)
