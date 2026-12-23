@@ -44,7 +44,7 @@ jobs:
           grep -q 'option name UCI_Elo type spin default 1500 min 400 max 3000' <<< "$opts"
           grep -q 'Hash set to 16 MB' <<< "$opts"
           grep -q 'Move Overhead set to 25 ms' <<< "$opts"
-          limited="$(printf 'uci\\nsetoption name UCI_LimitStrength value true\\nsetoption name UCI_Elo value 400\\nisready\\nquit\\n' | ./build-shadowbot4/shadowbot4)"
+          limited="$(printf 'uci\nsetoption name UCI_LimitStrength value true\nsetoption name UCI_Elo value 400\nisready\nquit\n' | ./build-shadowbot4/shadowbot4)"
           echo "$limited"
           grep -q 'UCI_LimitStrength true' <<< "$limited"
           grep -q 'UCI_Elo set to 400' <<< "$limited"
