@@ -177,6 +177,23 @@ def train(train_data, valid_data, epochs, batch_size, seed, resume_checkpoint=No
                 model.feature_weights.weight.data.copy_(torch.as_tensor(saved["feature_weights"], device=device))
                 model.output_weights.data.copy_(torch.as_tensor(saved["output_weights"], device=device))
                 model.output_bias.data.copy_(torch.as_tensor(float(saved["output_bias"]), device=device))
+        elif checkpoint_path.suffix.lower() == ".nnue":
+            import struct
+            raw = checkpoint_path.read_bytes()
+            header = struct.unpack_from("<IIIIIhhi", raw, 0)
+            if header != (0x334E4E53, 1, INPUTS, ACC, BUCKETS, QA, QB, SCALE):
+                raise ValueError("resume SNN3 binary header mismatch")
+            offset = 28
+            fb = np.frombuffer(raw, dtype="<i2", count=ACC, offset=offset).astype(np.float32); offset += ACC * 2
+            fw = np.frombuffer(raw, dtype="<i2", count=FEATURES * ACC, offset=offset).reshape(FEATURES, ACC).astype(np.float32); offset += FEATURES * ACC * 2
+            ow = np.frombuffer(raw, dtype="i1", count=HEADS * OUT, offset=offset).reshape(HEADS, OUT).astype(np.float32); offset += HEADS * OUT
+            bias = struct.unpack_from("<i", raw, offset)[0]; offset += 4
+            if offset != len(raw):
+                raise ValueError("resume SNN3 binary has trailing or truncated data")
+            model.feature_bias.data.copy_(torch.as_tensor(fb, device=device))
+            model.feature_weights.weight.data.copy_(torch.as_tensor(fw, device=device))
+            model.output_weights.data.copy_(torch.as_tensor(ow, device=device))
+            model.output_bias.data.copy_(torch.as_tensor(float(bias), device=device))
         else:
             saved = torch.load(checkpoint_path, map_location=device, weights_only=False)
             model.load_state_dict(saved["model"] if "model" in saved else saved)
