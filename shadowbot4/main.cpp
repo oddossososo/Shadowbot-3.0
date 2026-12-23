@@ -29,13 +29,13 @@ bool uci_out_of_book=false;
 int uci_elo=3000;
 void apply_strength(sb4::Limits& l){
  if(!uci_limit_strength)return;
- const int elo=std::clamp(uci_elo,400,3000);
+ const int elo=std::clamp(uci_elo,100,3000);
  const double exponent=double(std::min(elo,2600)-400)/2200.0;
  l.strength_limit=true;
- l.node_limit=static_cast<std::uint64_t>(std::max(20.0,20.0*std::pow(25000.0,exponent)));
+ l.node_limit=static_cast<std::uint64_t>(elo<=400 ? (2.0 + 18.0*double(elo-100)/300.0) : std::max(20.0,20.0*std::pow(25000.0,exponent)));
  if(elo>2600)l.node_limit=static_cast<std::uint64_t>(std::min(2500000.0,500000.0*std::pow(5.0,double(elo-2600)/400.0)));
  const double remaining=std::max(0.0,double(2600-elo)/2200.0);
- l.strength_tolerance_cp=static_cast<int>(std::round(300.0*std::pow(remaining,1.25)));
+ l.strength_tolerance_cp=elo<=400 ? 550 : static_cast<int>(std::round(300.0*std::pow(remaining,1.25)));
 }
 std::filesystem::path executable_directory(){
 #ifdef _WIN32
@@ -92,7 +92,7 @@ int main(){
  while(std::getline(std::cin,line)){
   const auto t=split(line);if(t.empty())continue;
   if(t[0]=="uci"){
-   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name OutOfBook type check default false\noption name EvalFile type string default\noption name UCI_LimitStrength type check default false\noption name UCI_Elo type spin default 3000 min 400 max 3000\nuciok"<<std::endl;
+   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name OutOfBook type check default false\noption name EvalFile type string default\noption name UCI_LimitStrength type check default false\noption name UCI_Elo type spin default 3000 min 100 max 3000\nuciok"<<std::endl;
   }
   else if(t[0]=="setoption"){
    const auto name_pos=line.find("name ");
@@ -113,7 +113,7 @@ int main(){
      } else if(name=="UCI_LimitStrength"){
       uci_limit_strength=(value=="true"||value=="1");std::cout<<"info string UCI_LimitStrength "<<(uci_limit_strength?"true":"false")<<std::endl;
      } else if(name=="UCI_Elo"){
-      uci_elo=std::clamp(std::stoi(value),400,3000);std::cout<<"info string UCI_Elo set to "<<uci_elo<<std::endl;
+      uci_elo=std::clamp(std::stoi(value),100,3000);std::cout<<"info string UCI_Elo set to "<<uci_elo<<std::endl;
      } else if(name=="EvalFile"){
       engine.stop();join_worker();const std::string resolved=resolve_eval_path(value);
       if(engine.set_eval_file(value.empty()?std::string{}:resolved))
