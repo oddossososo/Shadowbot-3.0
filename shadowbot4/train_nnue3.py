@@ -5,8 +5,12 @@ import argparse, json, math, os
 from pathlib import Path
 import numpy as np
 import chess
-import torch
-from torch import nn
+try:
+    import torch
+    from torch import nn
+except ImportError:
+    torch = None
+    nn = None
 
 INPUTS, BUCKETS, FEATURES, ACC, OUT, HEADS = 768, 32, 24576, 1536, 1536, 8
 QA, QB, SCALE = 255, 64, 400
@@ -114,28 +118,34 @@ def load_dataset(path: str, move_results_path: str | None = None):
     return pack(train), pack(valid)
 
 
-class SNN3Model(nn.Module):
-    def __init__(self, initial_bias=0.0):
-        super().__init__()
-        self.feature_bias = nn.Parameter(torch.full((ACC,), 12.0, dtype=torch.float32))
-        self.feature_weights = nn.Embedding(FEATURES, ACC)
-        nn.init.normal_(self.feature_weights.weight, mean=0.0, std=0.025)
-        self.output_weights = nn.Parameter(torch.empty(HEADS, OUT, dtype=torch.float32))
-        nn.init.normal_(self.output_weights, mean=0.0, std=0.02)
-        self.output_bias = nn.Parameter(torch.tensor(float(initial_bias), dtype=torch.float32))
-
-    def forward(self, ids, turns, buckets):
-        mask = ids >= 0
-        safe_ids = ids.clamp_min(0)
-        features = self.feature_weights(safe_ids) * mask.unsqueeze(-1)
-        acc = torch.clamp(self.feature_bias + features.sum(dim=2), 0, QA)
-        stm = torch.where(turns, 0, 1)
-        rows = torch.arange(ids.shape[0], device=ids.device)
-        a = acc[rows, stm]
-        b = acc[rows, 1 - stm]
-        pair = (a * b) / 256.0
-        weights = self.output_weights[buckets]
-        return (pair * weights).sum(dim=1) * (SCALE / (QA * QB)) + self.output_bias
+if nn is not None:
+    class SNN3Model(nn.Module):
+        def __init__(self, initial_bias=0.0):
+            super().__init__()
+            self.feature_bias = nn.Parameter(torch.full((ACC,), 12.0, dtype=torch.float32))
+            self.feature_weights = nn.Embedding(FEATURES, ACC)
+            nn.init.normal_(self.feature_weights.weight, mean=0.0, std=0.025)
+            self.output_weights = nn.Parameter(torch.empty(HEADS, OUT, dtype=torch.float32))
+            nn.init.normal_(self.output_weights, mean=0.0, std=0.02)
+            self.output_bias = nn.Parameter(torch.tensor(float(initial_bias), dtype=torch.float32))
+    
+        def forward(self, ids, turns, buckets):
+            mask = ids >= 0
+            safe_ids = ids.clamp_min(0)
+            features = self.feature_weights(safe_ids) * mask.unsqueeze(-1)
+            acc = torch.clamp(self.feature_bias + features.sum(dim=2), 0, QA)
+            stm = torch.where(turns, 0, 1)
+            rows = torch.arange(ids.shape[0], device=ids.device)
+            a = acc[rows, stm]
+            b = acc[rows, 1 - stm]
+            pair = (a * b) / 256.0
+            weights = self.output_weights[buckets]
+            return (pair * weights).sum(dim=1) * (SCALE / (QA * QB)) + self.output_bias
+    
+else:
+    class SNN3Model:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("PyTorch is required for SNN3 training; install torch")
 
 
 def _to_device(data, device):
@@ -152,6 +162,8 @@ def _to_device(data, device):
 
 def train(train_data, valid_data, epochs, batch_size, seed, resume_checkpoint=None,
           replay_data=None, threads=0, device_name="auto", checkpoint_output=None):
+    if torch is None:
+        raise RuntimeError("PyTorch is required for SNN3 training; install torch")
     torch.manual_seed(seed)
     np.random.seed(seed)
     if threads > 0:
