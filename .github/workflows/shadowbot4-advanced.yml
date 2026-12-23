@@ -36,11 +36,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Cute Chess and Stockfish
         run: |
-          sudo apt-get install -y software-properties-common
-          sudo add-apt-repository -y universe
           sudo apt-get update
-          apt-cache search cutechess
-          sudo apt-get install -y cutechess stockfish
+          sudo apt-get install -y git cmake ninja-build qt6-base-dev qt6-svg-dev stockfish
+          git clone --depth=1 https://github.com/cutechess/cutechess.git /tmp/cutechess
+          cmake -S /tmp/cutechess -B /tmp/cutechess/build -DWITH_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/cutechess/build --target cli --parallel 2
       - name: Build Release engine
         run: |
           cmake -S shadowbot4 -B build-shadowbot4 -DCMAKE_BUILD_TYPE=Release
