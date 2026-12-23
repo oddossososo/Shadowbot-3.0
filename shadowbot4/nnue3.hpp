@@ -30,6 +30,14 @@ struct alignas(64) FinnyEntry {
 };
 struct Network {
     bool loaded = false;
+    bool legacy2 = false;
+    std::int32_t legacy_output_bias = 0;
+    std::array<std::int16_t,256> legacy_feature_bias{};
+    std::vector<std::int16_t> legacy_feature_weights;
+    std::array<std::int32_t,32> legacy_hidden_bias{};
+    std::vector<std::int8_t> legacy_hidden_weights;
+    std::int32_t legacy_final_bias = 0;
+    std::array<std::int16_t,32> legacy_final_weights{};
     mutable std::array<std::array<FinnyEntry,KING_BUCKETS>,2> finny{};
     std::int32_t output_bias = 0;
     std::array<std::int16_t, ACC_SIZE> feature_bias{};
