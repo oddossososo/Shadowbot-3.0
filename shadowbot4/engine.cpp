@@ -68,17 +68,23 @@ int anti_greed_penalty(const sb::Position& p,sb::Color side){
     return penalty;
 }
 
-// p.side is the side being tested: can it make one legal move that checkmates?
-bool has_mate_in_one(sb::Position& p){
+// Find a legal move that checkmates immediately, before normal search.
+bool find_mate_in_one(const sb::Position& position,sb::Move& mate_move){
+    sb::Position p=position;
     sb::MoveList moves;sb::generate_legal(p,moves);
     for(const auto& m:moves){sb::StateInfo st;
         if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
         bool mate=false;
         if(p.in_check(p.side)){sb::MoveList replies;sb::generate_legal(p,replies);mate=replies.empty();}
         p.unmake_move(st);
-        if(mate)return true;
+        if(mate){mate_move=m;return true;}
     }
     return false;
+}
+// p.side is the side being tested: can it make one legal move that checkmates?
+bool has_mate_in_one(sb::Position& p){
+    sb::Move ignored=sb::Move::NO_MOVE;
+    return find_mate_in_one(p,ignored);
 }
 bool move_allows_mate_in_one(const sb::Position& root,const sb::Move& m){
     sb::Position child=root;sb::StateInfo st;
@@ -323,6 +329,11 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
         soft_deadline_=search_start_+std::chrono::milliseconds(initial_soft);
     } else { soft_timed_=false;normal_soft_budget_ms_=0; }
     SearchResult result;sb::MoveList legal;sb::generate_legal(root,legal);if(legal.empty())return result;result.best=legal[0];
+    // Immediate checkmate outranks every capture, check, evaluation, and Elo setting.
+    sb::Move mate_move=sb::Move::NO_MOVE;
+    if(find_mate_in_one(root,mate_move)){
+        result.best=mate_move;result.score=MATE-1;return result;
+    }
     nnue3::Accumulator root_acc{};if(net_.loaded)nnue3::refresh(net_,root,root_acc);
     std::vector<std::pair<sb::Move,int>> fallback_root_scores;
     for(int i=0;i<legal.size();++i){
