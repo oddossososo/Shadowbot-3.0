@@ -36,6 +36,38 @@ int back_rank_trap_penalty(const sb::Position& p,sb::Color side){
     return luft==0?240:0;
 }
 
+// Penalize early queen adventures and an uncastled king while several
+// minor pieces remain undeveloped on their original squares.
+int anti_greed_penalty(const sb::Position& p,sb::Color side){
+    const int home_rank=side==sb::WHITE?0:7;
+    const int queen_home=sb::make_square(3,home_rank);
+    int undeveloped=0;
+    const int homes[4]={sb::make_square(1,home_rank),sb::make_square(6,home_rank),
+                        sb::make_square(2,home_rank),sb::make_square(5,home_rank)};
+    for(int i=0;i<4;++i){
+        const auto pc=p.board[homes[i]];
+        if(pc&&sb::color_of(pc)==side&&
+           ((i<2&&sb::type_of(pc)==sb::KNIGHT)||(i>=2&&sb::type_of(pc)==sb::BISHOP)))
+            ++undeveloped;
+    }
+    int penalty=0;
+    for(int sq=0;sq<64;++sq){
+        const auto pc=p.board[sq];
+        if(!pc||sb::color_of(pc)!=side||sb::type_of(pc)!=sb::QUEEN)continue;
+        const int rr=relative_rank(side,sq);
+        if(sq!=queen_home&&rr>=3){
+            penalty+=std::min(65,25+(rr-3)*12);
+        }
+        break;
+    }
+    const int king=p.king_square(side);
+    const bool castled=king>=0&&sb::rank_of(king)==home_rank&&
+                       (sb::file_of(king)==2||sb::file_of(king)==6);
+    if(!castled&&undeveloped>=2)
+        penalty+=std::min(65,15*undeveloped);
+    return penalty;
+}
+
 // p.side is the side being tested: can it make one legal move that checkmates?
 bool has_mate_in_one(sb::Position& p){
     sb::MoveList moves;sb::generate_legal(p,moves);
@@ -97,6 +129,8 @@ int Engine::evaluate(const sb::Position& p,const nnue3::Accumulator& acc)const{
         int score=nnue3::evaluate(net_,p,&acc);
         score-=back_rank_trap_penalty(p,p.side);
         score+=back_rank_trap_penalty(p,~p.side);
+        score-=anti_greed_penalty(p,p.side);
+        score+=anti_greed_penalty(p,~p.side);
         return score;
     }
     // Handcrafted tapered fallback remains available when EvalFile is unset.
@@ -124,6 +158,7 @@ int Engine::evaluate(const sb::Position& p,const nnue3::Accumulator& acc)const{
     // Strongly discourage a back-rank king boxed in by f/g/h pawns while
     // the opponent retains a queen or rook. Applied to fallback and NNUE.
     mg-=back_rank_trap_penalty(p,sb::WHITE);mg+=back_rank_trap_penalty(p,sb::BLACK);
+    mg-=anti_greed_penalty(p,sb::WHITE);mg+=anti_greed_penalty(p,sb::BLACK);
     phase=std::min(24,phase);const int score=(mg*phase+eg*(24-phase))/24;return p.side==sb::WHITE?score:-score;
 }
 int Engine::see(sb::Position p,const sb::Move& first)const{
@@ -145,8 +180,11 @@ int Engine::see(sb::Position p,const sb::Move& first)const{
         }
         if(chosen<0)break;
         const int current=p.board[target]==sb::EMPTY?0:VALUE[sb::type_of(p.board[target])];
-        ++depth;gain[depth]=current-gain[depth-1];
-        const auto m=moves[chosen];sb::StateInfo next;
+        const auto m=moves[chosen];
+        ++depth;
+        gain[depth]=current-gain[depth-1];
+        if(is_promotion(m))gain[depth]+=VALUE[m.promotion]-VALUE[sb::PAWN];
+        sb::StateInfo next;
         if(!p.make_move(m.from,m.to,m.promotion,next,m.ep,m.castle)){--depth;break;}
     }
     while(depth>0){gain[depth-1]=-std::max(-gain[depth-1],gain[depth]);--depth;}
@@ -168,7 +206,7 @@ int Engine::move_score(const sb::Position& p,const sb::Move& m,const sb::Move& t
     }
     return score;
 }
-int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int beta,int ply){
+int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int beta,int ply,int qply){
     if(ply>=MAX_PLY-1)return evaluate(p,acc);
     if(should_stop()) return evaluate(p,acc);
     ++nodes_;
@@ -181,17 +219,22 @@ int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int bet
         const auto& m=moves[i];
         if(check)scores[i]=move_score(p,m,sb::Move::NO_MOVE,ply,sb::Move::NO_MOVE);
         else if(p.is_capture(m)||is_promotion(m))scores[i]=move_score(p,m,sb::Move::NO_MOVE,ply,sb::Move::NO_MOVE);
+        else if(qply<2)scores[i]=0; // Quiet checks are verified after making the move.
         else scores[i]=-1000000;
     }
     for(int i=0;i<moves.size();++i){
         int best=i;for(int j=i+1;j<moves.size();++j)if(scores[j]>scores[best])best=j;
         std::swap(scores[i],scores[best]);std::swap(moves[i],moves[best]);
         const auto m=moves[i];if(scores[i]<0&&!check)break;
-        if(!check&&p.is_capture(m)&&see(p,m)<-80)continue;
+        if(!check&&qply>=2&&p.is_capture(m)&&see(p,m)<-40)continue;
         const sb::Position before=p;auto child_acc=acc;sb::StateInfo st;
         if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
+        const bool gives_check=p.in_check(p.side);
+        if(!check&&!p.is_capture(m)&&!is_promotion(m)&&!(qply<2&&gives_check)){
+            p.unmake_move(st);continue;
+        }
         if(net_.loaded)nnue3::update(net_,before,p,child_acc);
-        const int score=-quiescence(p,child_acc,-beta,-alpha,ply+1);
+        const int score=-quiescence(p,child_acc,-beta,-alpha,ply+1,qply+1);
         p.unmake_move(st);
         if(stop_.load())return alpha;
         if(score>=beta) return beta;
@@ -273,8 +316,12 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
     if(budget>0){
         const int overhead=std::clamp(limits.move_overhead_ms,0,5000);
         budget=std::max(1,budget-overhead);
-        timed_=true;deadline_=std::chrono::steady_clock::now()+std::chrono::milliseconds(budget);
-    }
+        timed_=true;soft_timed_=true;search_start_=std::chrono::steady_clock::now();
+        deadline_=search_start_+std::chrono::milliseconds(budget); // Absolute hard deadline.
+        normal_soft_budget_ms_=std::max(1,budget/2);
+        const int initial_soft=limits.out_of_book?std::min(budget,normal_soft_budget_ms_*3/2):normal_soft_budget_ms_;
+        soft_deadline_=search_start_+std::chrono::milliseconds(initial_soft);
+    } else { soft_timed_=false;normal_soft_budget_ms_=0; }
     SearchResult result;sb::MoveList legal;sb::generate_legal(root,legal);if(legal.empty())return result;result.best=legal[0];
     nnue3::Accumulator root_acc{};if(net_.loaded)nnue3::refresh(net_,root,root_acc);
     std::vector<std::pair<sb::Move,int>> fallback_root_scores;
@@ -303,7 +350,17 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
         if(stop_.load())break;
         completed_root_scores=root_scores_;
         Entry& e=tt_[root.key%tt_.size()];if(e.key==root.key&&e.move.from>=0)result.best=e.move;
-        result.score=score;result.depth=d;result.nodes=nodes_;previous_score=score;
+        result.score=score;result.depth=d;result.nodes=nodes_;
+        const bool score_spike=d>1&&std::abs(score-previous_score)>120;
+        previous_score=score;
+        if(score_spike&&soft_timed_){
+            const auto extended=search_start_+std::chrono::milliseconds(normal_soft_budget_ms_*2);
+            soft_deadline_=std::min(deadline_,std::max(soft_deadline_,extended));
+        }
+        if(soft_timed_&&std::chrono::steady_clock::now()>=soft_deadline_){
+            stop_.store(true,std::memory_order_relaxed);
+            break;
+        }
     }
     // Safety floor: never select a root move that permits an immediate
     // checkmate when at least one legal move avoids mate-in-one. This is
