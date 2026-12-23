@@ -386,11 +386,14 @@ FUN_COMPLIMENTS = [
 
 EVAL_OVERRIDE_OWNER = "imgoodatchesslilbro"
 
-def chat_command(gid, username, message, board=None, ply=0):
-    """Respond to supported chat commands; evaluation override is owner-only."""
+def chat_command(gid, username, message, board=None, ply=0, room="player"):
+    """Respond to supported chat commands in the same Lichess chat room."""
+    room = room if room in ("player", "spectator") else "player"
     command = message.strip().split()[0].lower() if message.strip() else ""
     elo_command, elo_value = parse_elo_command(message, ply)
-    if elo_command == "max":
+    if elo_command == "help":
+        reply = "Elo commands: !elo 400-3000 (first 4 plies), !elo max (full strength, anytime)."
+    elif elo_command == "max":
         try:
             configure_elo_picker(False, game_id=gid)
             reply = "Shadowbot unleashed at full power!"
@@ -411,7 +414,7 @@ def chat_command(gid, username, message, board=None, ply=0):
     else:
         reply = None
     # Public evaluation requests never reveal engine information.
-    if elo_command in ("max", "number", "expired"):
+    if elo_command in ("help", "max", "number", "expired"):
         pass
     elif command == "!eval":
         reply = "I don't share that with my opponent. 😉"
@@ -464,7 +467,7 @@ def chat_command(gid, username, message, board=None, ply=0):
         reply = replies.get(command)
     if reply:
         try:
-            post(f"/api/bot/game/{gid}/chat", data={"room": "player", "text": reply})
+            post(f"/api/bot/game/{gid}/chat", data={"room": room, "text": reply})
             LOG.info("Chat command %s answered for %s in game %s", command, username, gid)
         except Exception:
             LOG.exception("Could not send chat command reply: game=%s command=%s", gid, command)
@@ -485,11 +488,12 @@ def game(gid,botid):
    for e in iter_json_events(r,f"game {gid}"):
     event_type=e.get("type")
     if event_type=="chatLine":
-     chat=(e.get("room") or "")
+     chat=(e.get("room") or "player").lower()
      username=(e.get("username") or "").strip()
      message=(e.get("text") or "")
      if username and username.casefold()!=botid.casefold() and chat in ("player","spectator"):
-      chat_command(gid,username,message,current_board,len(current_board.move_stack))
+      LOG.info("Received Lichess chat line: game=%s room=%s user=%s text=%r ply=%d", gid,chat,username,message,len(current_board.move_stack))
+      chat_command(gid,username,message,current_board,len(current_board.move_stack),room=chat)
      continue
     if event_type=="gameFull":
      fen=e.get("initialFen","startpos")
