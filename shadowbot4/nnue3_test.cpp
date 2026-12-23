@@ -62,8 +62,9 @@ int main() {
         out.write(reinterpret_cast<const char*>(legacy_out.data()),legacy_out.size()*sizeof(legacy_out[0]));
         if(!out){std::cerr<<"failed to write SBNNUE2 compatibility fixture\\n";return 7;}
     }
-    Network legacy;
-    const bool legacy_ok=load(legacy,legacy_path)&&legacy.loaded&&legacy.legacy2&&evaluate(legacy,before)==0;
+    Network legacy; sb::Position legacy_board;
+    legacy_board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+    const bool legacy_ok=load(legacy,legacy_path)&&legacy.loaded&&legacy.legacy2&&evaluate(legacy,legacy_board)==0;
     std::remove(legacy_path);
     if(!legacy_ok){std::cerr<<"SBNNUE2 compatibility load/evaluation failed\\n";return 8;}
     std::cout<<"SBNNUE3 scalar correctness checks passed\n";
