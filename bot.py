@@ -158,9 +158,19 @@ def _fallback_move(board):
 
 def _start_shadowbot_engine():
  global SHADOWBOT_PROCESS
- exe=shutil.which(ENGINE)
- if exe is None and Path(ENGINE).is_file():exe=str(Path(ENGINE).resolve())
- if exe is None:raise RuntimeError("Shadowbot C++ executable missing: "+ENGINE)
+ candidates=[]
+ explicit=os.environ.get("SHADOWBOT_ENGINE_PATH","").strip()
+ if explicit:candidates.append(explicit)
+ candidates.extend(("build-shadowbot4/shadowbot4",ENGINE,"build/shadowbot"))
+ exe=None
+ for candidate in dict.fromkeys(candidates):
+  resolved=shutil.which(candidate)
+  if resolved is None and Path(candidate).is_file():
+   resolved=str(Path(candidate).resolve())
+  if resolved:
+   exe=resolved
+   break
+ if exe is None:raise RuntimeError("Shadowbot C++ executable missing; checked: "+", ".join(candidates))
  SHADOWBOT_PROCESS=chess.engine.SimpleEngine.popen_uci(exe,timeout=30)
  # UPDATED: Size Hash from the container-safe RAM budget instead of a fixed 1024 MB ceiling.
  hash_budget_mb=stockfish_hash_mb()
