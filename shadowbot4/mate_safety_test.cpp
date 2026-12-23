@@ -25,6 +25,25 @@ bool check_root_safety(sb4::Engine& engine,const std::string& fen,bool limited){
     }
     return true;
 }
+bool check_mate_first(sb4::Engine& engine,bool limited){
+    const std::string fen="r3kb1r/ppp2ppp/2n1n3/4p1B1/8/8/ppp1qppp/RN4K1 b kq - 1 10";
+    sb::Position root;
+    if(!root.set_fen(fen)){std::cerr<<"Invalid Qe1# regression FEN\\n";return false;}
+    sb4::Limits limits;limits.depth=1;
+    if(limited){limits.strength_limit=true;limits.node_limit=1;limits.strength_tolerance_cp=3000;}
+    const auto result=engine.search(root,limits);
+    const auto move=sb::move_to_uci(result.best);
+    std::cout<<(limited?"Limited strength":"Full strength")<<" mate-in-one -> "<<move<<"\\n";
+    if(move!="e2e1"){std::cerr<<"Missed forced mate-in-one: expected e2e1 (Qe1#), got "<<move<<"\\n";return false;}
+    sb::Position child=root;
+    if(!play(child,"e2e1")||!child.in_check(child.side)){
+        std::cerr<<"Qe1 did not give check in the regression position\\n";return false;
+    }
+    sb::MoveList replies;sb::generate_legal(child,replies);
+    if(!replies.empty()){std::cerr<<"Qe1 was check, but not checkmate\\n";return false;}
+    return true;
+}
+
 }
 
 int main(){
@@ -50,5 +69,7 @@ int main(){
     ok=check_root_safety(engine,before,true)&&ok;
     ok=check_root_safety(engine,after,false)&&ok;
     ok=check_root_safety(engine,after,true)&&ok;
+    ok=check_mate_first(engine,false)&&ok;
+    ok=check_mate_first(engine,true)&&ok;
     return ok?0:1;
 }
