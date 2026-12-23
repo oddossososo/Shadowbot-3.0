@@ -44,6 +44,11 @@ jobs:
         run: |
           cmake -S shadowbot4 -B build-shadowbot4 -DCMAKE_BUILD_TYPE=Release
           cmake --build build-shadowbot4 --config Release --parallel 2
+      - name: Verify independent move-legality guard
+        run: |
+          set -euo pipefail
+          python -m py_compile shadowbot4/generate_selfplay.py shadowbot4/train_nnue3.py
+          python -m unittest discover -s shadowbot4 -p 'test_*.py' -v
       - name: Generate result-labelled self-play dataset
         env:
           GAMES: ${{ inputs.games || '150' }}
