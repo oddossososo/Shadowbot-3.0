@@ -105,6 +105,12 @@ def train(train_data, valid_data, epochs, batch_size, seed, lr):
     fw = rng.normal(0,0.025,(FEATURES,ACC)).astype(np.float32)
     ow = rng.normal(0,0.02,(HEADS,OUT)).astype(np.float32)
     bias = np.float32(np.average(y, weights=sw))
+    # Sparse Adam state for the large feature table: only active rows are updated.
+    m_fw=np.zeros_like(fw); v_fw=np.zeros_like(fw)
+    m_fb=np.zeros_like(fb); v_fb=np.zeros_like(fb)
+    m_ow=np.zeros_like(ow); v_ow=np.zeros_like(ow)
+    m_bias=np.float32(0); v_bias=np.float32(0); step=0
+    beta1,beta2,eps=0.9,0.999,1e-8
     best = None; best_loss = float("inf"); stale = 0
     for epoch in range(epochs):
         order = rng.permutation(len(ids)); losses=[]
@@ -130,14 +136,23 @@ def train(train_data, valid_data, epochs, batch_size, seed, lr):
             gfb=gacc.sum(axis=(0,1))
             active=xb[xb>=0]
             unique,inverse=np.unique(active,return_inverse=True)
+            step+=1
             if unique.size:
                 row_grad=np.zeros((len(unique),ACC),np.float32)
                 flat_grad=np.broadcast_to(gacc[:,:,None,:],(len(xb),2,PIECE_SLOTS,ACC)).reshape(-1,ACC)
-                np.add.at(row_grad,inverse,flat_grad[np.repeat(xb.reshape(-1)>=0,1)])
-                fw[unique]-=lr*(row_grad + 1e-5*fw[unique])
-            fb-=lr*gfb
-            ow-=lr*grad_ow
-            bias-=np.float32(lr*grad_bias)
+                np.add.at(row_grad,inverse,flat_grad[xb.reshape(-1)>=0])
+                m_fw[unique]=beta1*m_fw[unique]+(1-beta1)*row_grad
+                v_fw[unique]=beta2*v_fw[unique]+(1-beta2)*row_grad*row_grad
+                fw[unique]-=lr*(m_fw[unique]/(1-beta1**step))/(np.sqrt(v_fw[unique]/(1-beta2**step))+eps)
+            m_fb=beta1*m_fb+(1-beta1)*gfb
+            v_fb=beta2*v_fb+(1-beta2)*gfb*gfb
+            fb-=lr*(m_fb/(1-beta1**step))/(np.sqrt(v_fb/(1-beta2**step))+eps)
+            m_ow=beta1*m_ow+(1-beta1)*grad_ow
+            v_ow=beta2*v_ow+(1-beta2)*grad_ow*grad_ow
+            ow-=lr*(m_ow/(1-beta1**step))/(np.sqrt(v_ow/(1-beta2**step))+eps)
+            m_bias=np.float32(beta1*m_bias+(1-beta1)*grad_bias)
+            v_bias=np.float32(beta2*v_bias+(1-beta2)*grad_bias*grad_bias)
+            bias-=np.float32(lr*(m_bias/(1-beta1**step))/(math.sqrt(float(v_bias/(1-beta2**step)))+eps))
             np.clip(fb,-32760,32760,out=fb)
             np.clip(fw,-32760,32760,out=fw)
             np.clip(ow,-127,127,out=ow)
