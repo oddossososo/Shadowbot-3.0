@@ -91,7 +91,7 @@ jobs:
           ctest --test-dir build-shadowbot4-win64 --output-on-failure
           exe=./build-shadowbot4-win64/shadowbot4-win64.exe
           file "$exe" | tee windows-binary-type.txt
-          grep -Fq 'PE32+ executable (x86-64)' windows-binary-type.txt
+          grep -Eiq 'PE32\\+ executable.*x86-64' windows-binary-type.txt
           output="$(printf 'uci\nisready\nposition startpos\nperft 5\nquit\n' | "$exe")"
           echo "$output"
           grep -q 'id name Shadowbot 4.0' <<< "$output"
