@@ -3,6 +3,7 @@
 #include <array>
 #include <cstring>
 #include <fstream>
+#include <sstream>
 #include <limits>
 #if defined(__x86_64__) || defined(__i386__)
 #include <cpuid.h>
@@ -14,7 +15,7 @@
 
 namespace shadowbot::nnue3 {
 namespace {
-template<class T> bool read_exact(std::ifstream& f, T* p, std::size_t count) {
+template<class T> bool read_exact(std::istream& f, T* p, std::size_t count) {
     f.read(reinterpret_cast<char*>(p), static_cast<std::streamsize>(sizeof(T) * count));
     return static_cast<bool>(f);
 }
@@ -241,8 +242,26 @@ std::array<std::uint64_t,12> bitboards(const sb::Position& p,sb::Color perspecti
 }
 
 bool load(Network& net,const std::string& path) {
-    std::ifstream f(path,std::ios::binary);
-    if(!f) return false;
+    std::ifstream file;
+    std::istringstream embedded;
+    std::istream* input=nullptr;
+    if(path=="<embedded>") {
+#ifdef SHADOWBOT_HAS_EMBEDDED_NNUE3
+        extern "C" const unsigned char shadowbot4_nnue3_start[];
+        extern "C" const unsigned char shadowbot4_nnue3_end[];
+        const auto size=static_cast<std::size_t>(shadowbot4_nnue3_end-shadowbot4_nnue3_start);
+        if(size==0) return false;
+        embedded.str(std::string(reinterpret_cast<const char*>(shadowbot4_nnue3_start),size));
+        input=&embedded;
+#else
+        return false;
+#endif
+    } else {
+        file.open(path,std::ios::binary);
+        if(!file) return false;
+        input=&file;
+    }
+    std::istream& f=*input;
     char legacy_magic[8]{};
     f.read(legacy_magic,8);
     if(f && std::memcmp(legacy_magic,"SBNNUE2",7)==0) {
