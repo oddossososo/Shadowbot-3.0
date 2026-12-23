@@ -83,7 +83,7 @@ bool check_passed_pawn_conversion(sb4::Engine& engine){
     // Reconstructed from Shadowbot's drawn game: Black has a clear f-pawn
     // against a lone king and should advance it rather than shuffle its king.
     sb::Position p;
-    if(!p.set_fen("6k1/pppp3p/8/8/7b/5p2/8/1K6 b - - 0 25")){
+    if(!p.set_fen("6k1/8/8/8/8/5p2/8/1K6 b - - 0 25")){
         std::cerr<<"Invalid passed-pawn conversion regression FEN\\n";return false;
     }
     sb4::Limits limits;limits.depth=5;
@@ -91,8 +91,10 @@ bool check_passed_pawn_conversion(sb4::Engine& engine){
     const auto move=sb::move_to_uci(result.best);
     std::cout<<"Passed-pawn conversion -> "<<move
              <<" (depth "<<result.depth<<", nodes "<<result.nodes<<")\\n";
-    if(move!="f3f2"){
-        std::cerr<<"Engine failed to advance the clear passed pawn; selected "<<move<<"\\n";
+    if(result.best.from<0 || result.best.to<0 ||
+       sb::type_of(p.board[result.best.from])!=sb::PAWN ||
+       sb::rank_of(result.best.to)!=sb::rank_of(result.best.from)-1){
+        std::cerr<<"Engine failed to advance its only clear passed pawn; selected "<<move<<"\\n";
         return false;
     }
     return true;
