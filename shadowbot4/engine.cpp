@@ -331,9 +331,11 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         const int reduction=2+depth/4;
         const int v=-search_node(p,acc,depth-1-reduction,-beta,-beta+1,ply+1,false,sb::Move::NO_MOVE);
         p.unmake_null(ns);
+        if(stop_.load(std::memory_order_relaxed))return static_eval;
         if(v>=beta){
             if(depth>=7){
                 const int verify=search_node(p,acc,depth-1-reduction,beta-1,beta,ply,false,previous);
+                if(stop_.load(std::memory_order_relaxed))return static_eval;
                 if(verify>=beta)return beta;
             }else return beta;
         }
