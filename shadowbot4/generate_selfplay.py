@@ -16,6 +16,28 @@ import chess.polyglot
 SOURCE = "shadowbot4-selfplay"
 
 
+def validate_engine_move(board: chess.Board, result, engine, game_no: int, role: str) -> chess.Move:
+    """Use python-chess as an independent rules oracle for every engine move."""
+    move = result.move
+    if move is not None and move in board.legal_moves:
+        return move
+    legal = sorted(candidate.uci() for candidate in board.legal_moves)
+    engine_id = getattr(engine, "id", {})
+    last_move = board.peek().uci() if board.move_stack else "(none; initial position)"
+    raw_move = move.uci() if move is not None else "(no move)"
+    info = getattr(result, "info", {})
+    raise RuntimeError(
+        f"{role} engine returned an illegal/no move in game {game_no}: {raw_move}\\n"
+        f"FEN: {board.fen(en_passant='fen')}\\n"
+        f"Side to move: {'white' if board.turn == chess.WHITE else 'black'}\\n"
+        f"Last move: {last_move}\\n"
+        f"Engine: {json.dumps(engine_id, sort_keys=True, default=str)}\\n"
+        f"Engine info: {json.dumps(info, sort_keys=True, default=str)}\\n"
+        f"Legal UCI moves ({len(legal)}): {' '.join(legal)}"
+    )
+
+
+
 def apply_random_opening(board: chess.Board, rng: random.Random,
                          min_plies: int = 4, max_plies: int = 10) -> int:
     """Deterministic legal-opening fallback used when a book move is unavailable."""
@@ -79,19 +101,17 @@ def play_one(shadow, sparring, game_no, args, reader, rng, stream):
         if mover_is_shadow:
             result = shadow.play(board, chess.engine.Limit(depth=args.depth),
                                  game=token, info=chess.engine.INFO_SCORE)
-            if result.move is None or result.move not in board.legal_moves:
-                raise RuntimeError(f"Shadowbot returned illegal/no move in game {game_no}")
+            move = validate_engine_move(board, result, shadow, game_no, "Shadowbot")
             score = result.info.get("score")
             cp = score.pov(chess.WHITE).score(mate_score=12000) if score else cp_white(shadow, board, args.depth)
             rows.append({"fen": board.fen(), "cp": int(cp or 0)})
-            board.push(result.move)
+            board.push(move)
         else:
             # External sparring engine supplies moves only; its evaluation is never a label.
             before = cp_white(shadow, board, args.mining_depth)
             result = sparring.play(board, chess.engine.Limit(depth=args.sparring_depth), game=token)
-            if result.move is None or result.move not in board.legal_moves:
-                raise RuntimeError(f"Sparring engine returned illegal/no move in game {game_no}")
-            board.push(result.move)
+            move = validate_engine_move(board, result, sparring, game_no, "Sparring")
+            board.push(move)
             after = cp_white(shadow, board, args.mining_depth)
             drop = before - after if shadow_color == chess.WHITE else after - before
             if drop >= args.mistake_drop_cp:
