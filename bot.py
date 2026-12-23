@@ -29,7 +29,8 @@ def nnue_network_path():
  candidates=[]
  override=os.environ.get("SHADOWBOT_NNUE_PATH","").strip()
  if override:candidates.append(Path(override))
- candidates.extend((Path("training/artifacts/shadowbot-sbnnue2.nnue"),Path("shadowbot.nnue")))
+ candidates.extend((Path("training/artifacts/shadowbot4-sbnnue3-candidate.nnue"),
+                    Path("training/artifacts/shadowbot-sbnnue2.nnue"),Path("shadowbot.nnue")))
  return next((path for path in candidates if path.is_file()),None)
 
 S=requests.Session();S.headers.update({"Authorization":f"Bearer {TOKEN}","User-Agent":"Shadowbot 3.0 chess bot","Accept":"application/x-ndjson"})
@@ -187,7 +188,7 @@ def _start_shadowbot_engine():
  # Load the network produced by overnight training automatically when present.
  nnue_path=nnue_network_path()
  if nnue_path is not None:
-  options["NNUEFile"]=str(nnue_path.resolve())
+  options["EvalFile"]=str(nnue_path.resolve())
  supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
  configured={supported[k.lower()]:v for k,v in options.items() if k.lower() in supported}
  if configured:SHADOWBOT_PROCESS.configure(configured)
