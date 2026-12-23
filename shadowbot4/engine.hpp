@@ -25,6 +25,7 @@ struct Limits {
     bool out_of_book=false;
     std::uint64_t node_limit=0;
     int strength_tolerance_cp=0;
+    std::vector<std::uint64_t> repetition_keys{};
 };
 struct SearchResult { sb::Move best=sb::Move::NO_MOVE; int score=0, depth=0; std::uint64_t nodes=0; };
 class Engine {
