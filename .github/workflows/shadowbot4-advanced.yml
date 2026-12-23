@@ -23,6 +23,10 @@ jobs:
         run: |
           python -m py_compile bot.py elo_picker.py
           python -m unittest discover -s tests -p "test_elo_picker.py" -v
+      - name: Audit native binary architecture
+        run: |
+          file build-shadowbot4/shadowbot4 2>/dev/null || true
+
       - name: Configure Release
         run: cmake -S shadowbot4 -B build-shadowbot4 -DCMAKE_BUILD_TYPE=Release
       - name: Build engine and tests
@@ -41,7 +45,7 @@ jobs:
           grep -q 'option name Hash type spin default 64 min 1 max 2048' <<< "$opts"
           grep -q 'option name Threads type spin default 1 min 1 max 1' <<< "$opts"
           grep -q 'option name UCI_LimitStrength type check default false' <<< "$opts"
-          grep -q 'option name UCI_Elo type spin default 3000 min 400 max 3000' <<< "$opts"
+          grep -q 'option name UCI_Elo type spin default 3000 min 100 max 3000' <<< "$opts"
           grep -q 'Hash set to 16 MB' <<< "$opts"
           grep -q 'Move Overhead set to 25 ms' <<< "$opts"
           grep -q 'option name OutOfBook type check default false' <<< "$opts"
@@ -49,10 +53,10 @@ jobs:
           echo "$outbook"
           grep -q 'OutOfBook true' <<< "$outbook"
 
-          limited="$( { printf 'uci\nsetoption name UCI_LimitStrength value true\nsetoption name UCI_Elo value 400\nposition startpos\ngo depth 12\n'; sleep 1; printf 'quit\n'; } | ./build-shadowbot4/shadowbot4 )"
+          limited="$( { printf 'uci\nsetoption name UCI_LimitStrength value true\nsetoption name UCI_Elo value 100\nposition startpos\ngo depth 12\n'; sleep 1; printf 'quit\n'; } | ./build-shadowbot4/shadowbot4 )"
           echo "$limited"
           grep -q 'UCI_LimitStrength true' <<< "$limited"
-          grep -q 'UCI_Elo set to 400' <<< "$limited"
+          grep -q 'UCI_Elo set to 100' <<< "$limited"
           grep -q 'bestmove' <<< "$limited"
           grep -Eq 'bench depth [1-8] nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
 
@@ -69,6 +73,7 @@ jobs:
             mingw-w64-ucrt-x86_64-toolchain
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-file
       - name: Configure static Windows Release
         shell: msys2 {0}
         run: cmake -S shadowbot4 -B build-shadowbot4-win64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++"
@@ -80,6 +85,8 @@ jobs:
         run: |
           ctest --test-dir build-shadowbot4-win64 --output-on-failure
           exe=./build-shadowbot4-win64/shadowbot4-win64.exe
+          file "$exe" | tee windows-binary-type.txt
+          grep -Fq 'PE32+ executable (x86-64)' windows-binary-type.txt
           output="$(printf 'uci\nisready\nposition startpos\nperft 5\nquit\n' | "$exe")"
           echo "$output"
           grep -q 'id name Shadowbot 4.0' <<< "$output"
