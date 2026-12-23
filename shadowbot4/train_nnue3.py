@@ -107,7 +107,7 @@ def load_dataset(path: str, move_results_path: str | None = None):
     if move_results_path:
         raise ValueError("move-memory labels are disabled; only pure shadowbot4-selfplay rows are accepted")
     if len(train) < 32 or len(valid) < 8:
-        raise ValueError(f"Need >=32 train and >=8 validation positions after memory import; got {len(train)}/{len(valid)}")
+        raise ValueError(f"Need >=32 train and >=8 validation positions in pure self-play; got {len(train)}/{len(valid)}")
     print(f"Verified source=self-play games={len(seen_games)}", flush=True)
     def pack(rows):
         return (np.stack([x[0] for x in rows]), np.stack([x[1] for x in rows]),
@@ -193,7 +193,7 @@ def train(train_data, valid_data, epochs, batch_size, seed, resume_checkpoint=No
             import struct
             raw = checkpoint_path.read_bytes()
             header = struct.unpack_from("<IIIIIhhi", raw, 0)
-            if header != (0x334E4E53, 1, INPUTS, ACC, BUCKETS, QA, QB, SCALE):
+            if header != (0x334E4E53, 1, INPUTS, ACC, HEADS, QA, QB, SCALE):
                 raise ValueError("resume SNN3 binary header mismatch")
             offset = 28
             fb = np.frombuffer(raw, dtype="<i2", count=ACC, offset=offset).astype(np.float32); offset += ACC * 2
