@@ -53,13 +53,18 @@ bool Position::make_move(int from,int to,PieceType promo,StateInfo& st,bool epca
  put(to,placed);
  if(castle){if(to>from){Piece rook=remove(from+3);put(from+1,rook);}else{Piece rook=remove(from-4);put(from-1,rook);}}
  if(type_of(moving)==KING)castling &= us==WHITE ? 12u : 3u;
- if(moving==WR&&from==0)castling&=~2u;if(moving==WR&&from==7)castling&=~1u;
- if(moving==BR&&from==56)castling&=~8u;if(moving==BR&&from==63)castling&=~4u;
- if(captured_piece==WR&&captured_sq==0)castling&=~2u;if(captured_piece==WR&&captured_sq==7)castling&=~1u;
- if(captured_piece==BR&&captured_sq==56)castling&=~8u;if(captured_piece==BR&&captured_sq==63)castling&=~4u;
+ if(moving==WR&&from==0) castling&=~2u;
+ if(moving==WR&&from==7) castling&=~1u;
+ if(moving==BR&&from==56) castling&=~8u;
+ if(moving==BR&&from==63) castling&=~4u;
+ if(captured_piece==WR&&captured_sq==0) castling&=~2u;
+ if(captured_piece==WR&&captured_sq==7) castling&=~1u;
+ if(captured_piece==BR&&captured_sq==56) castling&=~8u;
+ if(captured_piece==BR&&captured_sq==63) castling&=~4u;
  ep=-1;if(type_of(moving)==PAWN&&abs(to-from)==16)ep=(to+from)/2;
  halfmove=(type_of(moving)==PAWN||captured_piece)?0:halfmove+1;
- if(us==BLACK)fullmove++;side=~side;
+ if(us==BLACK) ++fullmove;
+ side=~side;
  key^=C[castling];if(ep>=0)key^=E[file_of(ep)];if(side==BLACK)key^=TURN;
  return true;
 }
@@ -79,7 +84,8 @@ void Position::make_null(StateInfo& st){
  st.from_sq=-1;st.to_sq=-1;st.moved_piece=EMPTY;st.captured=EMPTY;
  st.ep=false;st.castle=false;st.castling=castling;st.ep_sq=ep;st.halfmove=halfmove;
  st.key=key;st.pawn_key=pawn_key;st.nonpawn_key=nonpawn_key;
- if(ep>=0)key^=E[file_of(ep)];ep=-1;side=~side;key^=TURN;
+ if(ep>=0) key^=E[file_of(ep)];
+ ep=-1;side=~side;key^=TURN;
 }
 void Position::unmake_null(const StateInfo& st){
  side=~side;castling=st.castling;ep=st.ep_sq;halfmove=st.halfmove;
