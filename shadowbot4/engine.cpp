@@ -42,38 +42,6 @@ int back_rank_trap_penalty(const sb::Position& p,sb::Color side){
     return luft==0?240:0;
 }
 
-// Penalize early queen adventures and an uncastled king while several
-// minor pieces remain undeveloped on their original squares.
-int anti_greed_penalty(const sb::Position& p,sb::Color side){
-    const int home_rank=side==sb::WHITE?0:7;
-    const int queen_home=sb::make_square(3,home_rank);
-    int undeveloped=0;
-    const int homes[4]={sb::make_square(1,home_rank),sb::make_square(6,home_rank),
-                        sb::make_square(2,home_rank),sb::make_square(5,home_rank)};
-    for(int i=0;i<4;++i){
-        const auto pc=p.board[homes[i]];
-        if(pc&&sb::color_of(pc)==side&&
-           ((i<2&&sb::type_of(pc)==sb::KNIGHT)||(i>=2&&sb::type_of(pc)==sb::BISHOP)))
-            ++undeveloped;
-    }
-    int penalty=0;
-    for(int sq=0;sq<64;++sq){
-        const auto pc=p.board[sq];
-        if(!pc||sb::color_of(pc)!=side||sb::type_of(pc)!=sb::QUEEN)continue;
-        const int rr=relative_rank(side,sq);
-        if(sq!=queen_home&&rr>=3){
-            penalty+=std::min(65,25+(rr-3)*12);
-        }
-        break;
-    }
-    const int king=p.king_square(side);
-    const bool castled=king>=0&&sb::rank_of(king)==home_rank&&
-                       (sb::file_of(king)==2||sb::file_of(king)==6);
-    if(!castled&&undeveloped>=2)
-        penalty+=std::min(65,15*undeveloped);
-    return penalty;
-}
-
 // Reward a genuinely passed pawn in king-and-piece endgames. This is especially
 // important when the opponent has only a king: the engine must advance the pawn
 // instead of wasting tempi with harmless king shuffles.
@@ -101,7 +69,7 @@ int passed_pawn_race_bonus(const sb::Position& p,sb::Color side){
         if(!clear)continue;
         const int steps=side==sb::WHITE?7-rank:rank;
         // A clear passed pawn becomes increasingly urgent near promotion.
-        int value=150+(6-std::min(6,steps))*55;
+        int value=15+(6-std::min(6,steps))*12;
         const int enemy_king=p.king_square(~side);
         if(enemy_king>=0){
             const int king_distance=std::max(std::abs(sb::file_of(enemy_king)-file),
@@ -180,8 +148,6 @@ int Engine::evaluate(const sb::Position& p,const nnue3::Accumulator& acc)const{
         int score=nnue3::evaluate(net_,p,&acc);
         score-=back_rank_trap_penalty(p,p.side);
         score+=back_rank_trap_penalty(p,~p.side);
-        score-=anti_greed_penalty(p,p.side);
-        score+=anti_greed_penalty(p,~p.side);
         score+=passed_pawn_race_bonus(p,p.side);
         score-=passed_pawn_race_bonus(p,~p.side);
         return score;
@@ -211,7 +177,6 @@ int Engine::evaluate(const sb::Position& p,const nnue3::Accumulator& acc)const{
     // Strongly discourage a back-rank king boxed in by f/g/h pawns while
     // the opponent retains a queen or rook. Applied to fallback and NNUE.
     mg-=back_rank_trap_penalty(p,sb::WHITE);mg+=back_rank_trap_penalty(p,sb::BLACK);
-    mg-=anti_greed_penalty(p,sb::WHITE);mg+=anti_greed_penalty(p,sb::BLACK);
     phase=std::min(24,phase);const int score=(mg*phase+eg*(24-phase))/24
         +passed_pawn_race_bonus(p,sb::WHITE)-passed_pawn_race_bonus(p,sb::BLACK);
     return p.side==sb::WHITE?score:-score;
