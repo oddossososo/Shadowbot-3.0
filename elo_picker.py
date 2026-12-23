@@ -5,8 +5,10 @@ ELO_MAX = 3000
 def parse_elo_command(message, ply=0):
     """Return (kind, value): number, max, expired, or (None, None)."""
     parts = (message or "").strip().lower().split()
-    if not parts or parts[0] != "!elo" or len(parts) != 2:
+    if not parts or parts[0] != "!elo":
         return None, None
+    if len(parts) == 1 or len(parts) > 2:
+        return "help", None
     if parts[1] in ("max", "full"):
         return "max", None
     try:
