@@ -40,7 +40,7 @@ int main() {
         }
         if(evaluate(n,after,&incremental)!=evaluate(cold,after,&full)) { std::cerr<<"evaluation mismatch: "<<item.second<<"\\n"; return 5; }
     }
-    const char magic[8]={'S','B','N','N','U','E','2','\\0'};
+    const char magic[8]={'S','B','N','N','U','E','2',0};
     const std::uint32_t in=7680,hidden=256,layer=32,outputs=1;
     const std::int32_t output_bias=0,final_bias=0;
     std::array<std::int16_t,256> legacy_fb{};
