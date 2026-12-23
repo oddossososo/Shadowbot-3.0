@@ -185,10 +185,11 @@ def build_dataset(pgn_path: Path, output: Path, engines: dict[str, str],
                     # the NNUE corpus; teacher scores supervise these positions too.
                     if board.is_check() or board.is_capture(move) or board.gives_check(move):
                         tags.append("tactical")
+                    # Review every position in each imported past game.
+                    # Stratified tags still boost important tactical/endgame cases,
+                    # while ordinary positions remain in the general training mix.
                     if not tags:
-                        skipped_strata += 1
-                        board.push(move)
-                        continue
+                        tags.append("general")
                     fen = board.fen()
                     if fen not in rows_by_fen:
                         teacher_scores = {}
