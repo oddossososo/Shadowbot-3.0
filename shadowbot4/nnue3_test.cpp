@@ -12,7 +12,7 @@ int main(int argc, char** argv) {
     Network embedded_network;
     if (!load(embedded_network, "<embedded>") || !embedded_network.loaded ||
         embedded_network.feature_weights.size() != std::size_t(FEATURES) * ACC_SIZE) {
-        std::cerr << "embedded SNN3 load failed\\n";
+        std::cerr << "embedded SNN3 load failed\n";
         return 10;
     }
 #endif
@@ -22,11 +22,11 @@ int main(int argc, char** argv) {
         start.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
         if (!load(roundtrip, argv[1]) || !roundtrip.loaded || roundtrip.legacy2 ||
             roundtrip.feature_weights.size() != std::size_t(FEATURES) * ACC_SIZE) {
-            std::cerr << "SNN3 exporter-to-C++ load round-trip failed\\n";
+            std::cerr << "SNN3 exporter-to-C++ load round-trip failed\n";
             return 9;
         }
         const int score = evaluate(roundtrip, start);
-        std::cout << "SNN3 round-trip loaded; startpos score cp " << score << "\\n";
+        std::cout << "SNN3 round-trip loaded; startpos score cp " << score << "\n";
     }
     Network n; n.loaded=true;
     n.feature_weights.resize(std::size_t(FEATURES)*ACC_SIZE);
@@ -46,19 +46,19 @@ int main(int argc, char** argv) {
     };
     for(const auto& item:cases) {
         sb::Position before;
-        if(!before.set_fen(item.first)) { std::cerr<<"FEN setup failed: "<<item.first<<"\\n"; return 1; }
+        if(!before.set_fen(item.first)) { std::cerr<<"FEN setup failed: "<<item.first<<"\n"; return 1; }
         Accumulator incremental{}; refresh(n,before,incremental);
         sb::Move m;
-        if(!sb::parse_uci_move(before,item.second,m)) { std::cerr<<"move parse failed: "<<item.second<<"\\n"; return 2; }
+        if(!sb::parse_uci_move(before,item.second,m)) { std::cerr<<"move parse failed: "<<item.second<<"\n"; return 2; }
         sb::StateInfo state;
         sb::Position after=before;
-        if(!after.make_move(m.from,m.to,m.promotion,state,m.ep,m.castle)) { std::cerr<<"move application failed: "<<item.second<<"\\n"; return 3; }
+        if(!after.make_move(m.from,m.to,m.promotion,state,m.ep,m.castle)) { std::cerr<<"move application failed: "<<item.second<<"\n"; return 3; }
         update(n,before,after,incremental);
         Accumulator full{}; refresh(cold,after,full);
         if(incremental.white!=full.white||incremental.black!=full.black) {
             std::cerr<<"incremental/full refresh mismatch: "<<item.second<<"\n"; return 4;
         }
-        if(evaluate(n,after,&incremental)!=evaluate(cold,after,&full)) { std::cerr<<"evaluation mismatch: "<<item.second<<"\\n"; return 5; }
+        if(evaluate(n,after,&incremental)!=evaluate(cold,after,&full)) { std::cerr<<"evaluation mismatch: "<<item.second<<"\n"; return 5; }
     }
     const char magic[8]={'S','B','N','N','U','E','2',0};
     const std::uint32_t in=7680,hidden=256,layer=32,outputs=1;
@@ -80,12 +80,12 @@ int main(int argc, char** argv) {
         out.write(reinterpret_cast<const char*>(legacy_hw.data()),legacy_hw.size()*sizeof(legacy_hw[0]));
         out.write(reinterpret_cast<const char*>(&final_bias),4);
         out.write(reinterpret_cast<const char*>(legacy_out.data()),legacy_out.size()*sizeof(legacy_out[0]));
-        if(!out){std::cerr<<"failed to write SBNNUE2 compatibility fixture\\n";return 7;}
+        if(!out){std::cerr<<"failed to write SBNNUE2 compatibility fixture\n";return 7;}
     }
     Network legacy; sb::Position legacy_board;
     legacy_board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
     const bool legacy_ok=load(legacy,legacy_path)&&legacy.loaded&&legacy.legacy2&&evaluate(legacy,legacy_board)==0;
     std::remove(legacy_path);
-    if(!legacy_ok){std::cerr<<"SBNNUE2 compatibility load/evaluation failed\\n";return 8;}
+    if(!legacy_ok){std::cerr<<"SBNNUE2 compatibility load/evaluation failed\n";return 8;}
     std::cout<<"SBNNUE3 scalar correctness checks passed\n";
 }
