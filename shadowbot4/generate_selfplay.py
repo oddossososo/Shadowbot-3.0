@@ -39,7 +39,7 @@ def main():
             for fen in positions:
                 row = {"source": "shadowbot4-selfplay", "game_id": game_id,
                        "fen": fen, "result": white_result, "split": split}
-                stream.write(json.dumps(row, separators=(",", ":")) + "\\n")
+                stream.write(json.dumps(row, separators=(",", ":")) + "\n")
             stream.flush()
             print(f"{game_id}: plies={len(positions)} result={white_result} split={split}", flush=True)
     print(f"Wrote result-only self-play dataset: {out}", flush=True)
