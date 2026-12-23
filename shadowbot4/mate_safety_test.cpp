@@ -79,6 +79,25 @@ bool randomized_search_legality(sb4::Engine& engine){
     return true;
 }
 
+bool check_passed_pawn_conversion(sb4::Engine& engine){
+    // Reconstructed from Shadowbot's drawn game: Black has a clear f-pawn
+    // against a lone king and should advance it rather than shuffle its king.
+    sb::Position p;
+    if(!p.set_fen("6k1/pppp3p/8/8/7b/5p2/8/1K6 b - - 0 25")){
+        std::cerr<<"Invalid passed-pawn conversion regression FEN\\n";return false;
+    }
+    sb4::Limits limits;limits.depth=5;
+    const auto result=engine.search(p,limits);
+    const auto move=sb::move_to_uci(result.best);
+    std::cout<<"Passed-pawn conversion -> "<<move
+             <<" (depth "<<result.depth<<", nodes "<<result.nodes<<")\\n";
+    if(move!="f3f2"){
+        std::cerr<<"Engine failed to advance the clear passed pawn; selected "<<move<<"\\n";
+        return false;
+    }
+    return true;
+}
+
 int main(){
     sb::init_attacks();sb::init_zobrist();
     const std::string before="rnb2knr/pppp1ppp/8/4Q3/8/8/PPP1K1PP/RNB3q1 b - - 1 9";
@@ -105,5 +124,6 @@ int main(){
     ok=check_mate_first(engine,false)&&ok;
     ok=check_mate_first(engine,true)&&ok;
     ok=randomized_search_legality(engine)&&ok;
+    ok=check_passed_pawn_conversion(engine)&&ok;
     return ok?0:1;
 }
