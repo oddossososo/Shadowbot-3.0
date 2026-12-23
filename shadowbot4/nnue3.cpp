@@ -141,14 +141,54 @@ int feature_index(const sb::Position& p,sb::Square square,sb::Color perspective)
     if(square<0||square>=64) return -1;
     const auto pc=p.board[square];
     if(pc==sb::EMPTY) return -1;
-    int k=p.king_square(perspective);
     int sq=square;
     if(perspective==sb::BLACK) sq^=56;
     int file=sb::file_of(sq), rank=sb::rank_of(sq);
+    const int k=p.king_square(perspective);
     if(k>=0 && sb::file_of(k)>=4) file=7-file;
     const int relative=(sb::color_of(pc)==perspective?0:6)+int(sb::type_of(pc));
     return king_bucket(p,perspective)*INPUTS+relative*64+rank*8+file;
 }
+namespace {
+int feature_index_for_piece(const sb::Position& p,int square,sb::Piece pc,sb::Color perspective) {
+    int sq=square;if(perspective==sb::BLACK)sq^=56;
+    int file=sb::file_of(sq),rank=sb::rank_of(sq);
+    const int k=p.king_square(perspective);
+    if(k>=0&&sb::file_of(k)>=4)file=7-file;
+    const int relative=(sb::color_of(pc)==perspective?0:6)+int(sb::type_of(pc));
+    return king_bucket(p,perspective)*INPUTS+relative*64+rank*8+file;
+}
+void add_feature(std::array<std::int32_t,ACC_SIZE>& sums,const std::int16_t* weights,int sign) {
+#if defined(__x86_64__) || defined(__i386__)
+    if(has_avx2()) {
+        const __m256i sgn=_mm256_set1_epi32(sign);
+        for(int i=0;i<ACC_SIZE;i+=8) {
+            const __m128i w16=_mm_loadu_si128(reinterpret_cast<const __m128i*>(weights+i));
+            const __m256i w32=_mm256_cvtepi16_epi32(w16);
+            __m256i x=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(sums.data()+i));
+            x=_mm256_add_epi32(x,_mm256_mullo_epi32(w32,sgn));
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(sums.data()+i),x);
+        }
+        return;
+    }
+    for(int i=0;i<ACC_SIZE;i+=4) {
+        const __m128i w16=_mm_loadl_epi64(reinterpret_cast<const __m128i*>(weights+i));
+        const __m128i w32=_mm_cvtepi16_epi32(w16);
+        const __m128i x=_mm_loadu_si128(reinterpret_cast<const __m128i*>(sums.data()+i));
+        const __m128i d=sign>0?w32:_mm_sub_epi32(_mm_setzero_si128(),w32);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(sums.data()+i),_mm_add_epi32(x,d));
+    }
+#else
+    for(int i=0;i<ACC_SIZE;++i)sums[i]+=sign*std::int32_t(weights[i]);
+#endif
+}
+std::array<std::uint64_t,12> bitboards(const sb::Position& p) {
+    std::array<std::uint64_t,12> result{};
+    int i=0;for(int color=0;color<2;++color)for(int type=0;type<6;++type)result[i++]=p.piece_bb[color][type];
+    return result;
+}
+}
+
 bool load(Network& net,const std::string& path) {
     std::ifstream f(path,std::ios::binary);
     if(!f) return false;
@@ -171,55 +211,49 @@ bool load(Network& net,const std::string& path) {
     net=std::move(candidate);
     return true;
 }
-void refresh_perspective(const Network& n,const sb::Position& p,sb::Color c,Accumulator& a) {
-    auto& dst=(c==sb::WHITE)?a.white:a.black;
-    if(!n.loaded||n.feature_weights.size()!=std::size_t(FEATURES)*ACC_SIZE) { dst.fill(0); return; }
+void refresh_perspective(const Network& n,const sb::Position& p,sb::Color color,Accumulator& a) {
+    auto& dst=(color==sb::WHITE)?a.white:a.black;
+    if(!n.loaded||n.feature_weights.size()!=std::size_t(FEATURES)*ACC_SIZE){dst.fill(0);return;}
+    const int perspective=color==sb::WHITE?0:1;
+    const int bucket=king_bucket(p,color);
+    auto& cache=n.finny[perspective][bucket];
+    const auto current=bitboards(p);
     std::array<std::int32_t,ACC_SIZE> sums{};
-    for(int i=0;i<ACC_SIZE;++i) sums[i]=n.feature_bias[i];
-    for(int sq=0;sq<64;++sq) if(p.board[sq]!=sb::EMPTY) {
-        const int f=feature_index(p,sq,c);
-        if(f<0||f>=FEATURES) continue;
-        const auto* w=n.feature_weights.data()+std::size_t(f)*ACC_SIZE;
-        for(int j=0;j<ACC_SIZE;++j) sums[j]+=w[j];
+    if(cache.valid) {
+        for(int i=0;i<ACC_SIZE;++i)sums[i]=cache.accumulator[i];
+        for(int slot=0;slot<12;++slot) {
+            std::uint64_t changed=cache.piece_bitboards[slot]^current[slot];
+            const int color_index=slot/6,type_index=slot%6;
+            const auto pc=sb::make_piece(static_cast<sb::Color>(color_index),static_cast<sb::PieceType>(type_index));
+            while(changed) {
+                const int sq=__builtin_ctzll(changed);changed&=changed-1;
+                const bool was=(cache.piece_bitboards[slot]&(std::uint64_t(1)<<sq))!=0;
+                const int feature=feature_index_for_piece(p,sq,pc,color);
+                add_feature(sums,n.feature_weights.data()+std::size_t(feature)*ACC_SIZE,was?-1:1);
+            }
+        }
+    } else {
+        for(int i=0;i<ACC_SIZE;++i)sums[i]=n.feature_bias[i];
+        for(int sq=0;sq<64;++sq)if(p.board[sq]!=sb::EMPTY) {
+            const int feature=feature_index(p,sq,color);
+            add_feature(sums,n.feature_weights.data()+std::size_t(feature)*ACC_SIZE,1);
+        }
     }
-    for(int j=0;j<ACC_SIZE;++j) dst[j]=static_cast<std::int16_t>(clamp_acc(sums[j]));
+    for(int i=0;i<ACC_SIZE;++i)cache.accumulator[i]=static_cast<std::int16_t>(clamp_acc(sums[i]));
+    cache.piece_bitboards=current;cache.valid=true;
+    dst=cache.accumulator;
 }
 void refresh(const Network& n,const sb::Position& p,Accumulator& a) {
     refresh_perspective(n,p,sb::WHITE,a);
     refresh_perspective(n,p,sb::BLACK,a);
 }
-void update(const Network& n,const sb::Position& before,const sb::Position& after,Accumulator& a) {
-    if(!n.loaded||n.feature_weights.size()!=std::size_t(FEATURES)*ACC_SIZE) { refresh(n,after,a); return; }
-    // Correctness-first incremental path: retain cached accumulators only when
-    // the perspective's king bucket and horizontal mirror are unchanged.
-    for(sb::Color c:{sb::WHITE,sb::BLACK}) {
-        const int oldk=before.king_square(c),newk=after.king_square(c);
-        const bool oldmirror=oldk>=0&&sb::file_of(oldk)>=4;
-        const bool newmirror=newk>=0&&sb::file_of(newk)>=4;
-        if(king_bucket(before,c)!=king_bucket(after,c)||oldmirror!=newmirror) {
-            refresh_perspective(n,after,c,a);
-            continue;
-        }
-        auto& dst=(c==sb::WHITE)?a.white:a.black;
-        std::array<std::int32_t,ACC_SIZE> sums{};
-        for(int i=0;i<ACC_SIZE;++i) sums[i]=dst[i];
-        for(int sq=0;sq<64;++sq) {
-            const auto oldp=before.board[sq],newp=after.board[sq];
-            if(oldp==newp) continue;
-            if(oldp!=sb::EMPTY) {
-                const int f=feature_index(before,sq,c);
-                const auto* w=n.feature_weights.data()+std::size_t(f)*ACC_SIZE;
-                for(int j=0;j<ACC_SIZE;++j) sums[j]-=w[j];
-            }
-            if(newp!=sb::EMPTY) {
-                const int f=feature_index(after,sq,c);
-                const auto* w=n.feature_weights.data()+std::size_t(f)*ACC_SIZE;
-                for(int j=0;j<ACC_SIZE;++j) sums[j]+=w[j];
-            }
-        }
-        for(int j=0;j<ACC_SIZE;++j) dst[j]=static_cast<std::int16_t>(clamp_acc(sums[j]));
-    }
+void update(const Network& n,const sb::Position&,const sb::Position& after,Accumulator& a) {
+    // Finny entries are indexed by perspective and mirrored king bucket. A king
+    // move selects the matching cache and applies only XOR-detected piece deltas.
+    refresh_perspective(n,after,sb::WHITE,a);
+    refresh_perspective(n,after,sb::BLACK,a);
 }
+
 int evaluate(const Network& n,const sb::Position& p,const Accumulator* given) {
     if(!n.loaded||n.feature_weights.size()!=std::size_t(FEATURES)*ACC_SIZE) return 0;
     Accumulator local;
