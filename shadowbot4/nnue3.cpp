@@ -240,6 +240,25 @@ std::array<std::uint64_t,12> bitboards(const sb::Position& p,sb::Color perspecti
 bool load(Network& net,const std::string& path) {
     std::ifstream f(path,std::ios::binary);
     if(!f) return false;
+    char legacy_magic[8]{};
+    f.read(legacy_magic,8);
+    if(f && std::memcmp(legacy_magic,"SBNNUE2",7)==0) {
+        std::uint32_t inputs=0,hidden=0,layer=0,outputs=0;
+        Network candidate;
+        if(!read_exact(f,&inputs,1)||!read_exact(f,&hidden,1)||!read_exact(f,&layer,1)||
+           !read_exact(f,&outputs,1)||!read_exact(f,&candidate.legacy_output_bias,1)||
+           inputs!=7680||hidden!=256||layer!=32||outputs!=1)return false;
+        candidate.legacy_feature_weights.resize(std::size_t(7680)*256);
+        candidate.legacy_hidden_weights.resize(std::size_t(512)*32);
+        if(!read_exact(f,candidate.legacy_feature_bias.data(),256)||
+           !read_exact(f,candidate.legacy_feature_weights.data(),candidate.legacy_feature_weights.size())||
+           !read_exact(f,candidate.legacy_hidden_bias.data(),32)||
+           !read_exact(f,candidate.legacy_hidden_weights.data(),candidate.legacy_hidden_weights.size())||
+           !read_exact(f,&candidate.legacy_final_bias,1)||
+           !read_exact(f,candidate.legacy_final_weights.data(),32)||f.peek()!=EOF)return false;
+        candidate.legacy2=true;candidate.loaded=true;net=std::move(candidate);return true;
+    }
+    f.clear();f.seekg(0);
     std::uint32_t magic=0,version=0,inputs=0,acc=0,buckets=0;
     std::int16_t qa=0,qb=0;
     std::int32_t scale=0;
