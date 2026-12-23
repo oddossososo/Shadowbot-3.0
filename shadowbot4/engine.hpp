@@ -24,6 +24,7 @@ public:
     bool set_eval_file(const std::string& path);
     const std::string& eval_file() const noexcept { return eval_file_; }
     bool nnue_loaded() const noexcept { return net_.loaded; }
+    bool legacy2_loaded() const noexcept { return net_.legacy2; }
     SearchResult search(sb::Position root,const Limits& limits);
     std::uint64_t perft(sb::Position& p,int depth) const { return sb::perft(p,depth); }
 private:
