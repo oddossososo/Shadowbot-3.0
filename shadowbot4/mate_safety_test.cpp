@@ -26,7 +26,7 @@ bool check_root_safety(sb4::Engine& engine,const std::string& fen,bool limited){
     return true;
 }
 bool check_mate_first(sb4::Engine& engine,bool limited){
-    const std::string fen="r3kb1r/ppp2ppp/2n1n3/4p1B1/8/8/ppp1qppp/RN4K1 b kq - 1 10";
+    const std::string fen="r3kb1r/ppp1nppp/2p5/4p1B1/8/8/PPP1qPPP/RN4K1 b kq - 1 10";
     sb::Position root;
     if(!root.set_fen(fen)){std::cerr<<"Invalid Qe1# regression FEN\\n";return false;}
     sb4::Limits limits;limits.depth=1;
