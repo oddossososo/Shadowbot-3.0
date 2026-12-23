@@ -125,7 +125,7 @@ def stockfish_hash_mb():
 SHADOWBOT_PROCESS=None
 SHADOWBOT_LOCK=threading.Lock()
 GAME_ELO={}
-CURRENT_ENGINE_ELO=(False,1500)
+CURRENT_ENGINE_ELO=(False,3000)
 MOVE_OVERHEAD_MS=max(150,min(300,int(os.environ.get("STOCKFISH_MOVE_OVERHEAD_MS","200"))))
 THREADS_OVERRIDE=os.environ.get("STOCKFISH_THREADS","").strip()
 HASH_OVERRIDE=os.environ.get("STOCKFISH_HASH_MB","").strip()
@@ -179,7 +179,7 @@ def _start_shadowbot_engine():
  threads=1  # Shadowbot 4.0 deliberately advertises a single search thread.
  options={"Hash":hash_mb,"Threads":threads,"Move Overhead":MOVE_OVERHEAD_MS,"OwnBook":True,"BookFile":BOOK,
           "SyzygyPath":SYZYGY_PATH,"SyzygyProbeLimit":7,"SyzygyProbeDepth":1,"Syzygy50MoveRule":True,
-          "BookDepth":BOOK_DEPTH,"UCI_LimitStrength":False,"UCI_Elo":1500}
+          "BookDepth":BOOK_DEPTH,"UCI_LimitStrength":False,"UCI_Elo":3000}
  eval_weights_path=os.environ.get("SHADOWBOT_EVAL_WEIGHTS_PATH","eval-weights.json")
  if Path(eval_weights_path).is_file():
   options["EvalWeightsFile"]=str(Path(eval_weights_path).resolve())
@@ -194,7 +194,7 @@ def _start_shadowbot_engine():
           hash_mb,threads,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH,
           str(nnue_path) if nnue_path is not None else "not found (handcrafted fallback)")
 
-def configure_elo_picker(limit_strength, elo=1500, game_id=None):
+def configure_elo_picker(limit_strength, elo=3000, game_id=None):
  """Apply Elo settings to the live UCI engine without changing standalone defaults."""
  global SHADOWBOT_PROCESS, CURRENT_ENGINE_ELO
  normalized=(bool(limit_strength),max(400,min(3000,int(elo))))
@@ -226,7 +226,7 @@ def run_shadowbot(board,state):
    try:
     if SHADOWBOT_PROCESS is None:
      _start_shadowbot_engine()
-    desired=(bool(state.get("_elo_limit",False)),max(400,min(3000,int(state.get("_elo_value",1500)))))
+    desired=(bool(state.get("_elo_limit",False)),max(400,min(3000,int(state.get("_elo_value",3000)))))
     global CURRENT_ENGINE_ELO
     if desired!=CURRENT_ENGINE_ELO:
      supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
@@ -508,14 +508,11 @@ def game(gid,botid):
      opponent_name=opponent.get("name") or opponent.get("id") or "opponent"
      is_bot=(opponent.get("title") or "").upper()=="BOT"
      speed=e.get("speed") or e.get("perf") or "blitz"
-     if is_bot:
-      configure_elo_picker(False, game_id=gid)
-      welcome="Shadowbot is playing at full power. Type !elo 400-3000 during the first 4 plies, or !elo max anytime."
-      active_elo="full power"
-     else:
-      active_elo=default_elo_for_opponent(opponent,speed)
-      configure_elo_picker(True,active_elo,game_id=gid)
-      welcome=f"Shadowbot is set to {active_elo} Elo. Type !elo 400-3000 during the first 4 plies, or !elo max anytime for full power."
+     # Maximum playing strength is the default for every opponent.
+     # Lower Elo is an explicit opt-in through the in-game !elo command.
+     configure_elo_picker(False,3000,game_id=gid)
+     welcome="Shadowbot is playing at maximum strength by default. Type !elo 400-3000 during the first 4 plies to lower its strength."
+     active_elo="maximum strength"
      try:
       post(f"/api/bot/game/{gid}/chat",data={"room":"player","text":welcome})
       hello_sent=True
@@ -545,7 +542,7 @@ def game(gid,botid):
      continue
     b=parse(fen,moves)
     current_board=b.copy()
-    elo_limit,elo_value=GAME_ELO.get(gid,(False,1500))
+    elo_limit,elo_value=GAME_ELO.get(gid,(False,3000))
     st["_elo_limit"]=elo_limit
     st["_elo_value"]=elo_value
     last=n
