@@ -1,60 +1,27 @@
+# Lightweight Shadowbot 4.0 self-play image.
+# This image deliberately does not install PyTorch or external chess teachers.
+# Do not use it for SNN3 optimisation on the 1 GB Railway trainer.
 FROM python:3.12-slim
 
-ENV DEBIAN_FRONTEND=noninteractive
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    OMP_NUM_THREADS=1
 WORKDIR /workspace
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential cmake git curl ca-certificates pkg-config \
-    libopenblas-dev zlib1g-dev libprotobuf-dev protobuf-compiler \
-    clang libclang-dev qt6-base-dev qt6-svg-dev util-linux \
+    build-essential cmake g++ ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Debian does not package cutechess-cli under the name "cutechess".
-# Build the official CLI from source, matching the GitHub benchmark workflow.
-RUN git clone --depth 1 https://github.com/cutechess/cutechess.git /tmp/cutechess \
-    && cmake -S /tmp/cutechess -B /tmp/cutechess-build \
-       -DCMAKE_BUILD_TYPE=Release -DWITH_TESTS=OFF \
-    && cmake --build /tmp/cutechess-build --target cli --parallel 1 \
-    && install -m 0755 /tmp/cutechess-build/cutechess-cli /usr/local/bin/cutechess-cli \
-    && cutechess-cli --version \
-    && rm -rf /tmp/cutechess /tmp/cutechess-build
+RUN python -m pip install --no-cache-dir --upgrade pip \
+    && python -m pip install --no-cache-dir numpy python-chess
 
-# Independent UCI teachers used only for offline labels and validation.
-WORKDIR /opt/teachers
-RUN git clone --branch sf_19 --depth 1 https://github.com/official-stockfish/Stockfish.git stockfish \
-    && make -C stockfish/src -j2 build ARCH=x86-64
+COPY shadowbot4/ ./shadowbot4/
+COPY DCbook_large.zip ./
+RUN cmake -S shadowbot4 -B build-sb4 -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build-sb4 --parallel 2 \
+    && test -x build-sb4/shadowbot4 \
+    && python -m py_compile shadowbot4/generate_selfplay.py
 
-RUN python -m pip install --no-cache-dir meson ninja \
-    && git clone --branch release/0.32 --depth 1 https://github.com/LeelaChessZero/lc0.git lc0 \
-    && cd lc0 && ./build.sh
-
-RUN mkdir -p /opt/teachers/triumviratus \
-    && curl --fail --location --retry 3 https://github.com/Tors3/Triumviratus/releases/download/v9.0/Triumviratus_9.0_linux_avx2 -o /opt/teachers/triumviratus/triumviratus \
-    && echo '5eabe7a54494c22eb14462513a41991279220283dea693851621f753cb435e4b  /opt/teachers/triumviratus/triumviratus' | sha256sum --check - \
-    && chmod +x /opt/teachers/triumviratus/triumviratus \
-    && /opt/teachers/triumviratus/triumviratus bench
-
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-ENV PATH="/root/.cargo/bin:${PATH}"
-RUN git clone --depth 1 https://github.com/codedeliveryservice/Reckless.git reckless \
-    && cd reckless && make no-syzygy && test -x reckless
-
-COPY requirements.txt /opt/teachers/requirements.txt
-RUN python -m pip install --no-cache-dir -r /opt/teachers/requirements.txt
-COPY training/build_teacher_dataset.py /opt/teachers/build_teacher_dataset.py
-COPY training/train_nnue.py /opt/teachers/train_nnue.py
-
-ENV STOCKFISH_ENGINE_PATH=/opt/teachers/stockfish/src/stockfish
-ENV LC0_ENGINE_PATH=/opt/teachers/lc0/build/release/lc0
-ENV RECKLESS_ENGINE_PATH=/opt/teachers/reckless/reckless
-ENV TRIUMVIRATUS_ENGINE_PATH=/opt/teachers/triumviratus/triumviratus
-ENV DATA_DIR=/data ROOT_DIR=/workspace PYTHONUNBUFFERED=1
-
-WORKDIR /workspace
-COPY . /workspace
-RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
-    && cmake --build build --parallel 2 \
-    && chmod +x /workspace/railway/worker.sh \
-    && python -m py_compile training/generate_selfplay.py training/build_teacher_dataset.py training/train_nnue.py railway/publish_nnue.py
-
-ENTRYPOINT ["/workspace/railway/worker.sh"]
+# Generate Shadowbot-labelled self-play only. No teacher engines, no NNUE
+# training, and no automatic publishing are performed in this container.
+ENTRYPOINT ["python", "-u", "shadowbot4/generate_selfplay.py", "--engine", "/workspace/build-sb4/shadowbot4"]
