@@ -4,6 +4,8 @@ on:
     branches: [shadowbot4-nnue3-search]
     paths:
       - ".github/training-requests/start-sbnnue3"
+  schedule:
+    - cron: "17 */6 * * *"
   workflow_dispatch:
     inputs:
       games:
@@ -57,7 +59,7 @@ jobs:
           test -s training/selfplay/shadowbot4-selfplay.jsonl
           mkdir -p training/memory
           if curl -fsSL --retry 3 --retry-delay 2 \
-            https://oddossososo.github.io/Shadowbot-4.0/memory/move-results.json \
+            https://oddossososo.github.io/Shadowbot-3.0/memory/verified-move-results.json \
             -o training/memory/move-results.json; then
             echo "Published move-results memory downloaded."
           else
