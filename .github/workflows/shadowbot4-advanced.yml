@@ -44,6 +44,11 @@ jobs:
           grep -q 'option name UCI_Elo type spin default 3000 min 400 max 3000' <<< "$opts"
           grep -q 'Hash set to 16 MB' <<< "$opts"
           grep -q 'Move Overhead set to 25 ms' <<< "$opts"
+          grep -q 'option name OutOfBook type check default false' <<< "$opts"
+          outbook="$(printf 'setoption name OutOfBook value true\nisready\nquit\n' | ./build-shadowbot4/shadowbot4)"
+          echo "$outbook"
+          grep -q 'OutOfBook true' <<< "$outbook"
+
           limited="$( { printf 'uci\nsetoption name UCI_LimitStrength value true\nsetoption name UCI_Elo value 400\nposition startpos\ngo depth 12\n'; sleep 1; printf 'quit\n'; } | ./build-shadowbot4/shadowbot4 )"
           echo "$limited"
           grep -q 'UCI_LimitStrength true' <<< "$limited"
