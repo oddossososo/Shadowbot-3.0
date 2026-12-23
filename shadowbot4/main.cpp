@@ -25,7 +25,7 @@ std::thread worker;
 std::atomic<bool> searching{false};
 int move_overhead_ms=50;
 bool uci_limit_strength=false;
-int uci_elo=1500;
+int uci_elo=3000;
 void apply_strength(sb4::Limits& l){
  if(!uci_limit_strength)return;
  const int elo=std::clamp(uci_elo,400,3000);
@@ -91,7 +91,7 @@ int main(){
  while(std::getline(std::cin,line)){
   const auto t=split(line);if(t.empty())continue;
   if(t[0]=="uci"){
-   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name EvalFile type string default\noption name UCI_LimitStrength type check default false\noption name UCI_Elo type spin default 1500 min 400 max 3000\nuciok"<<std::endl;
+   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name EvalFile type string default\noption name UCI_LimitStrength type check default false\noption name UCI_Elo type spin default 3000 min 400 max 3000\nuciok"<<std::endl;
   }
   else if(t[0]=="setoption"){
    const auto name_pos=line.find("name ");
