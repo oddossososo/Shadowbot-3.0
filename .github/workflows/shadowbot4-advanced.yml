@@ -48,6 +48,7 @@ jobs:
           echo "$limited"
           grep -q 'UCI_LimitStrength true' <<< "$limited"
           grep -q 'UCI_Elo set to 400' <<< "$limited"
+          grep -q 'bestmove' <<< "$limited"
           grep -Eq 'bench depth [1-8] nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
 
   windows-x64:
