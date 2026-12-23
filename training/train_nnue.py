@@ -87,7 +87,17 @@ def load_rows(path, wdl_lambda, move_costs=None, move_results_path=None):
             if not isinstance(moves, dict):
                 continue
             try:
-                before = chess.Board(fen)
+                # The published learning book uses canonical four-field FEN keys.
+                fields = str(fen).split()
+                if len(fields) == 4:
+                    fen_for_board = str(fen) + " 0 1"
+                elif len(fields) == 5:
+                    fen_for_board = str(fen) + " 1"
+                elif len(fields) == 6:
+                    fen_for_board = str(fen)
+                else:
+                    continue
+                before = chess.Board(fen_for_board)
             except Exception:
                 continue
             for uci, counts in moves.items():
