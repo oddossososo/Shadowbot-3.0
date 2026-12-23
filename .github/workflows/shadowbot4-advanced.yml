@@ -23,14 +23,16 @@ jobs:
         run: |
           python -m py_compile bot.py elo_picker.py
           python -m unittest discover -s tests -p "test_elo_picker.py" -v
-      - name: Audit native binary architecture
-        run: |
-          file build-shadowbot4/shadowbot4 2>/dev/null || true
 
       - name: Configure Release
         run: cmake -S shadowbot4 -B build-shadowbot4 -DCMAKE_BUILD_TYPE=Release
       - name: Build engine and tests
         run: cmake --build build-shadowbot4 --config Release --parallel 2
+      - name: Audit native x86_64 Release binary
+        run: |
+          test "$(uname -m)" = "x86_64"
+          file build-shadowbot4/shadowbot4 | tee native-binary-type.txt
+          grep -Eiq 'ELF 64-bit.*x86-64' native-binary-type.txt
       - name: Perft and NNUE incremental tests
         run: ctest --test-dir build-shadowbot4 --output-on-failure
       - name: UCI and bench smoke test
