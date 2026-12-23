@@ -226,6 +226,10 @@ def run_shadowbot(board,state):
    try:
     if SHADOWBOT_PROCESS is None:
      _start_shadowbot_engine()
+    # This entry point is reached only after the opening/tablebase policy
+    # declines to supply a move, so mark the search as out-of-book.
+    if "outofbook" in {name.lower() for name in SHADOWBOT_PROCESS.options}:
+     SHADOWBOT_PROCESS.configure({"OutOfBook":True})
     desired=(bool(state.get("_elo_limit",False)),max(400,min(3000,int(state.get("_elo_value",3000)))))
     global CURRENT_ENGINE_ELO
     if desired!=CURRENT_ENGINE_ELO:
@@ -258,6 +262,8 @@ def _experience_move_is_safe(board, move, remaining_ms=None):
   if SHADOWBOT_PROCESS is None:
    return False
   try:
+   if "outofbook" in {name.lower() for name in SHADOWBOT_PROCESS.options}:
+    SHADOWBOT_PROCESS.configure({"OutOfBook":False})
    before_info = SHADOWBOT_PROCESS.analyse(board, chess.engine.Limit(depth=depth))
    after_board = board.copy()
    after_board.push(move)
