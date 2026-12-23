@@ -9,17 +9,17 @@ on:
       games:
         description: Number of self-play games
         required: false
-        default: "50"
+        default: "100"
         type: string
       depth:
         description: Search depth for self-play
         required: false
-        default: "2"
+        default: "3"
         type: string
       epochs:
         description: Training epochs
         required: false
-        default: "10"
+        default: "20"
         type: string
 permissions:
   contents: read
@@ -53,7 +53,7 @@ jobs:
           python shadowbot4/generate_selfplay.py \
             --engine ./build-shadowbot4/shadowbot4 \
             --output training/selfplay/shadowbot4-selfplay.jsonl \
-            --games "$GAMES" --depth "$DEPTH" --max-plies 120
+            --games "$GAMES" --depth "$DEPTH" --max-plies 240
           test -s training/selfplay/shadowbot4-selfplay.jsonl
       - name: Train SBNNUE3 from self-play results
         env:
@@ -67,6 +67,16 @@ jobs:
             --output training/artifacts/shadowbot4-sbnnue3-float.npz \
             --epochs "$EPOCHS" --batch-size 32
           test -s training/artifacts/shadowbot4-sbnnue3-float.npz
+      - name: Export and verify engine-loadable SBNNUE3 network
+        run: |
+          set -euo pipefail
+          python shadowbot4/export_nnue3.py \
+            --input training/artifacts/shadowbot4-sbnnue3-float.npz \
+            --output training/artifacts/shadowbot4-sbnnue3-candidate.nnue
+          test -s training/artifacts/shadowbot4-sbnnue3-candidate.nnue
+          output="$(printf 'uci\nsetoption name EvalFile value training/artifacts/shadowbot4-sbnnue3-candidate.nnue\nisready\nquit\n' | ./build-shadowbot4/shadowbot4)"
+          echo "$output"
+          grep -q 'loaded SBNNUE3' <<< "$output"
       - name: Upload self-play dataset and trained checkpoint
         uses: actions/upload-artifact@v4
         with:
@@ -74,4 +84,5 @@ jobs:
           path: |
             training/selfplay/shadowbot4-selfplay.jsonl
             training/artifacts/shadowbot4-sbnnue3-float.npz
+            training/artifacts/shadowbot4-sbnnue3-candidate.nnue
           if-no-files-found: error
