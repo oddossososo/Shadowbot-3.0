@@ -427,15 +427,33 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
     }};
     merge_scores(completed_root_scores);
     merge_scores(root_scores_);
+    // Treat a move that creates the third occurrence as a draw. This prevents
+    // winning positions from being thrown away by repetitive king shuffling,
+    // while still allowing a draw when it is better than a loss.
+    bool repetition_adjusted=false;
+    for(auto& item:all_root_scores){
+        sb::Position child=root;sb::StateInfo st;
+        if(!child.make_move(item.first.from,item.first.to,item.first.promotion,st,item.first.ep,item.first.castle))continue;
+        const auto occurrences=std::count(limits.repetition_keys.begin(),limits.repetition_keys.end(),child.key);
+        if(occurrences>=2){item.second=std::min(item.second,0);repetition_adjusted=true;}
+    }
     std::vector<std::pair<sb::Move,int>> safe_root_scores;
     for(const auto& item:all_root_scores)if(!move_allows_mate_in_one(root,item.first))safe_root_scores.push_back(item);
     const bool has_safe_root=!safe_root_scores.empty();
     if(has_safe_root){
-        const auto chosen=std::find_if(safe_root_scores.begin(),safe_root_scores.end(),[&](const auto& x){return x.first==result.best;});
-        if(chosen==safe_root_scores.end()){
+        if(repetition_adjusted){
             const auto best_safe=std::max_element(safe_root_scores.begin(),safe_root_scores.end(),[](const auto& a,const auto& b){return a.second<b.second;});
             result.best=best_safe->first;
+        }else{
+            const auto chosen=std::find_if(safe_root_scores.begin(),safe_root_scores.end(),[&](const auto& x){return x.first==result.best;});
+            if(chosen==safe_root_scores.end()){
+                const auto best_safe=std::max_element(safe_root_scores.begin(),safe_root_scores.end(),[](const auto& a,const auto& b){return a.second<b.second;});
+                result.best=best_safe->first;
+            }
         }
+    }else if(repetition_adjusted&&!all_root_scores.empty()){
+        const auto best=std::max_element(all_root_scores.begin(),all_root_scores.end(),[](const auto& a,const auto& b){return a.second<b.second;});
+        result.best=best->first;
     }
     if(limits.strength_limit){
         const auto* candidates=&safe_root_scores;
