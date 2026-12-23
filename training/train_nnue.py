@@ -58,7 +58,7 @@ def blended_target(row, board, wdl_lambda):
     return 400.0 * math.log(p / (1.0 - p))
 
 
-def load_rows(path, wdl_lambda, move_costs=None):
+def load_rows(path, wdl_lambda, move_costs=None, move_results_path=None):
     train, valid = [], []
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         row = json.loads(line)
@@ -73,6 +73,56 @@ def load_rows(path, wdl_lambda, move_costs=None):
         if "tactical" in tags: weight *= 1.25
         item = (idx, target, weight)
         (valid if row.get("split") == "validation" else train).append(item)
+
+    # Import the published FEN -> move -> {wins, draws, losses} memory.
+    # Counts are interpreted from the perspective of the side that played
+    # the recorded move. The resulting position is labelled from White's POV.
+    memory_count = 0
+    if move_results_path:
+        import hashlib
+        memory = json.loads(Path(move_results_path).read_text(encoding="utf-8"))
+        if not isinstance(memory, dict):
+            raise ValueError("move-results memory must be a JSON object keyed by FEN")
+        for fen, moves in memory.items():
+            if not isinstance(moves, dict):
+                continue
+            try:
+                before = chess.Board(fen)
+            except Exception:
+                continue
+            for uci, counts in moves.items():
+                if not isinstance(counts, dict):
+                    continue
+                try:
+                    move = chess.Move.from_uci(uci)
+                    if move not in before.legal_moves:
+                        continue
+                    wins = max(0, int(counts.get("w", 0)))
+                    draws = max(0, int(counts.get("d", 0)))
+                    losses = max(0, int(counts.get("l", 0)))
+                    total = wins + draws + losses
+                    if total <= 0:
+                        continue
+                    mover_is_white = before.turn == chess.WHITE
+                    mover_score = (wins + 0.5 * draws) / total
+                    after = before.copy()
+                    after.push(move)
+                    stm_score = 1.0 - mover_score
+                    white_score = stm_score if after.turn == chess.WHITE else 1.0 - stm_score
+                    clipped = min(0.9975, max(0.0025, white_score))
+                    white_cp = 400.0 * math.log(clipped / (1.0 - clipped))
+                    result_white = 2.0 * white_score - 1.0
+                    digest = hashlib.sha256((fen + "|" + uci).encode("utf-8")).digest()
+                    split = "validation" if int.from_bytes(digest[:8], "big") % 100 < 20 else "train"
+                    # sqrt-count weighting limits domination by popular opening moves.
+                    weight = min(4.0, max(1.0, math.sqrt(total) / 4.0))
+                    item = (feature_indices(after), white_cp, weight)
+                    (valid if split == "validation" else train).append(item)
+                    memory_count += 1
+                except (ValueError, TypeError, OverflowError):
+                    continue
+        print(f"Loaded {memory_count} move-memory training positions from {move_results_path}", flush=True)
+
     move_count = 0
     if move_costs:
         for line in Path(move_costs).read_text(encoding="utf-8").splitlines():
@@ -301,6 +351,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", required=True)
     ap.add_argument("--move-costs", default=None, help="Optional per-ply coach analysis JSONL")
+    ap.add_argument("--move-results", default=None, help="Published FEN/move WDL memory JSON")
     ap.add_argument("--output", default="training/artifacts/shadowbot-sbnnue2.nnue")
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--batch-size", type=int, default=128)
@@ -309,7 +360,7 @@ def main():
     ap.add_argument("--wdl-lambda", type=float, default=0.25)
     args = ap.parse_args()
     if not 0.0 <= args.wdl_lambda <= 1.0: ap.error("--wdl-lambda must be in [0,1]")
-    train_data, valid_data = load_rows(args.dataset, args.wdl_lambda, args.move_costs)
+    train_data, valid_data = load_rows(args.dataset, args.wdl_lambda, args.move_costs, args.move_results)
     print(f"Loaded stratified dataset: train={len(train_data[0])}, validation={len(valid_data[0])}", flush=True)
     params = train(train_data, valid_data, args.epochs, args.seed, args.batch_size, args.checkpoint)
     export_network(args.output, params)
