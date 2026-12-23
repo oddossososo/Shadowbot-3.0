@@ -184,7 +184,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         }
         p.unmake_move(st);if(stop_.load())return alpha;++searched;
         if(score>best){best=score;bestmove=m;}
-        if(ply==0)root_scores_.push_back({m,score});
+        if(node_limit_&&ply==0)root_scores_.push_back({m,score});
         if(score>alpha){
             alpha=score;
             if(quiet&&ply<MAX_PLY)history_[p.side][m.from][m.to]=std::min(100000,history_[p.side][m.from][m.to]+depth*depth);
@@ -216,6 +216,17 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
     }
     SearchResult result;sb::MoveList legal;sb::generate_legal(root,legal);if(legal.empty())return result;result.best=legal[0];
     nnue3::Accumulator root_acc{};if(net_.loaded)nnue3::refresh(net_,root,root_acc);
+    std::vector<std::pair<sb::Move,int>> fallback_root_scores;
+    if(limits.strength_limit){
+        for(int i=0;i<legal.size();++i){
+            const auto m=legal[i];const sb::Position before=root;auto child_acc=root_acc;sb::StateInfo st;
+            if(!root.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
+            if(net_.loaded)nnue3::update(net_,before,root,child_acc);
+            const int score=-evaluate(root,child_acc);
+            root.unmake_move(st);
+            fallback_root_scores.push_back({m,score});
+        }
+    }
     int previous_score=0;
     std::vector<std::pair<sb::Move,int>> completed_root_scores;
     for(int d=1;d<=std::clamp(limits.depth,1,MAX_PLY-2);++d){
@@ -236,13 +247,15 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
         result.score=score;result.depth=d;result.nodes=nodes_;previous_score=score;
     }
     if(limits.strength_limit){
-        const auto& candidates=completed_root_scores.empty()?root_scores_:completed_root_scores;
-        if(!candidates.empty()){
+        const auto* candidates=&completed_root_scores;
+        if(candidates->empty())candidates=&root_scores_;
+        if(candidates->empty())candidates=&fallback_root_scores;
+        if(!candidates->empty()){
             int best_score=-INF;
-            for(const auto& item:candidates)best_score=std::max(best_score,item.second);
-            std::vector<double> weights;weights.reserve(candidates.size());double total=0.0;
+            for(const auto& item:*candidates)best_score=std::max(best_score,item.second);
+            std::vector<double> weights;weights.reserve(candidates->size());double total=0.0;
             const double temperature=std::max(1.0,limits.strength_tolerance_cp/3.0);
-            for(const auto& item:candidates){
+            for(const auto& item:*candidates){
                 const int loss=best_score-item.second;
                 const double w=loss>limits.strength_tolerance_cp?0.0:std::exp(-double(loss)/temperature);
                 weights.push_back(w);total+=w;
@@ -251,7 +264,7 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
                 static thread_local std::mt19937_64 rng(std::random_device{}());
                 std::uniform_real_distribution<double> pick(0.0,total);
                 double x=pick(rng);
-                for(std::size_t i=0;i<candidates.size();++i){x-=weights[i];if(x<=0.0&&weights[i]>0.0){result.best=candidates[i].first;break;}}
+                for(std::size_t i=0;i<candidates->size();++i){x-=weights[i];if(x<=0.0&&weights[i]>0.0){result.best=(*candidates)[i].first;break;}}
             }
         }
     }
