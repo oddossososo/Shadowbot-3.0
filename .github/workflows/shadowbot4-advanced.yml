@@ -141,7 +141,7 @@ jobs:
             -engine name=Shadowbot4White cmd=./build-shadowbot4/shadowbot4 proto=uci \
             -engine name=Shadowbot4Black cmd=./build-shadowbot4/shadowbot4 proto=uci \
             -each tc=10+0.1 \
-            -rounds 50 -repeat -concurrency 2 \
+            -rounds 100 -repeat -concurrency 2 \
             -pgnout artifacts/shadowbot4-selfplay-100.pgn \
             -recover \
             | tee artifacts/selfplay-100-summary.txt
