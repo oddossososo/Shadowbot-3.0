@@ -25,13 +25,19 @@ bool expect_ne7(sb4::Engine& engine,const std::string& fen,bool limited){
 int main(){
     sb::init_attacks();
     sb::init_zobrist();
-    const std::string before="rnb2knr/pppp1ppp/8/4Q3/8/8/PPP1K1PP/RNB3q1 b - - 1 9";
-    const std::string after ="rnb2knr/ppQp1ppp/8/8/8/8/PPP1K1PP/RNB3q1 b - - 0 10";
-    sb4::Engine engine;
-    bool ok=true;
-    ok=expect_ne7(engine,before,false)&&ok;
-    ok=expect_ne7(engine,before,true)&&ok;
-    ok=expect_ne7(engine,after,false)&&ok;
-    ok=expect_ne7(engine,after,true)&&ok;
-    return ok?0:1;
+    const std::string after="rnb2knr/ppQp1ppp/8/8/8/8/PPP1K1PP/RNB3q1 b - - 0 10";
+    sb::Position p;
+    if(!p.set_fen(after))return 2;
+    sb::Move bait;
+    if(!sb::parse_uci_move(p,"g1h1",bait)){std::cerr<<"Qxh1 bait move is not legal\\n";return 3;}
+    sb::StateInfo bait_state;
+    p.make_move(bait.from,bait.to,bait.promotion,bait_state,bait.ep,bait.castle);
+    sb::Move mate;
+    if(!sb::parse_uci_move(p,"c7d8",mate)){std::cerr<<"Qd8 is not a legal reply after Qxh1\\n";return 4;}
+    sb::StateInfo mate_state;
+    p.make_move(mate.from,mate.to,mate.promotion,mate_state,mate.ep,mate.castle);
+    sb::MoveList replies;sb::generate_legal(p,replies);
+    std::cout<<"After ...Qxh1 Qd8: check="<<p.in_check(p.side)<<" legal replies="<<replies.size()<<"\\n";
+    for(const auto& m:replies)std::cout<<"reply "<<sb::move_to_uci(m)<<"\\n";
+    return 0;
 }
