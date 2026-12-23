@@ -119,29 +119,55 @@ def load_dataset(path: str, move_results_path: str | None = None):
 
 
 if nn is not None:
+    def _ste_quantize(value, low, high):
+        """Integer-grid forward pass with a straight-through training gradient."""
+        quantized = torch.round(torch.clamp(value, low, high))
+        return value + (quantized - value).detach()
+
     class SNN3Model(nn.Module):
+        """Training graph mirrors nnue3.cpp byte-for-byte at inference boundaries."""
         def __init__(self, initial_bias=0.0):
             super().__init__()
             self.feature_bias = nn.Parameter(torch.full((ACC,), 12.0, dtype=torch.float32))
             self.feature_weights = nn.Embedding(FEATURES, ACC)
-            nn.init.normal_(self.feature_weights.weight, mean=0.0, std=0.025)
+            nn.init.normal_(self.feature_weights.weight, mean=0.0, std=0.5)
             self.output_weights = nn.Parameter(torch.empty(HEADS, OUT, dtype=torch.float32))
-            nn.init.normal_(self.output_weights, mean=0.0, std=0.02)
+            nn.init.normal_(self.output_weights, mean=0.0, std=1.0)
             self.output_bias = nn.Parameter(torch.tensor(float(initial_bias), dtype=torch.float32))
-    
+
         def forward(self, ids, turns, buckets):
             mask = ids >= 0
             safe_ids = ids.clamp_min(0)
-            features = self.feature_weights(safe_ids) * mask.unsqueeze(-1)
-            acc = torch.clamp(self.feature_bias + features.sum(dim=2), 0, QA)
+            feature_bias = _ste_quantize(self.feature_bias, -32768, 32767)
+            feature_weights = _ste_quantize(self.feature_weights.weight, -32768, 32767)
+            features = torch.nn.functional.embedding(safe_ids, feature_weights)
+            features = features * mask.unsqueeze(-1)
+            raw_acc = feature_bias + features.sum(dim=2)
+            # C++ stores each refreshed accumulator as signed int16 before activation.
+            acc = _ste_quantize(raw_acc, -32768, 32767)
+            acc = torch.clamp(acc, 0, QA)
+
             stm = torch.where(turns, 0, 1)
             rows = torch.arange(ids.shape[0], device=ids.device)
-            a = acc[rows, stm]
-            b = acc[rows, 1 - stm]
-            pair = (a * b) / 256.0
-            weights = self.output_weights[buckets]
-            return (pair * weights).sum(dim=1) * (SCALE / (QA * QB)) + self.output_bias
-    
+            side_to_move = acc[rows, stm]
+            other_side = acc[rows, 1 - stm]
+
+            # C++ pairwise() computes (a[i] * a[i+768]) >> 8 separately
+            # for each perspective, then concatenates STM and non-STM vectors.
+            def pairwise_perspective(values):
+                first = values[:, :PERSPECTIVE_OUTPUTS]
+                second = values[:, PERSPECTIVE_OUTPUTS:]
+                return torch.floor((first * second) / 256.0)
+
+            pair = torch.cat((pairwise_perspective(side_to_move),
+                              pairwise_perspective(other_side)), dim=1)
+            output_weights = _ste_quantize(self.output_weights, -128, 127)
+            output_bias = _ste_quantize(self.output_bias, -2147483648, 2147483647)
+            weights = output_weights[buckets]
+            # Keep the scale identical to nnue3.cpp; final integer division is
+            # deliberately left continuous for useful gradients during training.
+            return (pair * weights).sum(dim=1) * (SCALE / (QA * QB)) + output_bias
+
 else:
     class SNN3Model:
         def __init__(self, *args, **kwargs):
