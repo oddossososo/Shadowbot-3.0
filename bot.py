@@ -398,7 +398,7 @@ def chat_command(gid, username, message, board=None, ply=0, room="player"):
     command = message.strip().split()[0].lower() if message.strip() else ""
     elo_command, elo_value = parse_elo_command(message, ply)
     if elo_command == "help":
-        reply = "Elo commands: !elo 400-3000 (first 4 plies), !elo max (full strength, anytime)."
+        reply = "Elo commands: !elo 100-3000 (first 4 plies), !elo max (full strength, anytime)."
     elif elo_command == "max":
         try:
             configure_elo_picker(False, game_id=gid)
@@ -517,7 +517,7 @@ def game(gid,botid):
      # Maximum playing strength is the default for every opponent.
      # Lower Elo is an explicit opt-in through the in-game !elo command.
      configure_elo_picker(False,3000,game_id=gid)
-     welcome="Shadowbot is playing at maximum strength by default. Type !elo 400-3000 during the first 4 plies to lower its strength, or !elo max anytime."
+     welcome="Shadowbot is playing at maximum strength by default. Type !elo 100-3000 during the first 4 plies to lower its strength, or !elo max anytime."
      active_elo="maximum strength"
      try:
       post(f"/api/bot/game/{gid}/chat",data={"room":"player","text":welcome})
