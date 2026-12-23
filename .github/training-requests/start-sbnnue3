@@ -1,1 +1,1 @@
-Start the SBNNUE3 self-play training workflow for Shadowbot 4.0. Train a candidate only; do not replace any current network automatically.
+Start SBNNUE3 training with diversified random openings, 150 self-play games, depth 4, and 20 epochs. Candidate only; do not replace the live network without match validation.
