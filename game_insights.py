@@ -84,9 +84,10 @@ def record_game_insights(opponent, result, speed, opening, opponent_moves,
         overall = data.setdefault("summary", {"games": 0, "wins": 0, "draws": 0, "losses": 0})
         opening_row = _bucket(data, "openings", opening or "unknown")
         opponent_row = _bucket(data, "opponents", (opponent or "unknown").casefold())
+        result_field = {"win": "wins", "draw": "draws", "loss": "losses"}[result]
         for row in (overall, opening_row, opponent_row):
             row["games"] = int(row.get("games", 0)) + 1
-            row[result + "s"] = int(row.get(result + "s", 0)) + 1
+            row[result_field] = int(row.get(result_field, 0)) + 1
         opponent_row["speed"] = speed or "unknown"
         opponent_row["plies_seen"] = int(opponent_row.get("plies_seen", 0)) + int(ply_count)
         style = opponent_row.setdefault("style", {"captures": 0, "checks": 0, "castles": 0, "moves": 0})
