@@ -23,7 +23,6 @@ sb4::Engine engine;
 std::thread worker;
 std::atomic<bool> searching{false};
 int move_overhead_ms=50;
-int threads_option=1;
 std::filesystem::path executable_directory(){
 #ifdef _WIN32
  char buffer[MAX_PATH]{}; const DWORD n=GetModuleFileNameA(nullptr,buffer,MAX_PATH);
@@ -92,7 +91,7 @@ int main(){
       const int mb=std::clamp(std::stoi(value),1,2048);engine.stop();join_worker();
       std::cout<<"info string Hash "<<(engine.resize_hash(mb)?"set to "+std::to_string(engine.hash_megabytes())+" MB":"resize failed; previous Hash retained")<<std::endl;
      } else if(name=="Threads"){
-      threads_option=1;std::cout<<"info string Threads fixed at 1 (single-thread build)"<<std::endl;
+      std::cout<<"info string Threads fixed at 1 (single-thread build)"<<std::endl;
      } else if(name=="Move Overhead"){
       move_overhead_ms=std::clamp(std::stoi(value),0,5000);std::cout<<"info string Move Overhead set to "<<move_overhead_ms<<" ms"<<std::endl;
      } else if(name=="EvalFile"){
