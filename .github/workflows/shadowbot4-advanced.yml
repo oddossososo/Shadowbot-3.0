@@ -28,7 +28,7 @@ jobs:
           echo "$output"
           grep -q 'uciok' <<< "$output"
           grep -q 'readyok' <<< "$output"
-          opts="$(printf 'uci\\nsetoption name Hash value 16\\nsetoption name Threads value 1\\nsetoption name Move Overhead value 25\\nisready\\nquit\\n' | ./build-shadowbot4/shadowbot4)"
+          opts="$(printf 'uci\nsetoption name Hash value 16\nsetoption name Threads value 1\nsetoption name Move Overhead value 25\nisready\nquit\n' | ./build-shadowbot4/shadowbot4)"
           echo "$opts"
           grep -q 'option name Hash type spin default 64 min 1 max 2048' <<< "$opts"
           grep -q 'option name Threads type spin default 1 min 1 max 1' <<< "$opts"
