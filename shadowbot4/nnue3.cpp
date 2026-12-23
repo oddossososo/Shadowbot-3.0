@@ -4,6 +4,13 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
+
+#ifdef SHADOWBOT_HAS_EMBEDDED_NNUE3
+extern "C" {
+extern const unsigned char shadowbot4_nnue3_start[];
+extern const unsigned char shadowbot4_nnue3_end[];
+}
+#endif
 #include <limits>
 #if defined(__x86_64__) || defined(__i386__)
 #include <cpuid.h>
@@ -247,8 +254,6 @@ bool load(Network& net,const std::string& path) {
     std::istream* input=nullptr;
     if(path=="<embedded>") {
 #ifdef SHADOWBOT_HAS_EMBEDDED_NNUE3
-        extern "C" const unsigned char shadowbot4_nnue3_start[];
-        extern "C" const unsigned char shadowbot4_nnue3_end[];
         const auto size=static_cast<std::size_t>(shadowbot4_nnue3_end-shadowbot4_nnue3_start);
         if(size==0) return false;
         embedded.str(std::string(reinterpret_cast<const char*>(shadowbot4_nnue3_start),size));
