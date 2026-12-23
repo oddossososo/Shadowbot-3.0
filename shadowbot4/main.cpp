@@ -31,6 +31,7 @@ int uci_elo=3000;
 void apply_strength(sb4::Limits& l){
  if(!uci_limit_strength)return;
  const int elo=std::clamp(uci_elo,100,3000);
+ l.elo=elo;
  const double exponent=double(std::min(elo,2600)-400)/2200.0;
  l.strength_limit=true;
  l.node_limit=static_cast<std::uint64_t>(elo<=400 ? (2.0 + 18.0*double(elo-100)/300.0) : std::max(20.0,20.0*std::pow(25000.0,exponent)));
@@ -137,7 +138,7 @@ int main(){
    }
   }
   else if(t[0]=="isready")std::cout<<"readyok"<<std::endl;
-  else if(t[0]=="ucinewgame"){engine.stop();join_worker();engine.new_game();board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");}
+  else if(t[0]=="ucinewgame"){engine.stop();join_worker();engine.new_game();board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKbnr w KQkq - 0 1");}
   else if(t[0]=="position"){engine.stop();join_worker();start_position(t);}
   else if(t[0]=="go"){
    engine.stop();join_worker();
