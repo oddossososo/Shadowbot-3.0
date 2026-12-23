@@ -1,0 +1,85 @@
+#include "engine.hpp"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace sb4 {
+namespace {
+constexpr int VALUE[6]={100,320,335,500,950,0};
+int clamp_score(int x){return std::clamp(x,-29000,29000);}
+int center_bonus(int sq){const int f=sb::file_of(sq),r=sb::rank_of(sq);return 7-(std::abs(3-f)+std::abs(3-r));}
+int relative_rank(sb::Color c,int sq){return c==sb::WHITE?sb::rank_of(sq):7-sb::rank_of(sq);}
+bool is_promotion(const sb::Move& m){return m.promotion!=sb::NO_PIECE;}
+}
+Engine::Engine():tt_(1u<<20){new_game();}
+void Engine::new_game(){std::fill(tt_.begin(),tt_.end(),Entry{});for(auto& k:killers_)k={sb::Move::NO_MOVE,sb::Move::NO_MOVE};for(auto& s:history_)for(auto& f:s)f.fill(0);stop_.store(false);nodes_=0;}
+bool Engine::should_stop(){if(stop_.load(std::memory_order_relaxed))return true;if(timed_&&(nodes_&2047u)==0&&std::chrono::steady_clock::now()>=deadline_){stop_.store(true);return true;}return false;}
+int Engine::score_to_tt(int s,int ply){if(s>MATE- MAX_PLY)return s+ply;if(s< -MATE+MAX_PLY)return s-ply;return s;}
+int Engine::score_from_tt(int s,int ply){if(s>MATE-MAX_PLY)return s-ply;if(s< -MATE+MAX_PLY)return s+ply;return s;}
+int Engine::evaluate(const sb::Position& p)const{
+ int mg=0,eg=0,phase=0;int bishops[2]={0,0};int pawn_files[2][8]{};
+ for(int sq=0;sq<64;++sq){const sb::Piece pc=p.board[sq];if(!pc)continue;const auto c=sb::color_of(pc);const int side=c==sb::WHITE?0:1,sign=side==0?1:-1;const auto t=sb::type_of(pc);const int rr=relative_rank(c,sq),cb=center_bonus(sq);int m=VALUE[t],e=VALUE[t];
+  switch(t){
+   case sb::PAWN: pawn_files[side][sb::file_of(sq)]++;m+=rr*7+cb*2;e+=rr*12+cb;break;
+   case sb::KNIGHT:m+=cb*9-12;e+=cb*5;phase+=1;break;
+   case sb::BISHOP:m+=cb*5;e+=cb*6;bishops[side]++;phase+=1;break;
+   case sb::ROOK:m+=(rr==6?18:0);e+=rr*4;phase+=2;break;
+   case sb::QUEEN:m+=cb*2;e+=cb*3;phase+=4;break;
+   case sb::KING:m-=cb*7+rr*2;e+=cb*10;break;
+  }
+  mg+=sign*m;eg+=sign*e;
+ }
+ for(int side=0;side<2;++side){const int sign=side==0?1:-1;if(bishops[side]>=2){mg+=sign*28;eg+=sign*42;}
+  for(int f=0;f<8;++f)if(pawn_files[side][f]>1){mg-=sign*12;eg-=sign*18;}
+ }
+ // Passed pawns: no opposing pawn on the same or adjacent files ahead.
+ for(int sq=0;sq<64;++sq){const auto pc=p.board[sq];if(!pc||sb::type_of(pc)!=sb::PAWN)continue;const auto c=sb::color_of(pc);const int sign=c==sb::WHITE?1:-1;const int f=sb::file_of(sq),r=sb::rank_of(sq);bool blocked=false;
+  for(int q=0;q<64&&!blocked;++q){const auto enemy=p.board[q];if(!enemy||sb::type_of(enemy)!=sb::PAWN||sb::color_of(enemy)==c)continue;if(std::abs(sb::file_of(q)-f)>1)continue;if((c==sb::WHITE&&sb::rank_of(q)>r)||(c==sb::BLACK&&sb::rank_of(q)<r))blocked=true;}
+  if(!blocked){const int advance=relative_rank(c,sq);mg+=sign*(advance*advance*2);eg+=sign*(advance*advance*5);}
+ }
+ // Simple king shelter and exposed-king penalty, tapered toward the endgame.
+ for(int side=0;side<2;++side){const auto c=side==0?sb::WHITE:sb::BLACK;const int sign=side==0?1:-1;const int k=p.king_square(c);if(k<0)continue;const int f=sb::file_of(k),r=sb::rank_of(k);int shield=0;const int dr=c==sb::WHITE?1:-1;for(int df=-1;df<=1;++df){const int nf=f+df,nr=r+dr;if(nf>=0&&nf<8&&nr>=0&&nr<8){const auto q=p.board[sb::make_square(nf,nr)];if(q&&sb::color_of(q)==c&&sb::type_of(q)==sb::PAWN)++shield;}}mg+=sign*(shield*12-center_bonus(k)*2);}
+ phase=std::min(24,phase);const int score=(mg*phase+eg*(24-phase))/24;return p.side==sb::WHITE?score:-score;
+}
+int Engine::move_score(const sb::Position& p,const sb::Move& m,const sb::Move& ttmove,int ply)const{
+ if(m==ttmove)return 2000000;
+ if(is_promotion(m))return 1500000+VALUE[m.promotion];
+ if(p.is_capture(m)){const auto victim=m.ep?sb::PAWN:sb::type_of(p.board[m.to]);const auto attacker=sb::type_of(p.board[m.from]);return 1000000+VALUE[victim]*16-VALUE[attacker];}
+ if(ply<MAX_PLY&&m==killers_[ply][0])return 900000;
+ if(ply<MAX_PLY&&m==killers_[ply][1])return 800000;
+ return history_[p.side][m.from][m.to];
+}
+int Engine::quiescence(sb::Position& p,int alpha,int beta,int ply){
+ if(should_stop())return evaluate(p);++nodes_;if(p.halfmove>=100||p.isInsufficientMaterial())return 0;
+ const bool check=p.in_check(p.side);const int stand=check?-INF:evaluate(p);if(!check){if(stand>=beta)return beta;if(stand>alpha)alpha=stand;}
+ sb::MoveList moves;sb::generate_legal(p,moves);std::array<int,256> scores{};for(int i=0;i<moves.size();++i){const auto& m=moves[i];scores[i]=check?move_score(p,m,sb::Move::NO_MOVE,ply):((p.is_capture(m)||is_promotion(m))?move_score(p,m,sb::Move::NO_MOVE,ply):-1000000);}
+ for(int i=0;i<moves.size();++i){int best=i;for(int j=i+1;j<moves.size();++j)if(scores[j]>scores[best])best=j;std::swap(scores[i],scores[best]);std::swap(moves[i],moves[best]);if(scores[i]<0&&!check)break;sb::StateInfo st;if(!p.make_move(moves[i].from,moves[i].to,moves[i].promotion,st,moves[i].ep,moves[i].castle))continue;const int score=-quiescence(p,-beta,-alpha,ply+1);p.unmake_move(st);if(stop_.load())return alpha;if(score>=beta)return beta;if(score>alpha)alpha=score;}
+ if(check&&moves.empty())return -MATE+ply;return alpha;
+}
+int Engine::search_node(sb::Position& p,int depth,int alpha,int beta,int ply,bool pv){
+ if(should_stop())return evaluate(p);++nodes_;if(p.halfmove>=100||p.isInsufficientMaterial())return 0;if(ply>=MAX_PLY-1)return evaluate(p);
+ const bool check=p.in_check(p.side);if(check&&depth>0)++depth;if(depth<=0)return quiescence(p,alpha,beta,ply);
+ const int original_alpha=alpha;Entry& entry=tt_[p.key&(tt_.size()-1)];sb::Move ttmove=sb::Move::NO_MOVE;
+ if(entry.key==p.key){ttmove=entry.move;if(entry.depth>=depth&&!pv){const int v=score_from_tt(entry.score,ply);if(entry.flag==0)return v;if(entry.flag==1&&v<=alpha)return v;if(entry.flag==2&&v>=beta)return v;}}
+ if(depth>=3&&!check&&ply>0){sb::StateInfo ns;p.make_null(ns);const int reduction=2+depth/4;const int v=-search_node(p,depth-1-reduction,-beta,-beta+1,ply+1,false);p.unmake_null(ns);if(v>=beta)return beta;}
+ sb::MoveList moves;sb::generate_legal(p,moves);if(moves.empty())return check?-MATE+ply:0;
+ std::array<int,256> scores{};for(int i=0;i<moves.size();++i)scores[i]=move_score(p,moves[i],ttmove,ply);
+ int best=-INF;sb::Move bestmove=sb::Move::NO_MOVE;int searched=0;
+ for(int i=0;i<moves.size();++i){int pick=i;for(int j=i+1;j<moves.size();++j)if(scores[j]>scores[pick])pick=j;std::swap(scores[i],scores[pick]);std::swap(moves[i],moves[pick]);const auto m=moves[i];sb::StateInfo st;if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
+  const bool quiet=!p.is_capture(m)&&!is_promotion(m);int d=depth-1;int score;
+  if(searched==0)score=-search_node(p,d,-beta,-alpha,ply+1,pv);
+  else {int reduction=(depth>=3&&searched>=3&&quiet&&!check)?std::min(3,1+int(std::log2(depth)*std::log2(searched+1)/2.0)):0;score=-search_node(p,d-reduction,-alpha-1,-alpha,ply+1,false);if(score>alpha&&reduction)score=-search_node(p,d,-alpha-1,-alpha,ply+1,false);if(score>alpha&&score<beta)score=-search_node(p,d,-beta,-alpha,ply+1,pv);}
+  p.unmake_move(st);if(stop_.load())return alpha;++searched;if(score>best){best=score;bestmove=m;}if(score>alpha){alpha=score;if(quiet&&ply<MAX_PLY){history_[p.side][m.from][m.to]=std::min(100000,history_[p.side][m.from][m.to]+depth*depth);}}
+  if(alpha>=beta){if(quiet&&ply<MAX_PLY){if(m!=killers_[ply][0]){killers_[ply][1]=killers_[ply][0];killers_[ply][0]=m;}history_[p.side][m.from][m.to]=std::min(100000,history_[p.side][m.from][m.to]+depth*depth*2);}break;}
+ }
+ const std::uint8_t flag=best<=original_alpha?1:(best>=beta?2:0);entry={p.key,bestmove,static_cast<std::int16_t>(score_to_tt(best,ply)),static_cast<std::uint8_t>(std::clamp(depth,0,255)),flag};return best;
+}
+SearchResult Engine::search(sb::Position root,const Limits& limits){
+ stop_.store(false);nodes_=0;timed_=false;int budget=limits.movetime_ms;
+ if(budget<=0){const int remaining=root.side==sb::WHITE?limits.wtime_ms:limits.btime_ms;const int inc=root.side==sb::WHITE?limits.winc_ms:limits.binc_ms;if(remaining>=0){budget=std::max(1,std::min(remaining/20+inc*3/4,remaining-100));budget=std::max(1,budget-std::min(250,budget/5));}}
+ if(budget>0){timed_=true;deadline_=std::chrono::steady_clock::now()+std::chrono::milliseconds(budget);}
+ SearchResult result;sb::MoveList legal;sb::generate_legal(root,legal);if(legal.empty())return result;result.best=legal[0];
+ for(int d=1;d<=std::clamp(limits.depth,1,MAX_PLY-2);++d){const int score=search_node(root,d,-INF,INF,0,true);if(stop_.load())break;Entry& e=tt_[root.key&(tt_.size()-1)];if(e.key==root.key&&e.move.from>=0)result.best=e.move;result.score=score;result.depth=d;result.nodes=nodes_;}
+ return result;
+}
+}
