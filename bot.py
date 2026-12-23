@@ -5,6 +5,7 @@ from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
 from tablebase import get_online_tablebase_move
 from elo_picker import parse_elo_command, default_elo_for_opponent
+from fair_play import RATED_ELO_REPLY, elo_settings_for_game
 # UPDATED: expose confidence-aware FEN book lookup without changing bot interfaces.
 from learning import record_game, has_position_data as learning_has_position, suggest_move as learning_suggest_move
 from game_insights import adaptive_time_limit_ms, record_game_insights, opening_key, detect_tactical_drops
@@ -29,7 +30,8 @@ def nnue_network_path():
  candidates=[]
  override=os.environ.get("SHADOWBOT_NNUE_PATH","").strip()
  if override:candidates.append(Path(override))
- candidates.extend((Path("training/artifacts/shadowbot4-sbnnue3-candidate.nnue"),
+ candidates.extend((Path("training/artifacts/shadowbot4-sbnnue3.nnue"),
+                    Path("training/artifacts/shadowbot4-sbnnue3-candidate.nnue"),
                     Path("training/artifacts/shadowbot-sbnnue2.nnue"),Path("shadowbot.nnue")))
  return next((path for path in candidates if path.is_file()),None)
 
@@ -127,6 +129,7 @@ def stockfish_hash_mb():
 SHADOWBOT_PROCESS=None
 SHADOWBOT_LOCK=threading.Lock()
 GAME_ELO={}
+GAME_RATED={}
 CURRENT_ENGINE_ELO=(False,3000)
 MOVE_OVERHEAD_MS=max(150,min(300,int(os.environ.get("STOCKFISH_MOVE_OVERHEAD_MS","200"))))
 THREADS_OVERRIDE=os.environ.get("STOCKFISH_THREADS","").strip()
@@ -395,12 +398,15 @@ FUN_COMPLIMENTS = [
 
 EVAL_OVERRIDE_OWNER = "imgoodatchesslilbro"
 
-def chat_command(gid, username, message, board=None, ply=0, room="player"):
+def chat_command(gid, username, message, board=None, ply=0, room="player", rated=False):
     """Respond to supported chat commands in the same Lichess chat room."""
     room = room if room in ("player", "spectator") else "player"
     command = message.strip().split()[0].lower() if message.strip() else ""
     elo_command, elo_value = parse_elo_command(message, ply)
-    if elo_command == "help":
+    if rated and elo_command in ("number", "max"):
+        configure_elo_picker(False, 3000, game_id=gid)
+        reply = RATED_ELO_REPLY
+    elif elo_command == "help":
         reply = "Elo commands: !elo 100-3000 (first 4 plies), !elo max (full strength, anytime)."
     elif elo_command == "max":
         try:
@@ -502,7 +508,7 @@ def game(gid,botid):
      message=(e.get("text") or "")
      if username and username.casefold()!=botid.casefold() and chat in ("player","spectator"):
       LOG.info("Received Lichess chat line: game=%s room=%s user=%s text=%r ply=%d", gid,chat,username,message,len(current_board.move_stack))
-      chat_command(gid,username,message,current_board,len(current_board.move_stack),room=chat)
+      chat_command(gid,username,message,current_board,len(current_board.move_stack),room=chat,rated=GAME_RATED.get(gid,False))
      continue
     if event_type=="gameFull":
      fen=e.get("initialFen","startpos")
@@ -513,14 +519,20 @@ def game(gid,botid):
      else:
       raise RuntimeError(f"Bot account {botid} is not a player in game {gid}")
      st=e.get("state") or {}
+     rated=bool(e.get("rated",False))
+     GAME_RATED[gid]=rated
      opponent=(e.get("black") or {}) if color==chess.WHITE else (e.get("white") or {})
      opponent_name=opponent.get("name") or opponent.get("id") or "opponent"
      is_bot=(opponent.get("title") or "").upper()=="BOT"
      speed=e.get("speed") or e.get("perf") or "blitz"
      # Maximum playing strength is the default for every opponent.
      # Lower Elo is an explicit opt-in through the in-game !elo command.
-     configure_elo_picker(False,3000,game_id=gid)
-     welcome="Shadowbot is playing at maximum strength by default. Type !elo 100-3000 during the first 4 plies to lower its strength, or !elo max anytime."
+     initial_limit,initial_elo=elo_settings_for_game(rated)
+     configure_elo_picker(initial_limit,initial_elo,game_id=gid)
+     if rated:
+      welcome=RATED_ELO_REPLY
+     else:
+      welcome="Shadowbot is playing at maximum strength by default. Type !elo 100-3000 during the first 4 plies to lower its strength, or !elo max anytime."
      active_elo="maximum strength"
      try:
       post(f"/api/bot/game/{gid}/chat",data={"room":"player","text":welcome})
@@ -567,6 +579,9 @@ def game(gid,botid):
                             "castle":prior.is_castling(reply_move)})
      last_opponent_ply=n
     elo_limit,elo_value=GAME_ELO.get(gid,(False,3000))
+    if GAME_RATED.get(gid,False):
+     elo_limit,elo_value=False,3000
+     GAME_ELO[gid]=(False,3000)
     st["_elo_limit"]=elo_limit
     st["_elo_value"]=elo_value
     last=n
@@ -626,6 +641,7 @@ def game(gid,botid):
   LOG.exception("Game worker stopped: game=%s",gid)
  finally:
   GAME_ELO.pop(gid,None)
+  GAME_RATED.pop(gid,None)
   with LOCK:ACTIVE.discard(gid)
 # UPDATED: Training ladder. Move to the next opponent only when the current
 # opponent explicitly declines; accepted games are handled by the normal game
