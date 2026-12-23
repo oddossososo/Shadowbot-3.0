@@ -13,13 +13,15 @@ namespace nnue3 = shadowbot::nnue3;
 namespace sb4 {
 constexpr int INF=32000, MATE=30000, MAX_PLY=128;
 struct Limits {
-    int depth=64, movetime_ms=0, wtime_ms=-1, btime_ms=-1, winc_ms=0, binc_ms=0;
+    int depth=64, movetime_ms=0, wtime_ms=-1, btime_ms=-1, winc_ms=0, binc_ms=0, move_overhead_ms=50;
 };
 struct SearchResult { sb::Move best=sb::Move::NO_MOVE; int score=0, depth=0; std::uint64_t nodes=0; };
 class Engine {
 public:
     Engine();
     void new_game();
+    bool resize_hash(int megabytes);
+    int hash_megabytes() const noexcept { return hash_mb_; }
     void stop() noexcept { stop_.store(true,std::memory_order_relaxed); }
     bool set_eval_file(const std::string& path);
     const std::string& eval_file() const noexcept { return eval_file_; }
@@ -30,6 +32,7 @@ public:
 private:
     struct Entry { std::uint64_t key=0; sb::Move move=sb::Move::NO_MOVE; std::int16_t score=0; std::uint8_t depth=0,flag=0; };
     std::vector<Entry> tt_;
+    int hash_mb_=64;
     std::array<std::array<sb::Move,2>,MAX_PLY> killers_{};
     std::array<std::array<std::array<int,64>,64>,2> history_{};
     std::array<std::array<sb::Move,64>,64> countermove_{};
