@@ -51,7 +51,7 @@ int main(){
  while(std::getline(std::cin,line)){
   const auto t=split(line);if(t.empty())continue;
   if(t[0]=="uci"){
-   std::cout<<"id name Shadowbot 4.0\nid author acoder\noption name EvalFile type string default\nuciok"<<std::endl;
+   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name EvalFile type string default\nuciok"<<std::endl;
   }
   else if(t[0]=="setoption"){
    const auto pos=line.find("name EvalFile");
