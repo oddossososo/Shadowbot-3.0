@@ -16,6 +16,12 @@ int victim_value(const sb::Position& p,const sb::Move& m){
 }
 int center_bonus(int sq){const int f=sb::file_of(sq),r=sb::rank_of(sq);return 7-(std::abs(3-f)+std::abs(3-r));}
 int relative_rank(sb::Color c,int sq){return c==sb::WHITE?sb::rank_of(sq):7-sb::rank_of(sq);}
+bool has_non_pawn_material(const sb::Position& p,sb::Color side){
+    for(int sq=0;sq<64;++sq){const auto pc=p.board[sq];if(pc&&sb::color_of(pc)==side){
+        const auto t=sb::type_of(pc);if(t==sb::KNIGHT||t==sb::BISHOP||t==sb::ROOK||t==sb::QUEEN)return true;
+    }}
+    return false;
+}
 
 // Detect a king trapped on g1/g8 behind the f/g/h pawn wall.
 int back_rank_trap_penalty(const sb::Position& p,sb::Color side){
@@ -260,6 +266,17 @@ int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int bet
     if(should_stop()) return evaluate(p,acc);
     ++nodes_;
     if(p.halfmove>=100||p.isInsufficientMaterial())return 0;
+    const bool already_recorded=repetition_path_[ply]&&path_keys_[ply]==p.key;
+    if(!already_recorded){
+        const bool allowed=ply>0&&repetition_path_[ply-1];
+        repetition_path_[ply]=allowed;
+        if(allowed){
+            int occurrences=0;
+            for(const auto key:repetition_history_)if(key==p.key&&++occurrences>=2)return 0;
+            for(int i=0;i<ply;++i)if(repetition_path_[i]&&path_keys_[i]==p.key&&++occurrences>=2)return 0;
+        }
+        path_keys_[ply]=p.key;
+    }
     const bool check=p.in_check(p.side);const int stand=check?-INF:evaluate(p,acc);
     if(!check){if(stand>=beta)return beta;if(stand>alpha)alpha=stand;}
     sb::MoveList moves;sb::generate_legal(p,moves);
@@ -318,11 +335,19 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     if(entry.key==p.key){ttmove=entry.move;if(entry.depth>=depth&&!pv){const int v=score_from_tt(entry.score,ply);if(entry.flag==0)return v;if(entry.flag==1&&v<=alpha)return v;if(entry.flag==2&&v>=beta)return v;}}
     const int static_eval=evaluate(p,acc);
     if(!pv&&!check&&depth<=6&&static_eval-110*depth>=beta)return static_eval-110*depth;
-    if(depth>=3&&!check&&ply>0){
+    // Null-move pruning is unsafe in king-and-pawn endings (zugzwang).
+    // Keep it for positions with real non-pawn material and verify deep cutoffs.
+    if(depth>=3&&!check&&ply>0&&beta<MATE-MAX_PLY&&has_non_pawn_material(p,p.side)){
         sb::StateInfo ns;p.make_null(ns);
         const int reduction=2+depth/4;
         const int v=-search_node(p,acc,depth-1-reduction,-beta,-beta+1,ply+1,false,sb::Move::NO_MOVE);
-        p.unmake_null(ns);if(v>=beta)return beta;
+        p.unmake_null(ns);
+        if(v>=beta){
+            if(depth>=7){
+                const int verify=search_node(p,acc,depth-1-reduction,beta-1,beta,ply,false,previous);
+                if(verify>=beta)return beta;
+            }else return beta;
+        }
     }
     sb::MoveList moves;sb::generate_legal(p,moves);if(moves.empty())return check?-MATE+ply:0;
     std::array<int,256> scores{};for(int i=0;i<moves.size();++i)scores[i]=move_score(p,moves[i],ttmove,ply,previous);
