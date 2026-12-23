@@ -92,7 +92,7 @@ int main(){
  while(std::getline(std::cin,line)){
   const auto t=split(line);if(t.empty())continue;
   if(t[0]=="uci"){
-   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name EvalFile type string default\noption name UCI_LimitStrength type check default false\noption name UCI_Elo type spin default 3000 min 400 max 3000\nuciok"<<std::endl;
+   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name OutOfBook type check default false\noption name EvalFile type string default\noption name UCI_LimitStrength type check default false\noption name UCI_Elo type spin default 3000 min 400 max 3000\nuciok"<<std::endl;
   }
   else if(t[0]=="setoption"){
    const auto name_pos=line.find("name ");
