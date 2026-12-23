@@ -93,7 +93,7 @@ def forward(ids, turns, buckets, fb, fw, ow, bias):
     a = clipped[rows, stm_view]
     b = clipped[rows, 1-stm_view]
     pair = (a*b) / 256.0
-    pred = np.einsum("bi,bi->b", pair, ow[buckets]) / (QA*QB) + bias
+    pred = np.einsum("bi,bi->b", pair, ow[buckets]) * (SCALE/(QA*QB)) + bias
     return pred, (acc, clipped, a, b, pair, stm_view)
 
 
@@ -104,13 +104,13 @@ def train(train_data, valid_data, epochs, batch_size, seed, lr):
     fb = np.full(ACC, 12.0, np.float32)
     fw = rng.normal(0,0.025,(FEATURES,ACC)).astype(np.float32)
     ow = rng.normal(0,0.02,(HEADS,OUT)).astype(np.float32)
-    bias = np.float32(np.average(y/ SCALE, weights=sw))
+    bias = np.float32(np.average(y, weights=sw))
     best = None; best_loss = float("inf"); stale = 0
     for epoch in range(epochs):
         order = rng.permutation(len(ids)); losses=[]
         for start in range(0,len(order),batch_size):
             ix=order[start:start+batch_size]
-            xb,yb,wb,tb,bb=ids[ix],y[ix]/SCALE,sw[ix],turns[ix],buckets[ix]
+            xb,yb,wb,tb,bb=ids[ix],y[ix],sw[ix],turns[ix],buckets[ix]
             wb=wb/max(1e-6,float(wb.mean()))
             pred,cache=forward(xb,tb,bb,fb,fw,ow,bias)
             acc,clipped,a,b,pair,stm_view=cache
@@ -119,9 +119,9 @@ def train(train_data, valid_data, epochs, batch_size, seed, lr):
             grad_ow=np.zeros_like(ow)
             for head in np.unique(bb):
                 mask=bb==head
-                grad_ow[head]=(pair[mask].T@d[mask])/(QA*QB)
+                grad_ow[head]=(pair[mask].T@d[mask])*(SCALE/(QA*QB))
             grad_bias=np.sum(d)
-            gp=d[:,None]*ow[bb]/(QA*QB)
+            gp=d[:,None]*ow[bb]*(SCALE/(QA*QB))
             ga=gp*b/256.0; gb=gp*a/256.0
             gacc=np.zeros((len(xb),2,ACC),np.float32)
             rows=np.arange(len(xb))
@@ -142,8 +142,8 @@ def train(train_data, valid_data, epochs, batch_size, seed, lr):
             np.clip(fw,-32760,32760,out=fw)
             np.clip(ow,-127,127,out=ow)
         vp,_=forward(vi,vturns,vbuckets,fb,fw,ow,bias)
-        val=float(np.average(((vp* SCALE)-vy)**2,weights=vs))
-        print(f"epoch {epoch+1}/{epochs} train_mse_cp2={np.mean(losses)*SCALE*SCALE:.1f} validation_mse_cp2={val:.1f}",flush=True)
+        val=float(np.average((vp-vy)**2,weights=vs))
+        print(f"epoch {epoch+1}/{epochs} train_mse_cp2={np.mean(losses):.1f} validation_mse_cp2={val:.1f}",flush=True)
         if val<best_loss:
             best_loss=val; best=(fb.copy(),fw.copy(),ow.copy(),float(bias)); stale=0
         else: stale+=1
@@ -158,7 +158,7 @@ def main():
     ap.add_argument("--dataset",required=True); ap.add_argument("--move-costs")
     ap.add_argument("--output",default="training/artifacts/sbnnue3-float.npz")
     ap.add_argument("--epochs",type=int,default=20); ap.add_argument("--batch-size",type=int,default=64)
-    ap.add_argument("--seed",type=int,default=7); ap.add_argument("--learning-rate",type=float,default=0.00002)
+    ap.add_argument("--seed",type=int,default=7); ap.add_argument("--learning-rate",type=float,default=0.0005)
     ap.add_argument("--wdl-lambda",type=float,default=0.25)
     a=ap.parse_args()
     if a.epochs<1 or a.batch_size<1 or not 0<=a.wdl_lambda<=1: ap.error("invalid training options")
