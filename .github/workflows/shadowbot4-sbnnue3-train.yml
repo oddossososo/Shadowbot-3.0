@@ -11,12 +11,12 @@ on:
       games:
         description: Number of self-play games
         required: false
-        default: "100"
+        default: "150"
         type: string
       depth:
         description: Search depth for self-play
         required: false
-        default: "3"
+        default: "4"
         type: string
       epochs:
         description: Training epochs
@@ -55,7 +55,8 @@ jobs:
           python shadowbot4/generate_selfplay.py \
             --engine ./build-shadowbot4/shadowbot4 \
             --output training/selfplay/shadowbot4-selfplay.jsonl \
-            --games "$GAMES" --depth "$DEPTH" --max-plies 240
+            --games "$GAMES" --depth "$DEPTH" --max-plies 300 --seed 7 \\
+            --opening-min-plies 4 --opening-max-plies 10
           test -s training/selfplay/shadowbot4-selfplay.jsonl
           mkdir -p training/memory
           if curl -fsSL --retry 3 --retry-delay 2 \
