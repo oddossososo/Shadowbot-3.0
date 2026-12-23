@@ -27,6 +27,21 @@ add_library(shadowbot4_core
   bitboard.cpp attacks.cpp position.cpp movegen.cpp nnue3.cpp engine.cpp
 )
 target_include_directories(shadowbot4_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+# Embed the promoted SNN3 binary directly into the engine when it is available
+# at configure time. GNU/Clang assemblers support .incbin on Linux and MinGW.
+set(SHADOWBOT4_NNUE_ARTIFACT "${CMAKE_CURRENT_SOURCE_DIR}/../training/artifacts/shadowbot4-sbnnue3.nnue")
+if(EXISTS "${SHADOWBOT4_NNUE_ARTIFACT}")
+  enable_language(ASM)
+  file(TO_CMAKE_PATH "${SHADOWBOT4_NNUE_ARTIFACT}" SHADOWBOT4_NNUE_ARTIFACT_ASM)
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/embedded_nnue3.S"
+    ".section .rodata\n.balign 16\n.global shadowbot4_nnue3_start\n.global shadowbot4_nnue3_end\nshadowbot4_nnue3_start:\n.incbin \"${SHADOWBOT4_NNUE_ARTIFACT_ASM}\"\nshadowbot4_nnue3_end:\n")
+  target_sources(shadowbot4_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/embedded_nnue3.S")
+  target_compile_definitions(shadowbot4_core PUBLIC SHADOWBOT_HAS_EMBEDDED_NNUE3=1)
+  message(STATUS "Embedding promoted SNN3 network: ${SHADOWBOT4_NNUE_ARTIFACT}")
+else()
+  message(STATUS "No promoted SNN3 artifact found; using handcrafted evaluation fallback")
+endif()
 target_compile_options(shadowbot4_core PRIVATE
   $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
   $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:-O3 -DNDEBUG>
