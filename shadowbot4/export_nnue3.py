@@ -57,7 +57,7 @@ def export(source: str, destination: str) -> int:
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--input",required=True,help="NPZ written by train_nnue3.py")
-    ap.add_argument("--output",default="training/artifacts/shadowbot-sbnnue3.candidate.nnue")
+    ap.add_argument("--output",default="training/artifacts/shadowbot4-sbnnue3-candidate.nnue")
     args=ap.parse_args(); export(args.input,args.output)
 
 if __name__=="__main__": main()
