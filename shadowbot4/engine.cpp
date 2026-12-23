@@ -226,7 +226,7 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
             break;
         }
         if(stop_.load())break;
-        Entry& e=tt_[root.key&(tt_.size()-1)];if(e.key==root.key&&e.move.from>=0)result.best=e.move;
+        Entry& e=tt_[root.key%tt_.size()];if(e.key==root.key&&e.move.from>=0)result.best=e.move;
         result.score=score;result.depth=d;result.nodes=nodes_;previous_score=score;
     }
     return result;
