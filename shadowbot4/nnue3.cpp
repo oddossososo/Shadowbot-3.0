@@ -150,13 +150,9 @@ int feature_index(const sb::Position& p,sb::Square square,sb::Color perspective)
     return king_bucket(p,perspective)*INPUTS+relative*64+rank*8+file;
 }
 namespace {
-int feature_index_for_piece(const sb::Position& p,int square,sb::Piece pc,sb::Color perspective) {
-    int sq=square;if(perspective==sb::BLACK)sq^=56;
-    int file=sb::file_of(sq),rank=sb::rank_of(sq);
-    const int k=p.king_square(perspective);
-    if(k>=0&&sb::file_of(k)>=4)file=7-file;
+int feature_index_for_piece(int bucket,int canonical_square,sb::Piece pc,sb::Color perspective) {
     const int relative=(sb::color_of(pc)==perspective?0:6)+int(sb::type_of(pc));
-    return king_bucket(p,perspective)*INPUTS+relative*64+rank*8+file;
+    return bucket*INPUTS+relative*64+sb::rank_of(canonical_square)*8+sb::file_of(canonical_square);
 }
 void add_feature(std::array<std::int32_t,ACC_SIZE>& sums,const std::int16_t* weights,int sign) {
 #if defined(__x86_64__) || defined(__i386__)
@@ -182,9 +178,20 @@ void add_feature(std::array<std::int32_t,ACC_SIZE>& sums,const std::int16_t* wei
     for(int i=0;i<ACC_SIZE;++i)sums[i]+=sign*std::int32_t(weights[i]);
 #endif
 }
-std::array<std::uint64_t,12> bitboards(const sb::Position& p) {
+std::array<std::uint64_t,12> bitboards(const sb::Position& p,sb::Color perspective) {
     std::array<std::uint64_t,12> result{};
-    int i=0;for(int color=0;color<2;++color)for(int type=0;type<6;++type)result[i++]=p.piece_bb[color][type];
+    const int king=p.king_square(perspective);
+    const bool mirror=king>=0&&sb::file_of(king)>=4;
+    int i=0;
+    for(int color=0;color<2;++color)for(int type=0;type<6;++type) {
+        std::uint64_t bits=p.piece_bb[color][type],canonical=0;
+        while(bits){const int sq=__builtin_ctzll(bits);bits&=bits-1;int target=sq;
+            if(perspective==sb::BLACK)target^=56;
+            if(mirror)target=(sb::rank_of(target)*8)+(7-sb::file_of(target));
+            canonical|=std::uint64_t(1)<<target;
+        }
+        result[i++]=canonical;
+    }
     return result;
 }
 }
@@ -217,7 +224,7 @@ void refresh_perspective(const Network& n,const sb::Position& p,sb::Color color,
     const int perspective=color==sb::WHITE?0:1;
     const int bucket=king_bucket(p,color);
     auto& cache=n.finny[perspective][bucket];
-    const auto current=bitboards(p);
+    const auto current=bitboards(p,color);
     std::array<std::int32_t,ACC_SIZE> sums{};
     if(cache.valid) {
         for(int i=0;i<ACC_SIZE;++i)sums[i]=cache.accumulator[i];
@@ -228,15 +235,20 @@ void refresh_perspective(const Network& n,const sb::Position& p,sb::Color color,
             while(changed) {
                 const int sq=__builtin_ctzll(changed);changed&=changed-1;
                 const bool was=(cache.piece_bitboards[slot]&(std::uint64_t(1)<<sq))!=0;
-                const int feature=feature_index_for_piece(p,sq,pc,color);
+                const int feature=feature_index_for_piece(bucket,sq,pc,color);
                 add_feature(sums,n.feature_weights.data()+std::size_t(feature)*ACC_SIZE,was?-1:1);
             }
         }
     } else {
         for(int i=0;i<ACC_SIZE;++i)sums[i]=n.feature_bias[i];
-        for(int sq=0;sq<64;++sq)if(p.board[sq]!=sb::EMPTY) {
-            const int feature=feature_index(p,sq,color);
-            add_feature(sums,n.feature_weights.data()+std::size_t(feature)*ACC_SIZE,1);
+        for(int slot=0;slot<12;++slot) {
+            std::uint64_t bits=current[slot];
+            const int color_index=slot/6,type_index=slot%6;
+            const auto pc=sb::make_piece(static_cast<sb::Color>(color_index),static_cast<sb::PieceType>(type_index));
+            while(bits){const int sq=__builtin_ctzll(bits);bits&=bits-1;
+                const int feature=feature_index_for_piece(bucket,sq,pc,color);
+                add_feature(sums,n.feature_weights.data()+std::size_t(feature)*ACC_SIZE,1);
+            }
         }
     }
     for(int i=0;i<ACC_SIZE;++i)cache.accumulator[i]=static_cast<std::int16_t>(clamp_acc(sums[i]));
