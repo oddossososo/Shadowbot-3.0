@@ -49,7 +49,7 @@ std::filesystem::path executable_directory(){
  return std::filesystem::current_path();
 }
 std::string resolve_eval_path(const std::string& raw){
- if(raw.empty())return raw;
+ if(raw.empty()||raw=="<embedded>")return raw;
  std::filesystem::path p(raw);
  if(p.is_absolute())return p.lexically_normal().string();
  std::error_code ec; auto beside=executable_directory()/p;
@@ -91,12 +91,21 @@ void bench(int depth){
 }
 }
 int main(){
- sb::init_attacks();sb::init_zobrist();board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+ sb::init_attacks();sb::init_zobrist();board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKbnr w KQkq - 0 1");
+#ifdef SHADOWBOT_HAS_EMBEDDED_NNUE3
+ engine.set_eval_file("<embedded>");
+#endif
  std::string line;
  while(std::getline(std::cin,line)){
   const auto t=split(line);if(t.empty())continue;
   if(t[0]=="uci"){
-   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name OutOfBook type check default false\noption name EvalFile type string default\noption name UCI_LimitStrength type check default false\noption name UCI_Elo type spin default 3000 min 100 max 3000\nuciok"<<std::endl;
+   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name OutOfBook type check default false\n";
+#ifdef SHADOWBOT_HAS_EMBEDDED_NNUE3
+   std::cout<<"option name EvalFile type string default <embedded>\n";
+#else
+   std::cout<<"option name EvalFile type string default\n";
+#endif
+   std::cout<<"option name UCI_LimitStrength type check default false\noption name UCI_Elo type spin default 3000 min 100 max 3000\nuciok"<<std::endl;
   }
   else if(t[0]=="setoption"){
    const auto name_pos=line.find("name ");
