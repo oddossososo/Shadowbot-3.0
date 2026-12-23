@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 #include <new>
+#include <random>
 
 namespace sb4 {
 namespace {
@@ -40,6 +41,7 @@ bool Engine::set_eval_file(const std::string& path){
 }
 bool Engine::should_stop(){
     if(stop_.load(std::memory_order_relaxed))return true;
+    if(node_limit_ && nodes_>=node_limit_){stop_.store(true,std::memory_order_relaxed);return true;}
     if(timed_&&(nodes_&2047u)==0&&std::chrono::steady_clock::now()>=deadline_){stop_.store(true);return true;}
     return false;
 }
@@ -182,6 +184,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         }
         p.unmake_move(st);if(stop_.load())return alpha;++searched;
         if(score>best){best=score;bestmove=m;}
+        if(ply==0)root_scores_.push_back({m,score});
         if(score>alpha){
             alpha=score;
             if(quiet&&ply<MAX_PLY)history_[p.side][m.from][m.to]=std::min(100000,history_[p.side][m.from][m.to]+depth*depth);
@@ -204,7 +207,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     return best;
 }
 SearchResult Engine::search(sb::Position root,const Limits& limits){
-    stop_.store(false);nodes_=0;timed_=false;int budget=limits.movetime_ms;
+    stop_.store(false);nodes_=0;timed_=false;node_limit_=limits.strength_limit?limits.node_limit:0;root_scores_.clear();int budget=limits.movetime_ms;
     if(budget<=0){const int remaining=root.side==sb::WHITE?limits.wtime_ms:limits.btime_ms;const int inc=root.side==sb::WHITE?limits.winc_ms:limits.binc_ms;if(remaining>=0){budget=std::max(1,std::min(remaining/20+inc*3/4,remaining-100));budget=std::max(1,budget-std::min(250,budget/5));}}
     if(budget>0){
         const int overhead=std::clamp(limits.move_overhead_ms,0,5000);
@@ -214,11 +217,13 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
     SearchResult result;sb::MoveList legal;sb::generate_legal(root,legal);if(legal.empty())return result;result.best=legal[0];
     nnue3::Accumulator root_acc{};if(net_.loaded)nnue3::refresh(net_,root,root_acc);
     int previous_score=0;
+    std::vector<std::pair<sb::Move,int>> completed_root_scores;
     for(int d=1;d<=std::clamp(limits.depth,1,MAX_PLY-2);++d){
         int alpha=d>1?std::max(-INF,previous_score-45):-INF;
         int beta=d>1?std::min(INF,previous_score+45):INF;
         int score=0;
         while(true){
+            root_scores_.clear();
             score=search_node(root,root_acc,d,alpha,beta,0,true,sb::Move::NO_MOVE);
             if(stop_.load())break;
             if(score<=alpha){alpha=std::max(-INF,alpha-120);beta=std::min(INF,beta+40);continue;}
@@ -226,8 +231,29 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
             break;
         }
         if(stop_.load())break;
+        completed_root_scores=root_scores_;
         Entry& e=tt_[root.key%tt_.size()];if(e.key==root.key&&e.move.from>=0)result.best=e.move;
         result.score=score;result.depth=d;result.nodes=nodes_;previous_score=score;
+    }
+    if(limits.strength_limit){
+        const auto& candidates=completed_root_scores.empty()?root_scores_:completed_root_scores;
+        if(!candidates.empty()){
+            int best_score=-INF;
+            for(const auto& item:candidates)best_score=std::max(best_score,item.second);
+            std::vector<double> weights;weights.reserve(candidates.size());double total=0.0;
+            const double temperature=std::max(1.0,limits.strength_tolerance_cp/3.0);
+            for(const auto& item:candidates){
+                const int loss=best_score-item.second;
+                const double w=loss>limits.strength_tolerance_cp?0.0:std::exp(-double(loss)/temperature);
+                weights.push_back(w);total+=w;
+            }
+            if(total>0.0){
+                static thread_local std::mt19937_64 rng(std::random_device{}());
+                std::uniform_real_distribution<double> pick(0.0,total);
+                double x=pick(rng);
+                for(std::size_t i=0;i<candidates.size();++i){x-=weights[i];if(x<=0.0&&weights[i]>0.0){result.best=candidates[i].first;break;}}
+            }
+        }
     }
     return result;
 }
