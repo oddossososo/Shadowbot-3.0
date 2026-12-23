@@ -43,4 +43,5 @@ void refresh_perspective(const Network&, const sb::Position&, sb::Color, Accumul
 void refresh(const Network&, const sb::Position&, Accumulator&);
 void update(const Network&, const sb::Position& before, const sb::Position& after, Accumulator&);
 int evaluate(const Network&, const sb::Position&, const Accumulator* = nullptr);
+bool simd_parity_test();
 }
