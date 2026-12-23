@@ -25,6 +25,7 @@ jobs:
           python -m py_compile bot.py elo_picker.py game_insights.py tablebase.py training/train_nnue.py training/build_teacher_dataset.py training/generate_selfplay.py railway/publish_nnue.py shadowbot4/generate_selfplay.py shadowbot4/train_nnue3.py shadowbot4/export_nnue3.py
           python -m unittest discover -s tests -p "test_nnue_memory.py" -v
           python -m unittest discover -s tests -p "test_elo_picker.py" -v
+          python -m unittest discover -s tests -p "test_fair_play.py" -v
           python -m unittest discover -s tests -p "test_game_insights.py" -v
           python -m unittest discover -s tests -p "test_tablebase.py" -v
           python -m unittest discover -s tests -p "test_nnue3_training.py" -v
@@ -67,6 +68,22 @@ jobs:
           grep -q 'UCI_Elo set to 100' <<< "$limited"
           grep -q 'bestmove' <<< "$limited"
           grep -Eq 'bench depth [1-8] nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the production Railway Docker image
+        run: docker build --pull -t shadowbot4-railway .
+      - name: Smoke-test the C++ engine inside the production image
+        shell: bash
+        run: |
+          output="$(printf 'uci\\nisready\\nposition startpos\\ngo depth 4\\nquit\\n' | docker run -i --rm --entrypoint /app/build-sb4/shadowbot4 shadowbot4-railway)"
+          echo "$output"
+          grep -q 'id name Shadowbot 4.0' <<< "$output"
+          grep -q 'uciok' <<< "$output"
+          grep -q 'readyok' <<< "$output"
+          grep -q 'bestmove' <<< "$output"
 
   windows-x64:
     runs-on: windows-latest
