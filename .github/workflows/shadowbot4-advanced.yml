@@ -28,6 +28,12 @@ jobs:
           echo "$output"
           grep -q 'uciok' <<< "$output"
           grep -q 'readyok' <<< "$output"
+          opts="$(printf 'uci\\nsetoption name Hash value 16\\nsetoption name Threads value 1\\nsetoption name Move Overhead value 25\\nisready\\nquit\\n' | ./build-shadowbot4/shadowbot4)"
+          echo "$opts"
+          grep -q 'option name Hash type spin default 64 min 1 max 2048' <<< "$opts"
+          grep -q 'option name Threads type spin default 1 min 1 max 1' <<< "$opts"
+          grep -q 'Hash set to 16 MB' <<< "$opts"
+          grep -q 'Move Overhead set to 25 ms' <<< "$opts"
           grep -Eq 'bench depth [1-8] nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
 
   windows-x64:
@@ -67,6 +73,16 @@ jobs:
           bench="$(printf 'position startpos\nbench 8\nquit\n' | "$exe")"
           echo "$bench"
           grep -Eq 'bench depth [1-8] nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$bench"
+      - name: Audit Windows executable imports
+        shell: msys2 {0}
+        run: |
+          objdump -p ./build-shadowbot4-win64/shadowbot4-win64.exe > imports.txt
+          grep 'DLL Name:' imports.txt
+          if grep -Eiq 'libstdc\\+\\+|libgcc|libwinpthread|libatomic' imports.txt; then
+            echo "Unexpected MinGW runtime DLL dependency detected."
+            exit 1
+          fi
+          echo "No MinGW runtime DLL imports detected."
       - name: Upload standalone Windows executable and README
         uses: actions/upload-artifact@v4
         with:
