@@ -40,38 +40,41 @@ def feature_indices(board: chess.Board) -> np.ndarray:
     return result
 
 
-def target_cp(row: dict, board: chess.Board, wdl_lambda: float) -> float:
-    cp = float(row["consensus_cp"]) * (1 if board.turn else -1)
-    p_teacher = 1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, cp / 400.0))))
-    result = row.get("result")
-    p_wdl = 0.5 if result is None else ((float(result) * (1 if board.turn else -1)) + 1) / 2
-    p = min(0.9975, max(0.0025, wdl_lambda * p_wdl + (1-wdl_lambda) * p_teacher))
-    return 400.0 * math.log(p / (1.0-p))
+def target_cp(row: dict, board: chess.Board) -> float:
+    """Result-only target from a verified Shadowbot 4.0 self-play game."""
+    result = float(row["result"])
+    if result not in (-1.0, 0.0, 1.0):
+        raise ValueError("self-play result must be -1, 0, or 1")
+    return 400.0 * result * (1 if board.turn else -1)
 
 
-def load_dataset(path: str, move_costs: str | None, wdl_lambda: float):
+def load_dataset(path: str):
     train, valid = [], []
-    def add(row, board, target, weight=1.0):
-        item = (feature_indices(board), float(target), float(weight), board.turn,
+    seen_games = set()
+    def add(row, board):
+        if row.get("source") != "shadowbot4-selfplay":
+            raise ValueError("Rejected non-self-play row: source must be shadowbot4-selfplay")
+        if "consensus_cp" in row or "teacher" in row or "teacher_cp" in row:
+            raise ValueError("Rejected teacher-labelled row; Shadowbot 4.0 training is result-only self-play")
+        game_id = row.get("game_id")
+        if not isinstance(game_id, str) or not game_id:
+            raise ValueError("Every self-play row must contain a game_id")
+        result = float(row["result"])
+        if result not in (-1.0, 0.0, 1.0):
+            raise ValueError("result must be -1, 0, or 1")
+        item = (feature_indices(board), target_cp(row, board), 1.0, board.turn,
                 min(HEADS-1, max(0, (len(board.piece_map())-2)//4)))
         (valid if row.get("split") == "validation" else train).append(item)
+        seen_games.add(game_id)
     for raw in Path(path).read_text(encoding="utf-8").splitlines():
         if not raw.strip(): continue
-        row = json.loads(raw); board = chess.Board(row["fen"])
-        if not board.is_valid(): raise ValueError("Invalid FEN in teacher dataset: "+row["fen"])
-        tags = set(row.get("strata", [])); weight = 1.0
-        for tag, factor in (("closed_pawn_middlegame",1.35),("dynamic_king_attack",1.35),
-                            ("complex_endgame",1.20),("tactical",1.25)):
-            if tag in tags: weight *= factor
-        add(row, board, target_cp(row, board, wdl_lambda), weight)
-    if move_costs:
-        for raw in Path(move_costs).read_text(encoding="utf-8").splitlines():
-            if not raw.strip(): continue
-            row = json.loads(raw); board = chess.Board(row["after_fen"])
-            add(row, board, -float(row["evaluation_after_cp"]),
-                1.5 if float(row.get("cost_cp", 0)) >= 100 else 1.2)
+        row = json.loads(raw)
+        board = chess.Board(row["fen"])
+        if not board.is_valid(): raise ValueError("Invalid FEN in self-play dataset: "+row["fen"])
+        add(row, board)
     if len(train) < 32 or len(valid) < 8:
-        raise ValueError(f"Need >=32 train and >=8 validation rows; got {len(train)}/{len(valid)}")
+        raise ValueError(f"Need >=32 train and >=8 validation self-play rows; got {len(train)}/{len(valid)}")
+    print(f"Verified source=shadowbot4-selfplay games={len(seen_games)}", flush=True)
     def pack(rows):
         return (np.stack([x[0] for x in rows]), np.asarray([x[1] for x in rows],np.float32),
                 np.asarray([x[2] for x in rows],np.float32),
@@ -170,14 +173,14 @@ def train(train_data, valid_data, epochs, batch_size, seed, lr):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset",required=True); ap.add_argument("--move-costs")
+    ap.add_argument("--dataset",required=True,help="JSONL containing source=shadowbot4-selfplay result-only positions")
     ap.add_argument("--output",default="training/artifacts/sbnnue3-float.npz")
     ap.add_argument("--epochs",type=int,default=20); ap.add_argument("--batch-size",type=int,default=64)
     ap.add_argument("--seed",type=int,default=7); ap.add_argument("--learning-rate",type=float,default=0.0005)
-    ap.add_argument("--wdl-lambda",type=float,default=0.25)
+    
     a=ap.parse_args()
-    if a.epochs<1 or a.batch_size<1 or not 0<=a.wdl_lambda<=1: ap.error("invalid training options")
-    tr,va=load_dataset(a.dataset,a.move_costs,a.wdl_lambda)
+    if a.epochs<1 or a.batch_size<1: ap.error("invalid training options")
+    tr,va=load_dataset(a.dataset)
     print(f"Loaded SBNNUE3 rows: train={len(tr[0])}, validation={len(va[0])}",flush=True)
     fb,fw,ow,bias=train(tr,va,a.epochs,a.batch_size,a.seed,a.learning_rate)
     out=Path(a.output); out.parent.mkdir(parents=True,exist_ok=True)
