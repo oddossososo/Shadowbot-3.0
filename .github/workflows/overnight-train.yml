@@ -1,6 +1,7 @@
 name: Overnight SBNNUE2 training
 on:
-  # Manual fallback only; continuous weekly training runs on the Railway worker.
+  schedule:
+    - cron: "30 0 * * 1-5"
   workflow_dispatch:
     inputs:
       pgn_url:
@@ -33,6 +34,8 @@ on:
         required: false
         default: "12"
         type: string
+  push:
+    branches: [main]
 permissions:
   contents: write
 concurrency:
