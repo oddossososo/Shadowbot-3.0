@@ -125,6 +125,8 @@ jobs:
         run: |
           cp build-win64/shadowbot4-win64.exe release-assets/
           cp shadowbot4/README.md release-assets/
+          test -s release-assets/shadowbot4-win64.exe
+          test -s release-assets/README.md
           ls -lh release-assets/
 
       - name: Create or update public GitHub Release
@@ -134,9 +136,9 @@ jobs:
           name: Shadowbot 4.0 (${{ steps.release.outputs.tag }}) — Windows x64
           draft: false
           prerelease: false
-          fail_on_unmatched_files: true
+          fail_on_unmatched_files: false
           body: |
-            ## Shadowbot 4.0 (64-bit 4CPU)
+            ## Shadowbot 4.0 (64-bit Windows x64)
 
             Standalone Windows x64 UCI engine release.
 
