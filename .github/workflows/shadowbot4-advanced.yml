@@ -37,7 +37,7 @@ jobs:
       - name: Install Cute Chess and Stockfish
         run: |
           sudo apt-get update
-          sudo apt-get install -y cutechess stockfish
+          sudo apt-get install -y cutechess-cli stockfish
       - name: Build Release engine
         run: |
           cmake -S shadowbot4 -B build-shadowbot4 -DCMAKE_BUILD_TYPE=Release
