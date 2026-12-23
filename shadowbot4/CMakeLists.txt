@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.20)
+project(Shadowbot4 VERSION 4.0.0 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+find_package(Threads REQUIRED)
+add_library(shadowbot4_core bitboard.cpp attacks.cpp position.cpp movegen.cpp engine.cpp)
+target_include_directories(shadowbot4_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(shadowbot4_core PRIVATE
+  $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+  $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:-O3 -DNDEBUG>
+)
+add_executable(shadowbot4 main.cpp)
+target_link_libraries(shadowbot4 PRIVATE shadowbot4_core Threads::Threads)
+target_compile_options(shadowbot4 PRIVATE
+  $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+  $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:-O3 -DNDEBUG>
+)
+enable_testing()
+add_executable(shadowbot4_perft_test perft_test.cpp)
+target_link_libraries(shadowbot4_perft_test PRIVATE shadowbot4_core)
+add_test(NAME shadowbot4_startpos_perft5 COMMAND shadowbot4_perft_test)
