@@ -19,9 +19,9 @@ inline constexpr int QA = 255;
 inline constexpr int QB = 64;
 inline constexpr int SCALE = 400;
 
-struct Accumulator {
-    std::array<std::int16_t, ACC_SIZE> white{};
-    std::array<std::int16_t, ACC_SIZE> black{};
+struct alignas(64) Accumulator {
+    alignas(64) std::array<std::int16_t, ACC_SIZE> white{};
+    alignas(64) std::array<std::int16_t, ACC_SIZE> black{};
 };
 struct Network {
     bool loaded = false;
