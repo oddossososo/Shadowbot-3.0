@@ -55,7 +55,7 @@ jobs:
           python shadowbot4/generate_selfplay.py \
             --engine ./build-shadowbot4/shadowbot4 \
             --output training/selfplay/shadowbot4-selfplay.jsonl \
-            --games "$GAMES" --depth "$DEPTH" --max-plies 300 --seed 7 \\
+            --games "$GAMES" --depth "$DEPTH" --max-plies 300 --seed 7 \
             --opening-min-plies 4 --opening-max-plies 10
           test -s training/selfplay/shadowbot4-selfplay.jsonl
           mkdir -p training/memory
