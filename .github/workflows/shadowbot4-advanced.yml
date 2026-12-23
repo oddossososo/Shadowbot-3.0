@@ -15,6 +15,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Python and test Elo chat parser
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Python syntax and Elo parser tests
+        run: |
+          python -m py_compile bot.py elo_picker.py
+          python -m unittest discover -s tests -p "test_elo_picker.py" -v
       - name: Configure Release
         run: cmake -S shadowbot4 -B build-shadowbot4 -DCMAKE_BUILD_TYPE=Release
       - name: Build engine and tests
@@ -32,8 +40,14 @@ jobs:
           echo "$opts"
           grep -q 'option name Hash type spin default 64 min 1 max 2048' <<< "$opts"
           grep -q 'option name Threads type spin default 1 min 1 max 1' <<< "$opts"
+          grep -q 'option name UCI_LimitStrength type check default false' <<< "$opts"
+          grep -q 'option name UCI_Elo type spin default 1500 min 400 max 3000' <<< "$opts"
           grep -q 'Hash set to 16 MB' <<< "$opts"
           grep -q 'Move Overhead set to 25 ms' <<< "$opts"
+          limited="$(printf 'uci\\nsetoption name UCI_LimitStrength value true\\nsetoption name UCI_Elo value 400\\nisready\\nquit\\n' | ./build-shadowbot4/shadowbot4)"
+          echo "$limited"
+          grep -q 'UCI_LimitStrength true' <<< "$limited"
+          grep -q 'UCI_Elo set to 400' <<< "$limited"
           grep -Eq 'bench depth [1-8] nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
 
   windows-x64:
