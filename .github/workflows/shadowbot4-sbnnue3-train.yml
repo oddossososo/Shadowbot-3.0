@@ -1,0 +1,103 @@
+name: Shadowbot 4.0 SBNNUE3 self-play training
+on:
+  push:
+    branches: [shadowbot4-nnue3-search]
+    paths:
+      - ".github/training-requests/start-sbnnue3"
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      games:
+        description: Number of self-play games
+        required: false
+        default: "150"
+        type: string
+      depth:
+        description: Search depth for self-play
+        required: false
+        default: "4"
+        type: string
+      epochs:
+        description: Training epochs
+        required: false
+        default: "20"
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: shadowbot4-sbnnue3-training
+  cancel-in-progress: false
+jobs:
+  train-sbnnue3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install training dependencies
+        run: python -m pip install --upgrade pip numpy python-chess
+      - name: Build Shadowbot 4.0
+        run: |
+          cmake -S shadowbot4 -B build-shadowbot4 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-shadowbot4 --config Release --parallel 2
+      - name: Generate result-labelled self-play dataset
+        env:
+          GAMES: ${{ inputs.games || '150' }}
+          DEPTH: ${{ inputs.depth || '4' }}
+        run: |
+          set -euo pipefail
+          [[ "$GAMES" =~ ^[0-9]+$ ]] && (( GAMES >= 10 && GAMES <= 500 ))
+          [[ "$DEPTH" =~ ^[0-9]+$ ]] && (( DEPTH >= 1 && DEPTH <= 8 ))
+          python shadowbot4/generate_selfplay.py \
+            --engine ./build-shadowbot4/shadowbot4 \
+            --output training/selfplay/shadowbot4-selfplay.jsonl \
+            --games "$GAMES" --depth "$DEPTH" --max-plies 300 --seed 7 \
+            --opening-min-plies 4 --opening-max-plies 10
+          test -s training/selfplay/shadowbot4-selfplay.jsonl
+          mkdir -p training/memory
+          if curl -fsSL --retry 3 --retry-delay 2 \
+            https://oddossososo.github.io/Shadowbot-3.0/memory/verified-move-results.json \
+            -o training/memory/move-results.json; then
+            echo "Published move-results memory downloaded."
+          else
+            echo "Move-results memory unavailable; continuing with completed self-play games only."
+            rm -f training/memory/move-results.json
+          fi
+      - name: Train SBNNUE3 from self-play and move memory
+        env:
+          EPOCHS: ${{ inputs.epochs || '20' }}
+        run: |
+          set -euo pipefail
+          [[ "$EPOCHS" =~ ^[0-9]+$ ]] && (( EPOCHS >= 1 && EPOCHS <= 50 ))
+          python -m py_compile shadowbot4/generate_selfplay.py shadowbot4/train_nnue3.py
+          args=(--dataset training/selfplay/shadowbot4-selfplay.jsonl \
+            --output training/artifacts/shadowbot4-sbnnue3-float.npz \
+            --epochs "$EPOCHS" --batch-size 32)
+          if [[ -s training/memory/move-results.json ]]; then
+            args+=(--move-results training/memory/move-results.json)
+          fi
+          python shadowbot4/train_nnue3.py "${args[@]}"
+          test -s training/artifacts/shadowbot4-sbnnue3-float.npz
+      - name: Export and verify engine-loadable SBNNUE3 network
+        run: |
+          set -euo pipefail
+          python shadowbot4/export_nnue3.py \
+            --input training/artifacts/shadowbot4-sbnnue3-float.npz \
+            --output training/artifacts/shadowbot4-sbnnue3-candidate.nnue
+          test -s training/artifacts/shadowbot4-sbnnue3-candidate.nnue
+          output="$(printf 'uci\nsetoption name EvalFile value training/artifacts/shadowbot4-sbnnue3-candidate.nnue\nisready\nquit\n' | ./build-shadowbot4/shadowbot4)"
+          echo "$output"
+          grep -q 'loaded SBNNUE3' <<< "$output"
+      - name: Upload self-play dataset and trained checkpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowbot4-sbnnue3-training-results
+          path: |
+            training/selfplay/shadowbot4-selfplay.jsonl
+            training/artifacts/shadowbot4-sbnnue3-float.npz
+            training/artifacts/shadowbot4-sbnnue3-candidate.nnue
+          if-no-files-found: error
