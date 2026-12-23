@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - "src/nnue3.*"
+      - "src/nnue3.*"\n      - "training/train_nnue3.py"\n      - "training/export_nnue3.py"
       - "tests/nnue3_test.cpp"
       - "CMakeLists.txt"
       - ".github/workflows/nnue3-ci.yml"
@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Configure
+      - name: Validate Python trainer and exporter syntax\n        run: |\n          python -m pip install --disable-pip-version-check -r requirements.txt\n          python -m py_compile training/train_nnue3.py training/export_nnue3.py\n      - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build SBNNUE3 and existing regression tests
         run: cmake --build build --parallel 2 --target nnue3_test nnue_incremental_test native_perft_test
