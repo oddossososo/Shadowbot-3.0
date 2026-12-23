@@ -53,6 +53,13 @@ bool move_allows_mate_in_one(const sb::Position& root,const sb::Move& m){
     if(!child.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))return true;
     return has_mate_in_one(child);
 }
+bool back_rank_mate_pressure(const sb::Position& p){
+    const int king=p.king_square(p.side);
+    if(king<0||sb::rank_of(king)!=(p.side==sb::WHITE?0:7))return false;
+    for(int sq=0;sq<64;++sq){const auto pc=p.board[sq];if(!pc||sb::color_of(pc)==p.side)continue;
+        const auto t=sb::type_of(pc);if(t==sb::QUEEN||t==sb::ROOK)return true;}
+    return false;
+}
 }
 Engine::Engine(){resize_hash(64);new_game();}
 bool Engine::resize_hash(int mb){
@@ -201,7 +208,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     if(check&&depth>0&&ply<MAX_PLY-2)++depth;
     // If passing the move would let the opponent deliver mate immediately,
     // extend this node so all defensive replies are searched one ply deeper.
-    if(!check&&depth>1&&ply<MAX_PLY-2){
+    if(!check&&depth>1&&ply<MAX_PLY-2&&back_rank_mate_pressure(p)){
         sb::Position passed=p;sb::StateInfo null_state;passed.make_null(null_state);
         if(has_mate_in_one(passed))++depth;
     }
