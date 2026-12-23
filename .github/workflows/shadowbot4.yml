@@ -1,0 +1,20 @@
+name: Shadowbot 4.0 standalone validation
+on:
+  push:
+    branches: [shadowbot-4-foundation]
+    paths: ["shadowbot4/**", ".github/workflows/shadowbot4.yml"]
+  pull_request:
+    paths: ["shadowbot4/**", ".github/workflows/shadowbot4.yml"]
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Release
+        run: cmake -S shadowbot4 -B build-shadowbot4 -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build-shadowbot4 --config Release --parallel 2
+      - name: Run perft correctness tests
+        run: ctest --test-dir build-shadowbot4 --output-on-failure
+      - name: UCI smoke test
+        run: printf 'uci\nisready\nposition startpos\ngo depth 3\n' | timeout 15s ./build-shadowbot4/shadowbot4
