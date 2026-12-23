@@ -44,6 +44,10 @@ add_executable(shadowbot4_perft_test perft_test.cpp)
 target_link_libraries(shadowbot4_perft_test PRIVATE shadowbot4_core)
 add_test(NAME shadowbot4_startpos_perft5 COMMAND shadowbot4_perft_test)
 
+add_executable(shadowbot4_mate_safety_test mate_safety_test.cpp)
+target_link_libraries(shadowbot4_mate_safety_test PRIVATE shadowbot4_core)
+add_test(NAME shadowbot4_mate_safety COMMAND shadowbot4_mate_safety_test)
+
 add_executable(shadowbot4_nnue3_test nnue3_test.cpp)
 target_link_libraries(shadowbot4_nnue3_test PRIVATE shadowbot4_core)
 add_test(NAME shadowbot4_nnue3_incremental COMMAND shadowbot4_nnue3_test)
