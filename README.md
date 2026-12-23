@@ -1,3 +1,27 @@
+# Shadowbot 4.0 — Open-Source C++20 64-bit UCI Chess Engine
+
+Shadowbot 4.0 is an independently implemented C++20 chess engine with a UCI interface, iterative-deepening alpha-beta search, transposition tables, selective search, and an optional Shadowbot SNN3 neural evaluator. The repository also contains a Lichess bot controller (@OfficalShadowbot) and a browser/WebAssembly arena.
+
+## SNN3 architecture
+
+The SNN3 feature transformer uses 768 piece-square inputs across 32 king buckets (24,576 feature rows), producing a 1,536-value accumulator for each king perspective. Clipped pairwise products combine the two perspectives into a 1,536-value vector, consumed by eight phase/material output heads. Feature weights are int16 and output weights are int8. Finny-style caches reuse accumulator deltas. The x86 build runtime-dispatches AVX2 and SSE2; a NEON implementation exists in source, but the current CMake platform guard targets x86-64.
+
+The network is optional. Without a valid SNN3 artifact, the engine uses handcrafted evaluation. Do not describe a network as trained until it has been produced by the verified self-play pipeline and passed the C++ loader test.
+
+## Search and UCI
+
+Search includes iterative deepening, alpha-beta/PVS, quiescence, transposition-table move ordering, capture ordering, killer/history heuristics, late-move reductions and selective pruning. The current UCI build advertises Threads=1: Lazy SMP and multi-threaded search are not implemented. Example build: cmake -S shadowbot4 -B build-sb4 -DCMAKE_BUILD_TYPE=Release && cmake --build build-sb4 --parallel. Run the executable with uci, isready, position startpos and go depth 12.
+
+## Lichess and Railway
+
+The Python controller operates the Lichess BOT account @OfficalShadowbot. Rated games always run at full strength; casual games can use !elo 100 through !elo 3000. Railway's root Dockerfile builds shadowbot4/ in Release mode and starts bot.py with the exact executable path /app/build-sb4/shadowbot4.
+
+## Verification
+
+Run cmake -S shadowbot4 -B build-sb4 -DCMAKE_BUILD_TYPE=Release, cmake --build build-sb4 --parallel, then ctest --test-dir build-sb4 --output-on-failure. Strength claims require reproducible paired matches and uncertainty reporting; a single game or node-count benchmark is not an Elo measurement.
+
+---
+
 # Shadowbot 3.0
 
 Shadowbot is an original chess-engine project built from the ground up. The goal is to develop a highly competitive engine through sound chess engineering, careful testing, and original evaluation methods.
