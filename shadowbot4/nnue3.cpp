@@ -8,6 +8,44 @@
 #include <cpuid.h>
 #include <immintrin.h>
 #endif
+#if defined(__x86_64__) || defined(__i386__)
+bool has_sse2() {
+#if defined(__x86_64__)
+    return true;
+#else
+    unsigned a=0,b=0,cc=0,d=0;
+    return __get_cpuid(1,&a,&b,&cc,&d) && (d&bit_SSE2)!=0;
+#endif
+}
+void pairwise_sse2(const std::int16_t* acc,std::int16_t* out) {
+    const __m128i zero=_mm_setzero_si128(),cap=_mm_set1_epi16(QA);
+    for(int i=0;i<PERSPECTIVE_OUTPUTS;i+=4) {
+        __m128i a=_mm_loadl_epi64(reinterpret_cast<const __m128i*>(acc+i));
+        __m128i b=_mm_loadl_epi64(reinterpret_cast<const __m128i*>(acc+i+PERSPECTIVE_OUTPUTS));
+        a=_mm_min_epi16(_mm_max_epi16(a,zero),cap);
+        b=_mm_min_epi16(_mm_max_epi16(b,zero),cap);
+        alignas(16) std::int32_t av[4],bv[4],pv[4];
+        const __m128i signa=_mm_cmpgt_epi16(zero,a),signb=_mm_cmpgt_epi16(zero,b);
+        _mm_store_si128(reinterpret_cast<__m128i*>(av),_mm_unpacklo_epi16(a,signa));
+        _mm_store_si128(reinterpret_cast<__m128i*>(bv),_mm_unpacklo_epi16(b,signb));
+        for(int j=0;j<4;++j)pv[j]=(av[j]*bv[j])>>8;
+        _mm_storel_epi64(reinterpret_cast<__m128i*>(out+i),_mm_packs_epi32(_mm_load_si128(reinterpret_cast<const __m128i*>(pv)),zero));
+    }
+}
+std::int64_t dot_sse2(const std::int16_t* x,const std::int8_t* w,int n) {
+    std::int64_t total=0;const __m128i zero=_mm_setzero_si128();
+    for(int i=0;i<n;i+=8) {
+        const __m128i xb=_mm_loadu_si128(reinterpret_cast<const __m128i*>(x+i));
+        const __m128i wb=_mm_loadl_epi64(reinterpret_cast<const __m128i*>(w+i));
+        const __m128i sign=_mm_cmpgt_epi8(zero,wb);
+        const __m128i w16=_mm_unpacklo_epi8(wb,sign);
+        const __m128i pairs=_mm_madd_epi16(xb,w16);
+        alignas(16) std::int32_t lanes[4];_mm_store_si128(reinterpret_cast<__m128i*>(lanes),pairs);
+        for(int j=0;j<4;++j)total+=lanes[j];
+    }
+    return total;
+}
+#endif
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
 #endif
