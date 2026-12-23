@@ -80,8 +80,8 @@ bool randomized_search_legality(sb4::Engine& engine){
 }
 
 bool check_passed_pawn_conversion(sb4::Engine& engine){
-    // Reconstructed from Shadowbot's drawn game: Black has a clear f-pawn
-    // against a lone king and should advance it rather than shuffle its king.
+    // Minimal endgame regression based on the drawn game: Black has one
+    // clear passed pawn against a lone king and must advance it.
     sb::Position p;
     if(!p.set_fen("6k1/8/8/8/8/5p2/8/1K6 b - - 0 25")){
         std::cerr<<"Invalid passed-pawn conversion regression FEN\\n";return false;
