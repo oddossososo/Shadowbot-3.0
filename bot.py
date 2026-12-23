@@ -124,6 +124,8 @@ def stockfish_hash_mb():
 
 SHADOWBOT_PROCESS=None
 SHADOWBOT_LOCK=threading.Lock()
+GAME_ELO={}
+CURRENT_ENGINE_ELO=(False,1500)
 MOVE_OVERHEAD_MS=max(150,min(300,int(os.environ.get("STOCKFISH_MOVE_OVERHEAD_MS","200"))))
 THREADS_OVERRIDE=os.environ.get("STOCKFISH_THREADS","").strip()
 HASH_OVERRIDE=os.environ.get("STOCKFISH_HASH_MB","").strip()
@@ -181,18 +183,22 @@ def _start_shadowbot_engine():
           hash_mb,threads,MOVE_OVERHEAD_MS,BOOK,SYZYGY_PATH,
           str(nnue_path) if nnue_path is not None else "not found (handcrafted fallback)")
 
-def configure_elo_picker(limit_strength, elo=1500):
+def configure_elo_picker(limit_strength, elo=1500, game_id=None):
  """Apply Elo settings to the live UCI engine without changing standalone defaults."""
- global SHADOWBOT_PROCESS
+ global SHADOWBOT_PROCESS, CURRENT_ENGINE_ELO
+ normalized=(bool(limit_strength),max(400,min(3000,int(elo))))
+ if game_id is not None:
+  GAME_ELO[game_id]=normalized
  with SHADOWBOT_LOCK:
   if SHADOWBOT_PROCESS is None:
    _start_shadowbot_engine()
   supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
-  settings={"UCI_LimitStrength":bool(limit_strength),"UCI_Elo":max(400,min(3000,int(elo)))}
+  settings={"UCI_LimitStrength":normalized[0],"UCI_Elo":normalized[1]}
   configured={supported[k.lower()]:v for k,v in settings.items() if k.lower() in supported}
   if len(configured)!=2:
    raise RuntimeError("Shadowbot engine does not advertise both Elo picker UCI options")
   SHADOWBOT_PROCESS.configure(configured)
+  CURRENT_ENGINE_ELO=normalized
 
 def run_shadowbot(board,state):
  global SHADOWBOT_PROCESS
@@ -209,6 +215,15 @@ def run_shadowbot(board,state):
    try:
     if SHADOWBOT_PROCESS is None:
      _start_shadowbot_engine()
+    desired=(bool(state.get("_elo_limit",False)),max(400,min(3000,int(state.get("_elo_value",1500)))))
+    global CURRENT_ENGINE_ELO
+    if desired!=CURRENT_ENGINE_ELO:
+     supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
+     SHADOWBOT_PROCESS.configure({
+      supported["uci_limitstrength"]:desired[0],
+      supported["uci_elo"]:desired[1]
+     })
+     CURRENT_ENGINE_ELO=desired
     result=SHADOWBOT_PROCESS.play(board,limit)
     if result.move is None:raise RuntimeError("Shadowbot returned no move")
     if result.move not in board.legal_moves:raise RuntimeError("Shadowbot returned illegal move "+result.move.uci())
@@ -259,6 +274,8 @@ def choose(b,state):
  if not legal:return None
  if b.is_checkmate() or b.is_stalemate() or b.is_insufficient_material():
   return None
+ if state.get("_elo_limit"):
+  return run_shadowbot(b,state)
 
  # 1. Try the online tablebase first only when the moving side has safe clock
  # headroom. The endpoint may not support eight pieces; failures are harmless.
@@ -364,14 +381,14 @@ def chat_command(gid, username, message, board=None, ply=0):
     elo_command, elo_value = parse_elo_command(message, ply)
     if elo_command == "max":
         try:
-            configure_elo_picker(False)
+            configure_elo_picker(False, game_id=gid)
             reply = "Shadowbot unleashed at full power!"
         except Exception:
             LOG.exception("Could not enable full-strength mode")
             reply = "I couldn't change strength right now."
     elif elo_command == "number":
         try:
-            configure_elo_picker(True, elo_value)
+            configure_elo_picker(True, elo_value, game_id=gid)
             reply = f"Shadowbot set to {elo_value} Elo! Type !elo max for full power."
         except Exception:
             LOG.exception("Could not apply requested Elo")
@@ -477,12 +494,12 @@ def game(gid,botid):
      is_bot=(opponent.get("title") or "").upper()=="BOT"
      speed=e.get("speed") or e.get("perf") or "blitz"
      if is_bot:
-      configure_elo_picker(False)
+      configure_elo_picker(False, game_id=gid)
       welcome="Shadowbot is playing at full power. Type !elo 400-3000 during the first 4 plies, or !elo max anytime."
       active_elo="full power"
      else:
       active_elo=default_elo_for_opponent(opponent,speed)
-      configure_elo_picker(True,active_elo)
+      configure_elo_picker(True,active_elo,game_id=gid)
       welcome=f"Shadowbot is set to {active_elo} Elo. Type !elo 400-3000 during the first 4 plies, or !elo max anytime for full power."
      try:
       post(f"/api/bot/game/{gid}/chat",data={"room":"player","text":welcome})
@@ -513,6 +530,9 @@ def game(gid,botid):
      continue
     b=parse(fen,moves)
     current_board=b.copy()
+    elo_limit,elo_value=GAME_ELO.get(gid,(False,1500))
+    st["_elo_limit"]=elo_limit
+    st["_elo_value"]=elo_value
     last=n
     if b.turn!=color:
      continue
