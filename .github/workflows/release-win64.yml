@@ -1,0 +1,153 @@
+name: Shadowbot 4.0 Windows x64 Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing version tag to build and publish (for example v4.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shadowbot4-release-${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build, verify and publish Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Select release ref
+        id: release
+        shell: bash
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            tag="${{ inputs.release_tag }}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+            echo "Invalid release tag: $tag"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Set up MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-binutils
+
+      - name: Prepare optional SNN3 network
+        shell: msys2 {0}
+        run: |
+          mkdir -p release-assets
+          if [[ -s training/artifacts/shadowbot4-sbnnue3.nnue ]]; then
+            cp training/artifacts/shadowbot4-sbnnue3.nnue release-assets/
+            echo "A trained SNN3 network will be included as a separate public asset."
+          else
+            echo "No trained SNN3 network is present at this tag; building with the engine's handcrafted fallback."
+          fi
+
+      - name: Configure static x64 Release
+        shell: msys2 {0}
+        run: |
+          cmake -S shadowbot4 -B build-win64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++"
+
+      - name: Build engine and tests
+        shell: msys2 {0}
+        run: cmake --build build-win64 --parallel 2
+
+      - name: Verify PE32+ x86-64 and runtime imports
+        shell: msys2 {0}
+        run: |
+          exe="build-win64/shadowbot4-win64.exe"
+          test -s "$exe"
+          objdump -f "$exe" | tee pe-header.txt
+          grep -Eiq 'file format pei-x86-64' pe-header.txt
+          objdump -p "$exe" > imports.txt
+          cat imports.txt
+          # Windows API / Universal CRT imports are supplied by Windows.
+          # MinGW language/runtime DLLs must never be required by this asset.
+          if grep -Eiq 'DLL Name: (libstdc\+\+|libgcc|libwinpthread|libatomic|libgomp|libquadmath)' imports.txt; then
+            echo "Non-system MinGW runtime DLL dependency detected."
+            exit 1
+          fi
+          echo "PE32+ x86-64 confirmed; no MinGW runtime DLL dependency."
+
+      - name: Run perft and NNUE engine tests
+        shell: msys2 {0}
+        run: ctest --test-dir build-win64 --output-on-failure
+
+      - name: Run UCI, readiness, perft and bench smoke tests
+        shell: msys2 {0}
+        run: |
+          exe="./build-win64/shadowbot4-win64.exe"
+          uci="$(printf 'uci\nisready\nquit\n' | "$exe")"
+          echo "$uci"
+          grep -q 'uciok' <<< "$uci"
+          grep -q 'readyok' <<< "$uci"
+          grep -q 'option name EvalFile type string' <<< "$uci"
+
+          start="$(printf 'position startpos\nperft 5\nquit\n' | "$exe")"
+          echo "$start"
+          grep -q '4865609' <<< "$start"
+
+          kiwi="$(printf 'position fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1\nperft 4\nquit\n' | "$exe")"
+          echo "$kiwi"
+          grep -q '4085603' <<< "$kiwi"
+
+          bench="$(printf 'position startpos\nbench 8\nquit\n' | "$exe")"
+          echo "$bench"
+          grep -Eq 'bench depth [1-8] nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$bench"
+
+      - name: Stage public release assets
+        shell: msys2 {0}
+        run: |
+          cp build-win64/shadowbot4-win64.exe release-assets/
+          cp shadowbot4/README.md release-assets/
+          ls -lh release-assets/
+
+      - name: Create or update public GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: Shadowbot 4.0 (${{ steps.release.outputs.tag }}) — Windows x64
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          body: |
+            ## Shadowbot 4.0 (64-bit 4CPU)
+
+            Standalone Windows x64 UCI engine release.
+
+            - **Engine:** Shadowbot 4.0, 64-bit Windows executable.
+            - **Evaluation:** SNN3 architecture `(768×32) → 1536×2 → 8`; a trained network is included as a separate asset when one exists in this tagged source revision. Otherwise the engine uses its built-in handcrafted fallback until an `EvalFile` is supplied.
+            - **Search:** Lazy SMP is not enabled in this single-threaded build; UCI `Threads` currently reports a fixed value of 1.
+            - **UCI options:** Hash, Threads, Move Overhead, OutOfBook, EvalFile, UCI_LimitStrength and UCI_Elo.
+            - **Verification:** PE32+ x86-64 import audit, UCI/isready smoke test, start-position perft 5, Kiwipete perft 4, and bench.
+
+            The executable and any included network are built from the selected release tag.
+          files: |
+            release-assets/shadowbot4-win64.exe
+            release-assets/README.md
+            release-assets/shadowbot4-sbnnue3.nnue
