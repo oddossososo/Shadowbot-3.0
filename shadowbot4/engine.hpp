@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+namespace nnue3 = shadowbot::nnue3;
+
 namespace sb4 {
 constexpr int INF=32000, MATE=30000, MAX_PLY=128;
 struct Limits {
