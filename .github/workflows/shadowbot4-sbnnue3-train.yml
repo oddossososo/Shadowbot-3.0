@@ -55,17 +55,29 @@ jobs:
             --output training/selfplay/shadowbot4-selfplay.jsonl \
             --games "$GAMES" --depth "$DEPTH" --max-plies 240
           test -s training/selfplay/shadowbot4-selfplay.jsonl
-      - name: Train SBNNUE3 from self-play results
+          mkdir -p training/memory
+          if curl -fsSL --retry 3 --retry-delay 2 \
+            https://oddossososo.github.io/Shadowbot-4.0/memory/move-results.json \
+            -o training/memory/move-results.json; then
+            echo "Published move-results memory downloaded."
+          else
+            echo "Move-results memory unavailable; continuing with completed self-play games only."
+            rm -f training/memory/move-results.json
+          fi
+      - name: Train SBNNUE3 from self-play and move memory
         env:
           EPOCHS: ${{ inputs.epochs || '10' }}
         run: |
           set -euo pipefail
           [[ "$EPOCHS" =~ ^[0-9]+$ ]] && (( EPOCHS >= 1 && EPOCHS <= 50 ))
           python -m py_compile shadowbot4/generate_selfplay.py shadowbot4/train_nnue3.py
-          python shadowbot4/train_nnue3.py \
-            --dataset training/selfplay/shadowbot4-selfplay.jsonl \
+          args=(--dataset training/selfplay/shadowbot4-selfplay.jsonl \
             --output training/artifacts/shadowbot4-sbnnue3-float.npz \
-            --epochs "$EPOCHS" --batch-size 32
+            --epochs "$EPOCHS" --batch-size 32)
+          if [[ -s training/memory/move-results.json ]]; then
+            args+=(--move-results training/memory/move-results.json)
+          fi
+          python shadowbot4/train_nnue3.py "${args[@]}"
           test -s training/artifacts/shadowbot4-sbnnue3-float.npz
       - name: Export and verify engine-loadable SBNNUE3 network
         run: |
