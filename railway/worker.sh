@@ -47,6 +47,30 @@ CYCLE="$(date -u +%G-W%V)"
       fi
       cat "$RUN/data/external.pgn" >> "$RUN/data/overnight.pgn.tmp"
     fi
+    # Review the bot's own historical Lichess games as additional training PGNs.
+    # The username and cap are configurable; a failed export is non-fatal because
+    # self-play and any PGN_URL corpus remain available.
+    LICHESS_USER="${LICHESS_BOT_USERNAME:-OfficalShadowBot}"
+    LICHESS_MAX="${LICHESS_MAX_GAMES:-500}"
+    if [[ -n "$LICHESS_USER" ]]; then
+      log "Fetching up to $LICHESS_MAX past Lichess games for $LICHESS_USER"
+      if curl --fail --location --retry 3 --retry-all-errors \
+        -H "Accept: application/x-chess-pgn" \
+        "https://lichess.org/api/games/user/$LICHESS_USER?max=$LICHESS_MAX&moves=true&evals=true&clocks=false&opening=false" \
+        -o "$RUN/data/lichess-past-games.pgn.tmp"; then
+        if [[ -s "$RUN/data/lichess-past-games.pgn.tmp" ]]; then
+          mv "$RUN/data/lichess-past-games.pgn.tmp" "$RUN/data/lichess-past-games.pgn"
+          cat "$RUN/data/lichess-past-games.pgn" >> "$RUN/data/overnight.pgn.tmp"
+          log "Added historical Lichess PGNs to the teacher-review corpus"
+        else
+          rm -f "$RUN/data/lichess-past-games.pgn.tmp"
+          log "Lichess returned no past games; continuing with other PGNs"
+        fi
+      else
+        rm -f "$RUN/data/lichess-past-games.pgn.tmp"
+        log "Lichess game export unavailable; continuing with other PGNs"
+      fi
+    fi
     if [[ ! -s "$RUN/data/selfplay.pgn" ]]; then
       python training/generate_selfplay.py \
         --engine build/shadowbot \
@@ -74,6 +98,15 @@ CYCLE="$(date -u +%G-W%V)"
   fi
 
   export LC0_WEIGHTS_PATH="$DATA/lc0-network.pb.gz"
+
+  # Pull the complete published move-outcome memory before every training run.
+  # This is consumed directly by train_nnue.py, not merely stored as metadata.
+  MEMORY_URL="${MOVE_RESULTS_URL:-https://oddossososo.github.io/Shadowbot-4.0/memory/move-results.json}"
+  curl --fail --location --retry 5 --retry-all-errors "$MEMORY_URL" \
+    -o "$RUN/data/move-results.json.tmp"
+  python -c 'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8")); assert isinstance(d,dict) and d' "$RUN/data/move-results.json.tmp"
+  mv "$RUN/data/move-results.json.tmp" "$RUN/data/move-results.json"
+
   run_stage "$RUN/dataset-ready" python /opt/teachers/build_teacher_dataset.py \
     --pgn "$RUN/data/overnight.pgn" \
     --output "$RUN/data/teacher-dataset.jsonl" \
@@ -88,6 +121,7 @@ CYCLE="$(date -u +%G-W%V)"
     log "Training SBNNUE2 network"
     python /opt/teachers/train_nnue.py \
       --dataset "$RUN/data/teacher-dataset.jsonl" \
+      --move-results "$RUN/data/move-results.json" \
       --output "$RUN/artifacts/shadowbot-sbnnue2.nnue" \
       --epochs "${TRAIN_EPOCHS:-24}" --wdl-lambda 0.25 \
       --checkpoint "$RUN/artifacts/training-checkpoint.pkl"
