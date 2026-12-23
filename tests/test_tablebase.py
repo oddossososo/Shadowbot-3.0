@@ -85,6 +85,19 @@ class TablebaseTests(unittest.TestCase):
         self.assertIsNone(tablebase.get_online_tablebase_move(board, {"wtime": 10000}))
         get.assert_called_once()
 
+    @patch("tablebase._SESSION.get")
+    def test_exactly_1500ms_is_allowed(self, get):
+        board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - - 99 1")
+        legal = list(board.legal_moves)
+        get.return_value = Mock(
+            raise_for_status=Mock(),
+            json=Mock(return_value={"moves": [
+                {"uci": legal[0].uci(), "category": "draw", "dtz": 0},
+            ]}),
+        )
+        tablebase.get_online_tablebase_move(board, {"wtime": 1500})
+        get.assert_called_once()
+
     @patch("tablebase._SESSION.get", side_effect=requests.Timeout("slow"))
     def test_timeout_falls_back_to_none(self, get):
         board = chess.Board("8/8/8/8/8/2k5/2q2PP1/K1R4R w - - 99 1")
