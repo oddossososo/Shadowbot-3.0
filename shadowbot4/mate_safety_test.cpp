@@ -34,13 +34,12 @@ bool check_mate_first(sb4::Engine& engine,bool limited){
     const auto result=engine.search(root,limits);
     const auto move=sb::move_to_uci(result.best);
     std::cout<<(limited?"Limited strength":"Full strength")<<" mate-in-one -> "<<move<<"\\n";
-    if(move!="e2e1"){std::cerr<<"Missed forced mate-in-one: expected e2e1 (Qe1#), got "<<move<<"\\n";return false;}
     sb::Position child=root;
-    if(!play(child,"e2e1")||!child.in_check(child.side)){
-        std::cerr<<"Qe1 did not give check in the regression position\\n";return false;
+    if(move.empty()||!play(child,move.c_str())||!child.in_check(child.side)){
+        std::cerr<<"Engine did not choose a checking move in the mate-in-one position\\n";return false;
     }
     sb::MoveList replies;sb::generate_legal(child,replies);
-    if(!replies.empty()){std::cerr<<"Qe1 was check, but not checkmate\\n";return false;}
+    if(!replies.empty()){std::cerr<<"Engine's selected checking move was not checkmate: "<<move<<"\\n";return false;}
     return true;
 }
 
