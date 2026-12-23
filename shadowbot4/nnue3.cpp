@@ -108,6 +108,8 @@ std::int64_t dot_neon(const std::int16_t* x,const std::int8_t* w,int n) {
 void pairwise(const std::int16_t* a,std::int16_t* out) {
 #if defined(__x86_64__) || defined(__i386__)
     if(has_avx2()) { pairwise_avx2(a,out); return; }
+#else
+    if(has_sse2()) { pairwise_sse2(a,out); return; }
 #endif
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
     pairwise_neon(a,out); return;
@@ -117,6 +119,8 @@ void pairwise(const std::int16_t* a,std::int16_t* out) {
 std::int64_t dot_output(const std::int16_t* x,const std::int8_t* w) {
 #if defined(__x86_64__) || defined(__i386__)
     if(has_avx2()) return dot_avx2(x,w,OUTPUTS);
+#else
+    if(has_sse2()) return dot_sse2(x,w,OUTPUTS);
 #endif
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
     return dot_neon(x,w,OUTPUTS);
@@ -169,7 +173,8 @@ void add_feature(std::array<std::int32_t,ACC_SIZE>& sums,const std::int16_t* wei
     }
     for(int i=0;i<ACC_SIZE;i+=4) {
         const __m128i w16=_mm_loadl_epi64(reinterpret_cast<const __m128i*>(weights+i));
-        const __m128i w32=_mm_cvtepi16_epi32(w16);
+        const __m128i wsign=_mm_cmpgt_epi16(_mm_setzero_si128(),w16);
+        const __m128i w32=_mm_unpacklo_epi16(w16,wsign);
         const __m128i x=_mm_loadu_si128(reinterpret_cast<const __m128i*>(sums.data()+i));
         const __m128i d=sign>0?w32:_mm_sub_epi32(_mm_setzero_si128(),w32);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(sums.data()+i),_mm_add_epi32(x,d));
