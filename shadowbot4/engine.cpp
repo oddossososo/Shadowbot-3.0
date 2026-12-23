@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <new>
 
 namespace sb4 {
 namespace {
@@ -19,10 +20,8 @@ Engine::Engine(){resize_hash(64);new_game();}
 bool Engine::resize_hash(int mb){
     mb=std::clamp(mb,1,2048);
     const std::size_t bytes=std::size_t(mb)*1024u*1024u;
-    std::size_t count=bytes/sizeof(Entry);
-    std::size_t power=1;
-    while(power<=count/2) power*=2;
-    try { std::vector<Entry> fresh(power); tt_.swap(fresh); hash_mb_=mb; return true; }
+    const std::size_t count=bytes/sizeof(Entry);
+    try { std::vector<Entry> fresh(count); tt_.swap(fresh); hash_mb_=mb; return true; }
     catch(const std::bad_alloc&) { return false; }
 }
 void Engine::new_game(){
@@ -152,7 +151,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     if(ply>=MAX_PLY-1)return evaluate(p,acc);
     const bool check=p.in_check(p.side);if(check&&depth>0)++depth;
     if(depth<=0)return quiescence(p,acc,alpha,beta,ply);
-    const int original_alpha=alpha;Entry& entry=tt_[p.key&(tt_.size()-1)];sb::Move ttmove=sb::Move::NO_MOVE;
+    const int original_alpha=alpha;Entry& entry=tt_[p.key%tt_.size()];sb::Move ttmove=sb::Move::NO_MOVE;
     if(entry.key==p.key){ttmove=entry.move;if(entry.depth>=depth&&!pv){const int v=score_from_tt(entry.score,ply);if(entry.flag==0)return v;if(entry.flag==1&&v<=alpha)return v;if(entry.flag==2&&v>=beta)return v;}}
     const int static_eval=evaluate(p,acc);
     if(!pv&&!check&&depth<=6&&static_eval-110*depth>=beta)return static_eval-110*depth;
