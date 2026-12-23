@@ -27,6 +27,7 @@ jobs:
           python -m unittest discover -s tests -p "test_elo_picker.py" -v
           python -m unittest discover -s tests -p "test_game_insights.py" -v
           python -m unittest discover -s tests -p "test_tablebase.py" -v
+          python -m unittest discover -s tests -p "test_nnue3_training.py" -v
 
       - name: Configure Release
         run: cmake -S shadowbot4 -B build-shadowbot4 -DCMAKE_BUILD_TYPE=Release
