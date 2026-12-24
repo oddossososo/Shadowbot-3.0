@@ -331,6 +331,8 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     sb::MoveList moves;sb::generate_legal(p,moves);if(moves.empty())return check?-MATE+ply:0;
     std::array<int,256> scores{};for(int i=0;i<moves.size();++i)scores[i]=move_score(p,moves[i],ttmove,ply,previous);
     int best=-INF;sb::Move bestmove=sb::Move::NO_MOVE;int searched=0;
+    std::array<sb::Move,256> failed_quiets{};
+    int failed_quiet_count=0;
     for(int i=0;i<moves.size();++i){
         int pick=i;for(int j=i+1;j<moves.size();++j)if(scores[j]>scores[pick])pick=j;
         std::swap(scores[i],scores[pick]);std::swap(moves[i],moves[pick]);const auto m=moves[i];
@@ -400,8 +402,17 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         if(score>alpha){
             alpha=score;
             if(quiet&&ply<MAX_PLY)update_history_score(history_[mover][m.from][m.to],depth*depth);
+        }else if(quiet&&failed_quiet_count<static_cast<int>(failed_quiets.size())){
+            failed_quiets[failed_quiet_count++]=m;
         }
         if(alpha>=beta){
+            // Reward the quiet move that caused the cutoff and penalize
+            // earlier quiets that were searched but failed to improve alpha.
+            for(int q=0;q<failed_quiet_count;++q){
+                const auto& failed=failed_quiets[q];
+                if(failed!=m)
+                    update_history_score(history_[mover][failed.from][failed.to],-depth*depth);
+            }
             if(quiet&&ply<MAX_PLY){
                 if(m!=killers_[ply][0]){killers_[ply][1]=killers_[ply][0];killers_[ply][0]=m;}
                 update_history_score(history_[mover][m.from][m.to],depth*depth*2);
@@ -415,7 +426,11 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     }
     if(searched==0&&best==-INF)return static_eval;
     const std::uint8_t flag=best<=original_alpha?1:(best>=beta?2:0);
-    if(excluded.from<0)entry={p.key,bestmove,static_cast<std::int16_t>(score_to_tt(best,ply)),static_cast<std::uint8_t>(std::clamp(depth,0,255)),flag};
+    // Avoid replacing a substantially deeper entry with a shallow
+    // collision; retain the old information unless this is the same key
+    // or the new search is close enough in depth to justify replacement.
+    if(excluded.from<0&&(entry.key==p.key||depth+2>=entry.depth))
+        entry={p.key,bestmove,static_cast<std::int16_t>(score_to_tt(best,ply)),static_cast<std::uint8_t>(std::clamp(depth,0,255)),flag};
     return best;
 }
 SearchResult Engine::search(sb::Position root,const Limits& limits){
@@ -453,13 +468,26 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
     for(int d=1;d<=std::clamp(limits.depth,1,MAX_PLY-2);++d){
         int alpha=d>1?std::max(-INF,previous_score-35):-INF;
         int beta=d>1?std::min(INF,previous_score+35):INF;
+        int aspiration_delta=35;
         int score=0;
         while(true){
             root_scores_.clear();
             score=search_node(root,root_acc,d,alpha,beta,0,true,sb::Move::NO_MOVE);
             if(stop_.load())break;
-            if(score<=alpha){alpha=std::max(-INF,alpha-120);beta=std::min(INF,beta+40);continue;}
-            if(score>=beta){beta=std::min(INF,beta+120);alpha=std::max(-INF,alpha-40);continue;}
+            // Exponentially widen after a fail-low/high to avoid repeatedly
+            // searching with tiny windows when the score moves sharply.
+            if(score<=alpha){
+                alpha=std::max(-INF,alpha-aspiration_delta);
+                beta=std::min(INF,beta+aspiration_delta/2);
+                aspiration_delta=std::min(INF/2,aspiration_delta*2);
+                continue;
+            }
+            if(score>=beta){
+                beta=std::min(INF,beta+aspiration_delta);
+                alpha=std::max(-INF,alpha-aspiration_delta/2);
+                aspiration_delta=std::min(INF/2,aspiration_delta*2);
+                continue;
+            }
             break;
         }
         if(stop_.load())break;
