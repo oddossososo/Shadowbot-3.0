@@ -1,11 +1,6 @@
 name: Build Shadowbot WebAssembly
 on:
   workflow_dispatch:
-
-concurrency:
-  group: wasm-build-manual-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: write
 concurrency:

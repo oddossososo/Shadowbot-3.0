@@ -1,0 +1,57 @@
+name: Shadowbot 4 PR validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "shadowbot4/**"
+      - "tests/**"
+      - ".github/workflows/pr-validation.yml"
+      - "bot.py"
+      - "selfplay.py"
+      - "Dockerfile"
+      - "requirements.txt"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shadowbot4-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Python test dependencies
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install python-chess numpy torch
+
+      - name: Check Python syntax
+        run: |
+          python -m py_compile \
+            shadowbot4/generate_selfplay.py \
+            shadowbot4/train_nnue3.py \
+            shadowbot4/export_nnue3.py \
+            shadowbot4/train_nnue3_test.py
+
+      - name: Configure Release engine
+        run: cmake -S shadowbot4 -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build engine and regression tests
+        run: cmake --build build --config Release --parallel 2
+
+      - name: Run perft, NNUE and root-legality tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Run SBNNUE3 forward-pass and provenance test
+        run: python shadowbot4/train_nnue3_test.py

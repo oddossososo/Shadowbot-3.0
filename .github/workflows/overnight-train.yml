@@ -18,7 +18,6 @@ on:
         required: false
         default: "10"
         type: string
-
 permissions:
   contents: write
 

@@ -1,4 +1,3 @@
-```cpp
 #include "engine.hpp"
 #include "attacks.hpp"
 
@@ -588,4 +587,3 @@ int main() {
 
     return 0;
 }
-```
