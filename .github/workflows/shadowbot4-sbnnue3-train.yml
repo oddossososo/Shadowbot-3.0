@@ -4,8 +4,9 @@ on:
     branches: [shadowbot4-nnue3-search]
     paths:
       - ".github/training-requests/start-sbnnue3"
-  schedule:
-    - cron: "17 */6 * * *"
+  # Scheduled training is owned by overnight-train.yml on main.
+  # Keep this workflow manual/branch-request only to prevent duplicate
+  # six-hour training runs competing for Actions runners.
   workflow_dispatch:
     inputs:
       games:
@@ -14,7 +15,7 @@ on:
         default: "150"
         type: string
       depth:
-        description: Search depth for self-play
+        description: Shadowbot search depth for each move
         required: false
         default: "4"
         type: string
@@ -82,7 +83,7 @@ jobs:
           fi
           python shadowbot4/train_nnue3.py "${args[@]}"
           test -s training/artifacts/shadowbot4-sbnnue3-float.npz
-      - name: Export and verify engine-loadable SBNNUE3 network
+      - name: Export and verify engine-loadable SBNNUE3
         run: |
           set -euo pipefail
           python shadowbot4/export_nnue3.py \
