@@ -285,6 +285,11 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     ++nodes_;
     if(p.halfmove>=100||p.isInsufficientMaterial())return 0;
     if(ply>=MAX_PLY-1)return evaluate(p,acc);
+    // Mate-distance bounds are exact: a side cannot force mate sooner than
+    // the remaining plies, nor can the opponent mate beyond the search horizon.
+    alpha=std::max(alpha,-MATE+ply);
+    beta=std::min(beta,MATE-ply-1);
+    if(alpha>=beta)return alpha;
     const bool repetition_allowed = (ply==0) || (previous.from>=0 && repetition_path_[ply-1]);
     repetition_path_[ply]=repetition_allowed;
     if(repetition_allowed){
@@ -301,6 +306,18 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     // Preserve the requested search depth on TT misses; the first visit
     // still needs full tactical coverage rather than an implicit depth cut.
     const int static_eval=evaluate(p,acc);
+
+    // Internal iterative deepening: when a deep PV node has no hash move,
+    // search a shallower version first to obtain a useful ordering move.
+    if(excluded.from<0&&pv&&depth>=6&&ttmove.from<0){
+        (void)search_node(p,acc,depth-2,alpha,beta,ply,true,previous);
+        if(stop_.load(std::memory_order_relaxed))return static_eval;
+        if(entry.key==p.key){
+            ttmove=entry.move;
+            tt_depth=entry.depth;
+            tt_score=score_from_tt(entry.score,ply);
+        }
+    }
 
     // Conservative razoring: at shallow non-PV nodes, let quiescence
     // establish whether the position is already too far below alpha.
@@ -336,6 +353,30 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
             }else return beta;
         }
     }
+    // ProbCut: at deep non-PV nodes, test promising captures/promotions
+    // against a raised beta bound at reduced depth. This is selective and
+    // deliberately conservative; SEE and a deep-TT guard limit false cuts.
+    if(excluded.from<0&&!pv&&!check&&depth>=6&&tt_depth<depth-3&&
+       beta<MATE-MAX_PLY){
+        const int prob_beta=std::min(INF,beta+180);
+        sb::MoveList tactical;sb::generate_legal(p,tactical);
+        for(const auto& m:tactical){
+            if(!p.is_capture(m)&&!is_promotion(m))continue;
+            if(p.is_capture(m)&&see(p,m)<-80)continue;
+            const sb::Position before=p;
+            auto child_acc=acc;
+            sb::StateInfo st;
+            if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
+            if(net_.loaded)nnue3::update(net_,before,p,child_acc);
+            const int score=-search_node(p,child_acc,depth-4,
+                                         -prob_beta,-prob_beta+1,
+                                         ply+1,false,m);
+            p.unmake_move(st);
+            if(stop_.load(std::memory_order_relaxed))return static_eval;
+            if(score>=prob_beta)return score;
+        }
+    }
+
     sb::MoveList moves;sb::generate_legal(p,moves);if(moves.empty())return check?-MATE+ply:0;
     std::array<int,256> scores{};for(int i=0;i<moves.size();++i)scores[i]=move_score(p,moves[i],ttmove,ply,previous);
     int best=-INF;sb::Move bestmove=sb::Move::NO_MOVE;int searched=0;
