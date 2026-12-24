@@ -1,11 +1,4 @@
-name: Shadowbot 4.0 paired Elo check
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - "shadowbot4/**"
-      - ".github/workflows/elo-check.yml"
-      - "tools/elo_report.py"
   workflow_dispatch:
     inputs:
       candidate_sha:
@@ -16,6 +9,11 @@ on:
         description: "Cute Chess rounds (each round is played with both colours)"
         required: true
         default: "30"
+
+concurrency:
+  group: shadowbot-elo-check
+  cancel-in-progress: false
+
 permissions:
   contents: read
 jobs:
