@@ -1,27 +1,26 @@
-# Lightweight Shadowbot 4.0 self-play image.
-# This image deliberately does not install PyTorch or external chess teachers.
-# Do not use it for SNN3 optimisation on the 1 GB Railway trainer.
+# Isolated Shadowbot 4.0 self-play + SBNNUE3 CPU training image.
 FROM python:3.12-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
-    OMP_NUM_THREADS=1
+    OMP_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1
 WORKDIR /workspace
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential cmake g++ ca-certificates \
+    build-essential cmake g++ ca-certificates bash \
     && rm -rf /var/lib/apt/lists/*
 
 RUN python -m pip install --no-cache-dir --upgrade pip \
-    && python -m pip install --no-cache-dir numpy python-chess
+    && python -m pip install --no-cache-dir numpy python-chess \
+    && python -m pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
 
 COPY shadowbot4/ ./shadowbot4/
 COPY DCbook_large.zip ./
 RUN cmake -S shadowbot4 -B build-sb4 -DCMAKE_BUILD_TYPE=Release \
-    && cmake --build build-sb4 --parallel 2 \
+    && cmake --build build-sb4 --parallel 1 \
     && test -x build-sb4/shadowbot4 \
-    && python -m py_compile shadowbot4/generate_selfplay.py
+    && python -m py_compile shadowbot4/generate_selfplay.py shadowbot4/train_nnue3.py shadowbot4/export_nnue3.py
 
-# Generate Shadowbot-labelled self-play only. No teacher engines, no NNUE
-# training, and no automatic publishing are performed in this container.
-ENTRYPOINT ["python", "-u", "shadowbot4/generate_selfplay.py", "--engine", "/workspace/build-sb4/shadowbot4"]
+ENTRYPOINT ["bash", "/workspace/shadowbot4/railway_overnight.sh"]
