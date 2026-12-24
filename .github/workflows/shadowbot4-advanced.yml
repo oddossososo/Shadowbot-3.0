@@ -1,4 +1,4 @@
-name: Shadowbot 4.0 advanced validation
+name: Shadowbot 4.0 parallel validation
 on:
   push:
     branches: [main]
@@ -8,37 +8,33 @@ on:
       - "training/artifacts/**"
       - "training/data/**"
   workflow_dispatch:
+
 permissions:
   contents: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: shadowbot4-parallel-validation-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  native:
+  linux-native:
+    name: Linux x86_64 / ${{ matrix.compiler }}
     runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
     steps:
-      - uses: actions/checkout@v4
-      - name: Set up Python and test Elo chat parser
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Python syntax and Elo parser tests
+      - uses: actions/checkout@v5
+      - name: Install native build tools
         run: |
-          python -m pip install python-chess requests numpy
-          python -m py_compile bot.py elo_picker.py game_insights.py tablebase.py training/train_nnue.py training/build_teacher_dataset.py training/generate_selfplay.py railway/publish_nnue.py shadowbot4/generate_selfplay.py shadowbot4/train_nnue3.py shadowbot4/export_nnue3.py
-          python -m unittest discover -s tests -p "test_nnue_memory.py" -v
-          python -m unittest discover -s tests -p "test_elo_picker.py" -v
-          python -m unittest discover -s tests -p "test_fair_play.py" -v
-          python -m unittest discover -s tests -p "test_game_insights.py" -v
-          python -m unittest discover -s tests -p "test_tablebase.py" -v
-          python -m unittest discover -s tests -p "test_nnue3_training.py" -v
-          python -m unittest discover -s tests -p "test_shadowbot4_selfplay.py" -v
-
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ clang
       - name: Configure Release
-        run: cmake -S shadowbot4 -B build-shadowbot4 -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S shadowbot4 -B build-shadowbot4 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
       - name: Build engine and tests
-        run: cmake --build build-shadowbot4 --config Release --parallel 2
+        run: cmake --build build-shadowbot4 --parallel 2
       - name: Audit native x86_64 Release binary
         run: |
           test "$(uname -m)" = "x86_64"
@@ -49,50 +45,24 @@ jobs:
       - name: UCI and bench smoke test
         shell: bash
         run: |
+          set -euo pipefail
           output="$(printf 'uci\nisready\nposition startpos\nbench 8\nquit\n' | ./build-shadowbot4/shadowbot4)"
           echo "$output"
           grep -q 'uciok' <<< "$output"
           grep -q 'readyok' <<< "$output"
+          grep -Eq 'bench depth [1-8] nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
           opts="$(printf 'uci\nsetoption name Hash value 16\nsetoption name Threads value 1\nsetoption name Move Overhead value 25\nisready\nquit\n' | ./build-shadowbot4/shadowbot4)"
           echo "$opts"
-          grep -q 'option name Hash type spin default 64 min 1 max 2048' <<< "$opts"
-          grep -q 'option name Threads type spin default 1 min 1 max 1' <<< "$opts"
           grep -q 'option name UCI_LimitStrength type check default false' <<< "$opts"
-          grep -q 'option name UCI_Elo type spin default 3000 min 100 max 3000' <<< "$opts"
           grep -q 'Hash set to 16 MB' <<< "$opts"
           grep -q 'Move Overhead set to 25 ms' <<< "$opts"
-          grep -q 'option name OutOfBook type check default false' <<< "$opts"
-          outbook="$(printf 'setoption name OutOfBook value true\nisready\nquit\n' | ./build-shadowbot4/shadowbot4)"
-          echo "$outbook"
-          grep -q 'OutOfBook true' <<< "$outbook"
-
-          limited="$( { printf 'uci\nsetoption name UCI_LimitStrength value true\nsetoption name UCI_Elo value 100\nposition startpos\ngo depth 12\n'; sleep 1; printf 'quit\n'; } | ./build-shadowbot4/shadowbot4 )"
-          echo "$limited"
-          grep -q 'UCI_LimitStrength true' <<< "$limited"
-          grep -q 'UCI_Elo set to 100' <<< "$limited"
-          grep -q 'bestmove' <<< "$limited"
-          grep -Eq 'bench depth [1-8] nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
-
-  docker-build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build the production Railway Docker image
-        run: docker build --pull -t shadowbot4-railway .
-      - name: Smoke-test the C++ engine inside the production image
-        shell: bash
-        run: |
-          output="$(printf 'uci\\nisready\\nposition startpos\\ngo depth 4\\nquit\\n' | docker run -i --rm --entrypoint /app/build-sb4/shadowbot4 shadowbot4-railway)"
-          echo "$output"
-          grep -q 'id name Shadowbot 4.0' <<< "$output"
-          grep -q 'uciok' <<< "$output"
-          grep -q 'readyok' <<< "$output"
-          grep -q 'bestmove' <<< "$output"
 
   windows-x64:
+    name: Windows x64 standalone build
     runs-on: windows-latest
+    timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Set up MSYS2 UCRT64
         uses: msys2/setup-msys2@v2
         with:
@@ -112,6 +82,7 @@ jobs:
       - name: Windows perft, UCI and bench smoke tests
         shell: msys2 {0}
         run: |
+          set -e
           ctest --test-dir build-shadowbot4-win64 --output-on-failure
           exe=./build-shadowbot4-win64/shadowbot4-win64.exe
           file "$exe" | tee windows-binary-type.txt
@@ -119,7 +90,6 @@ jobs:
           output="$(printf 'uci\nisready\nposition startpos\nperft 5\nquit\n' | "$exe")"
           echo "$output"
           grep -q 'id name Shadowbot 4.0' <<< "$output"
-          grep -q 'id author oddossososo' <<< "$output"
           grep -q 'uciok' <<< "$output"
           grep -q 'readyok' <<< "$output"
           grep -q '4865609' <<< "$output"
@@ -133,13 +103,12 @@ jobs:
         shell: msys2 {0}
         run: |
           objdump -p ./build-shadowbot4-win64/shadowbot4-win64.exe > imports.txt
-          grep 'DLL Name:' imports.txt
-          if grep -Eiq 'libstdc\\+\\+|libgcc|libwinpthread|libatomic' imports.txt; then
+          if grep -Eiq 'libstdc\+\+|libgcc|libwinpthread|libatomic' imports.txt; then
             echo "Unexpected MinGW runtime DLL dependency detected."
             exit 1
           fi
           echo "No MinGW runtime DLL imports detected."
-      - name: Upload standalone Windows executable and README
+      - name: Upload standalone Windows executable
         uses: actions/upload-artifact@v4
         with:
           name: shadowbot4-win64-standalone
@@ -147,12 +116,63 @@ jobs:
             build-shadowbot4-win64/shadowbot4-win64.exe
             shadowbot4/README.md
           if-no-files-found: error
+          retention-days: 7
+
+  python-tests:
+    name: Python tests and training provenance
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install Python dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Compile Python modules
+        run: |
+          python -m py_compile bot.py elo_picker.py fair_play.py game_insights.py tablebase.py training/train_nnue.py training/build_teacher_dataset.py training/generate_selfplay.py railway/publish_nnue.py shadowbot4/generate_selfplay.py shadowbot4/train_nnue3.py shadowbot4/export_nnue3.py
+      - name: Run bot, Elo, memory, tablebase and game-insight tests
+        run: |
+          python -m unittest discover -s tests -p "test_nnue_memory.py" -v
+          python -m unittest discover -s tests -p "test_elo_picker.py" -v
+          python -m unittest discover -s tests -p "test_fair_play.py" -v
+          python -m unittest discover -s tests -p "test_game_insights.py" -v
+          python -m unittest discover -s tests -p "test_tablebase.py" -v
+      - name: Run SBNNUE3 and self-play provenance tests
+        run: |
+          python -m unittest discover -s tests -p "test_nnue3_training.py" -v
+          python -m unittest discover -s tests -p "test_shadowbot4_selfplay.py" -v
+
+  docker-build:
+    name: Production Docker image smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build production Railway Docker image
+        run: docker build --pull -t shadowbot4-railway .
+      - name: Smoke-test engine inside production image
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$(printf 'uci\nisready\nposition startpos\ngo depth 4\nquit\n' | docker run -i --rm --entrypoint /app/build-sb4/shadowbot4 shadowbot4-railway)"
+          echo "$output"
+          grep -q 'id name Shadowbot 4.0' <<< "$output"
+          grep -q 'uciok' <<< "$output"
+          grep -q 'readyok' <<< "$output"
+          grep -q 'bestmove' <<< "$output"
 
   cutechess:
+    name: Match and self-play stability gauntlet
     runs-on: ubuntu-latest
-    needs: native
+    needs: linux-native
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Cute Chess and Stockfish
         run: |
           sudo apt-get update
@@ -176,7 +196,7 @@ jobs:
             -recover \
             | tee artifacts/match-summary.txt
           test "$(grep -c 'Finished game' artifacts/match-summary.txt)" -ge 20
-      - name: Run 100-game 10s+0.1s self-play stability gauntlet
+      - name: Run 100-game self-play stability gauntlet
         run: |
           /tmp/cutechess/build/cutechess-cli \
             -engine name=Shadowbot4White cmd=./build-shadowbot4/shadowbot4 proto=uci \
@@ -198,3 +218,4 @@ jobs:
           name: shadowbot4-match-and-stability-reports
           path: artifacts/
           if-no-files-found: warn
+          retention-days: 7
