@@ -31,8 +31,18 @@ jobs:
         run: |
           set -euo pipefail
           { printf 'uci\nisready\nposition startpos\ngo depth 8\n'; sleep 5; printf 'quit\n'; } | build/shadowbot4 | tee uci-output.txt
-          grep -Eq '^info depth [0-9]+ seldepth [0-9]+ score cp ' uci-output.txt
-          printf 'bench 12\nquit\n' | build/shadowbot4 | tee bench-output.txt
+          python3 - <<'PY'
+          import re
+          text = open("uci-output.txt", encoding="utf-8").read()
+          matches = re.findall(r"^info depth (\d+) seldepth (\d+) score cp ", text, re.M)
+          if not matches:
+              raise SystemExit("UCI info line omitted seldepth")
+          depth, seldepth = map(int, matches[-1])
+          print(f"UCI: depth={depth}, seldepth={seldepth}")
+          if depth != 8 or seldepth < 8:
+              raise SystemExit("UCI search did not complete depth 8 with seldepth reporting")
+          PY
+          printf 'position startpos\nbench 12\nquit\n' | build/shadowbot4 | tee bench-output.txt
           python3 - <<'PY'
           import re
           text = open("bench-output.txt", encoding="utf-8").read()
