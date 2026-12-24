@@ -6,7 +6,8 @@ on:
       - "docs/**"
       - "README.md"
       - "training/artifacts/**"
-      - "training/data/**"  workflow_dispatch:
+      - "training/data/**"
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
