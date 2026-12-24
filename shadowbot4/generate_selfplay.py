@@ -108,12 +108,10 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
                                 board.push(result.move)
                         except (chess.engine.EngineError, RuntimeError) as exc:
                             failed += 1
-                            print(f"game {game_no}: aborted: {exc}", flush=True)
-                            if failed > max(2, games // 10):
-                                raise RuntimeError(
-                                    f"Too many self-play failures ({failed}/{games})"
-                                ) from exc
-                            continue
+                            raise RuntimeError(
+                                f"Pure self-play aborted on game {game_no}; "
+                                "refusing to train on an incomplete/unreliable batch"
+                            ) from exc
 
                         outcome = board.outcome(claim_draw=True)
                         if outcome is None:
