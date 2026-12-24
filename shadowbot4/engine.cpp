@@ -287,6 +287,15 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     if(entry.key==p.key){ttmove=entry.move;tt_depth=entry.depth;tt_score=score_from_tt(entry.score,ply);if(excluded.from<0&&entry.depth>=depth&&!pv){const int v=tt_score;if(entry.flag==0)return v;if(entry.flag==1&&v<=alpha)return v;if(entry.flag==2&&v>=beta)return v;}}
     if(depth>=4&&ttmove.from<0&&!check)--depth;
     const int static_eval=evaluate(p,acc);
+
+    // Conservative razoring: at shallow non-PV nodes, let quiescence
+    // establish whether the position is already too far below alpha.
+    if(excluded.from<0&&!pv&&!check&&ttmove.from<0&&depth<=2&&
+       static_eval+180*depth<=alpha){
+        const int razor=quiescence(p,acc,alpha,beta,ply);
+        if(razor<=alpha)return razor;
+    }
+
     int singular_extension=0;
     if(excluded.from<0&&depth>=8&&ttmove.from>=0&&tt_depth>=depth-3&&ply<MAX_PLY-4){
         const int singular_beta=tt_score-2*depth;
@@ -329,6 +338,27 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
         if(net_.loaded)nnue3::update(net_,before,p,child_acc);
         const bool gives_check=p.in_check(p.side);
+
+        // Extended futility and history-leaf pruning. Only prune quiet,
+        // non-checking moves at shallow non-PV nodes; always protect TT moves,
+        // killers, counter-moves, promotions, checks and all evasions.
+        const bool killer_move=ply<MAX_PLY&&
+            (m==killers_[ply][0]||m==killers_[ply][1]);
+        const bool counter_move=previous.from>=0&&previous.to>=0&&
+            m==countermove_[previous.from][previous.to];
+        if(!pv&&!check&&quiet&&!gives_check&&m!=ttmove&&!killer_move&&!counter_move){
+            const int futility_margin=180+110*(depth-1);
+            if(depth>=2&&depth<=3&&searched>0&&
+               static_eval+futility_margin<=alpha&&move_history<3000){
+                p.unmake_move(st);
+                continue;
+            }
+            if(depth<=2&&move_history < -6000){
+                p.unmake_move(st);
+                continue;
+            }
+        }
+
         path_capture_[ply+1]=capture;
         int extension=0;
         if(ply<MAX_PLY-4){
