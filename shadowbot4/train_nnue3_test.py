@@ -47,6 +47,11 @@ def main() -> None:
         else:
             raise AssertionError("external-engine training row was accepted")
 
+    generator = Path(__file__).with_name("generate_selfplay.py").read_text(encoding="utf-8")
+    assert "--sparring-engine" not in generator
+    assert "sparring_engine" not in generator
+    assert 'SOURCE = "shadowbot4-selfplay"' in generator
+
     print("SBNNUE3 forward-pass and strict self-play provenance tests passed")
 
 
