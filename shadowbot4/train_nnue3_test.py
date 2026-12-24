@@ -39,7 +39,7 @@ def main() -> None:
             "game_id": "must-be-rejected",
             "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
             "result": 1,
-        }) + "\\n", encoding="utf-8")
+        }) + "\n", encoding="utf-8")
         try:
             trainer.load_dataset(str(dataset))
         except ValueError as exc:
