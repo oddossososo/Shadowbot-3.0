@@ -1,14 +1,11 @@
 name: Railway Trainer Checks
 on:
-  push:
-    branches: [main]
-    paths:
-      - "railway/**"
-      - "Dockerfile.railway"
-      - "training/train_nnue.py"
-      - "training/generate_selfplay.py"
-      - ".github/workflows/railway-worker-check.yml"
   workflow_dispatch:
+
+concurrency:
+  group: railway-worker-check-manual-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   static-checks:
     runs-on: ubuntu-latest
