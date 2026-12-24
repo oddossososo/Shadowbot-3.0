@@ -1,23 +1,6 @@
 name: Shadowbot 4.0 Bot Startup
 
 on:
-  # The live process is started only from main. Do not chain it to the old
-  # Shadowbot 3.0 build or to the expensive Cute Chess validation workflow.
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/bot-start.yml"
-      - "bot.py"
-      - "fair_play.py"
-      - "elo_picker.py"
-      - "tablebase.py"
-      - "learning.py"
-      - "selfplay.py"
-      - "game_insights.py"
-      - "requirements.txt"
-      - "shadowbot4/**"
-      - "training/artifacts/*.nnue"
-      - "docs/memory/verified-move-results.json"
   workflow_dispatch:
 
 permissions:

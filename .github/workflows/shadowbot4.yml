@@ -6,15 +6,7 @@ on:
       - "docs/**"
       - "README.md"
       - "training/artifacts/**"
-      - "training/data/**"
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "README.md"
-      - "training/artifacts/**"
-      - "training/data/**"
-  workflow_dispatch:
+      - "training/data/**"  workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
