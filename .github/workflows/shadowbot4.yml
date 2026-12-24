@@ -1,10 +1,10 @@
-name: Shadowbot 4.0 standalone validation
 on:
-  push:
-    branches: [shadowbot-4-foundation]
-    paths: ["shadowbot4/**", ".github/workflows/shadowbot4.yml"]
-  pull_request:
-    paths: ["shadowbot4/**", ".github/workflows/shadowbot4.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: shadowbot4-standalone-manual
+  cancel-in-progress: true
+
 jobs:
   release:
     runs-on: ubuntu-latest
