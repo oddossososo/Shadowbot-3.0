@@ -253,11 +253,19 @@ int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int bet
         int best=i;for(int j=i+1;j<moves.size();++j)if(scores[j]>scores[best])best=j;
         std::swap(scores[i],scores[best]);std::swap(moves[i],moves[best]);
         const auto m=moves[i];if(scores[i]<0&&!check)break;
-        if(!check&&p.is_capture(m)&&!is_promotion(m)&&stand+victim_value(p,m)+200<alpha)continue;
-        if(!check&&qply>=2&&p.is_capture(m)&&see(p,m)<-40)continue;
+        const int captured_value=victim_value(p,m);
         const sb::Position before=p;auto child_acc=acc;sb::StateInfo st;
         if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
         const bool gives_check=p.in_check(p.side);
+        // Never delta/SEE-prune a checking capture: checks can carry mating
+        // threats or force a tactical response despite a negative material SEE.
+        if(!check&&!gives_check&&p.is_capture(m)&&!is_promotion(m)&&
+           stand+captured_value+200<alpha){
+            p.unmake_move(st);continue;
+        }
+        if(!check&&!gives_check&&qply>=2&&p.is_capture(m)&&see(before,m)<-40){
+            p.unmake_move(st);continue;
+        }
         if(!check&&!p.is_capture(m)&&!is_promotion(m)&&!(qply<2&&gives_check)){
             p.unmake_move(st);continue;
         }
@@ -268,7 +276,7 @@ int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int bet
         if(score>=beta) return beta;
         if(score>alpha) alpha=score;
     }
-    if(check&&moves.empty())return -MATE+ply;
+    if(moves.empty())return check?-MATE+ply:0; // Checkmate or stalemate.
     return alpha;
 }
 int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int alpha,int beta,int ply,bool pv,const sb::Move& previous,const sb::Move& excluded){
