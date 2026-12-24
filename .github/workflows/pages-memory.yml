@@ -1,14 +1,11 @@
 name: Publish Shadowbot learning memory to GitHub Pages
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "docs/memory/**"
-      - ".github/workflows/pages-memory.yml"
-  schedule:
-    - cron: "0 */4 * * *"
   workflow_dispatch:
+
+concurrency:
+  group: pages-memory-manual-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
