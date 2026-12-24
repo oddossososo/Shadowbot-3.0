@@ -21,10 +21,15 @@ void update_history_score(int& value,int bonus){
     value=std::clamp(value,-16384,16384);
 }
 int relative_rank(sb::Color c,int sq){return c==sb::WHITE?sb::rank_of(sq):7-sb::rank_of(sq);}
-bool has_non_pawn_material(const sb::Position& p,sb::Color side){
-    for(int sq=0;sq<64;++sq){const auto pc=p.board[sq];if(pc&&sb::color_of(pc)==side){
-        const auto t=sb::type_of(pc);if(t==sb::KNIGHT||t==sb::BISHOP||t==sb::ROOK||t==sb::QUEEN)return true;
-    }}
+bool has_null_move_material(const sb::Position& p,sb::Color side){
+    // Null-move pruning is unreliable in minor-piece-only endings because
+    // zugzwang is common there. Require a rook or queen before allowing it.
+    for(int sq=0;sq<64;++sq){
+        const auto pc=p.board[sq];
+        if(!pc||sb::color_of(pc)!=side)continue;
+        const auto t=sb::type_of(pc);
+        if(t==sb::ROOK||t==sb::QUEEN)return true;
+    }
     return false;
 }
 
@@ -285,7 +290,8 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     const int original_alpha=alpha;Entry& entry=tt_[p.key%tt_.size()];sb::Move ttmove=sb::Move::NO_MOVE;
     int tt_depth=-1,tt_score=0;
     if(entry.key==p.key){ttmove=entry.move;tt_depth=entry.depth;tt_score=score_from_tt(entry.score,ply);if(excluded.from<0&&entry.depth>=depth&&!pv){const int v=tt_score;if(entry.flag==0)return v;if(entry.flag==1&&v<=alpha)return v;if(entry.flag==2&&v>=beta)return v;}}
-    if(depth>=4&&ttmove.from<0&&!check)--depth;
+    // Keep the requested search depth on TT misses; the first visit is not
+    // inherently less valuable, and reducing it can hide tactical resources.
     const int static_eval=evaluate(p,acc);
 
     // Conservative razoring: at shallow non-PV nodes, let quiescence
@@ -307,7 +313,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         }
     }
     if(!pv&&!check&&depth<=6&&static_eval-105*depth>=beta)return static_eval-105*depth;
-    if(depth>=3&&!check&&ply>0&&beta<MATE-MAX_PLY&&has_non_pawn_material(p,p.side)){
+    if(depth>=3&&!check&&ply>0&&beta<MATE-MAX_PLY&&has_null_move_material(p,p.side)){
         sb::StateInfo ns;p.make_null(ns);
         const int reduction=2+depth/4+std::min(2,std::max(0,(static_eval-beta)/250));
         path_capture_[ply+1]=false;
