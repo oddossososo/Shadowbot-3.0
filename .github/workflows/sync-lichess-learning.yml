@@ -1,0 +1,74 @@
+# UPDATED: Publish only the filtered WDL source files.
+name: Sync verified Shadowbot experience memory
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17,47 * * * *"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: shadowbot-lichess-learning-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out Shadowbot
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install learning dependencies
+        run: python -m pip install "python-chess>=1.999,<2.0" "requests>=2.31,<3.0"
+
+      - name: Rebuild and publish verified learning memory
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # UPDATED: Regenerate after each rebase to avoid stale JSON merge conflicts.
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            python scripts/sync_lichess_learning.py
+            git add docs/memory/move-results.json docs/memory/move-results-meta.json
+            if git diff --cached --quiet; then
+              echo "Learning memory is already current."
+              break
+            fi
+            git commit -m "Sync verified Shadowbot experience memory"
+            if git push origin HEAD:main; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Could not publish learning memory after three attempts."
+              exit 1
+            fi
+            sleep 2
+          done
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v6
+        with:
+          enablement: true
+
+      - name: Upload updated public memory
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs
+
+      - name: Deploy updated public memory
+        id: deployment
+        uses: actions/deploy-pages@v5
