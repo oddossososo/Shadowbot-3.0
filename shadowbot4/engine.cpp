@@ -133,6 +133,7 @@ void Engine::new_game(){
     for(auto& s:history_)for(auto& f:s)f.fill(0);
     for(auto& row:countermove_)row.fill(sb::Move::NO_MOVE);
     for(auto& row:continuation_)row.fill(0);
+    eval_stack_.fill(-INF);
     stop_.store(false);nodes_=0;
 }
 bool Engine::set_eval_file(const std::string& path){
@@ -306,6 +307,9 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     // Preserve the requested search depth on TT misses; the first visit
     // still needs full tactical coverage rather than an implicit depth cut.
     const int static_eval=evaluate(p,acc);
+    const bool improving=ply>=2&&eval_stack_[ply-2]>-INF/2&&
+                        static_eval>eval_stack_[ply-2];
+    eval_stack_[ply]=static_eval;
 
     // Internal iterative deepening: when a deep PV node has no hash move,
     // search a shallower version first to obtain a useful ordering move.
@@ -337,10 +341,12 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
             if(pv&&verify<singular_beta-35)singular_extension=2;
         }
     }
-    if(!pv&&!check&&depth<=6&&static_eval-105*depth>=beta)return static_eval-105*depth;
+    const int rfp_margin=(improving?90:105)*depth;
+    if(!pv&&!check&&depth<=6&&static_eval-rfp_margin>=beta)
+        return static_eval-rfp_margin;
     if(depth>=3&&!check&&ply>0&&beta<MATE-MAX_PLY&&has_null_move_material(p,p.side)){
         sb::StateInfo ns;p.make_null(ns);
-        const int reduction=2+depth/4+std::min(2,std::max(0,(static_eval-beta)/250));
+        const int reduction=2+depth/4+std::min(2,std::max(0,(static_eval-beta)/250))+(improving?1:0);
         path_capture_[ply+1]=false;
         const int v=-search_node(p,acc,depth-1-reduction,-beta,-beta+1,ply+1,false,sb::Move::NO_MOVE);
         p.unmake_null(ns);
@@ -388,7 +394,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         if(excluded.from>=0&&m==excluded)continue;
         const bool capture=p.is_capture(m);const bool quiet=!capture&&!is_promotion(m);
         if(!check&&capture&&depth<=5&&see(p,m)<-depth*55)continue;
-        if(!pv&&!check&&quiet&&depth<=4&&searched>=5+depth*depth&&scores[i]<400000)continue;
+        if(!pv&&!check&&quiet&&depth<=4&&searched>=5+depth*depth+(improving?0:2)&&scores[i]<400000)continue;
         const sb::Color mover=p.side;
         const int move_history=quiet?history_[mover][m.from][m.to]:0;
         const sb::Position before=p;auto child_acc=acc;sb::StateInfo st;
@@ -404,7 +410,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         const bool counter_move=previous.from>=0&&previous.to>=0&&
             m==countermove_[previous.from][previous.to];
         if(!pv&&!check&&quiet&&!gives_check&&m!=ttmove&&!killer_move&&!counter_move){
-            const int futility_margin=180+110*(depth-1);
+            const int futility_margin=180+110*(depth-1)+(improving?0:60);
             if(depth>=2&&depth<=3&&searched>0&&
                static_eval+futility_margin<=alpha&&move_history<3000){
                 p.unmake_move(st);
@@ -440,6 +446,8 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
             if(gives_check)reduction=0;
             if(move_history>2048&&reduction>0)--reduction;
             else if(move_history< -2048)++reduction;
+            if(improving&&reduction>0)--reduction;
+            else if(!improving)++reduction;
             reduction=std::clamp(reduction,0,std::min(3,d-1));
             score=-search_node(p,child_acc,d-reduction,-alpha-1,-alpha,ply+1,false,m);
             if(score>alpha&&reduction)score=-search_node(p,child_acc,d,-alpha-1,-alpha,ply+1,false,m);
@@ -483,7 +491,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     return best;
 }
 SearchResult Engine::search(sb::Position root,const Limits& limits){
-    stop_.store(false);nodes_=0;seldepth_=0;timed_=false;node_limit_=limits.strength_limit?limits.node_limit:0;root_scores_.clear();
+    stop_.store(false);nodes_=0;seldepth_=0;timed_=false;eval_stack_.fill(-INF);node_limit_=limits.strength_limit?limits.node_limit:0;root_scores_.clear();
     repetition_history_=limits.repetition_keys;path_keys_.fill(0);repetition_path_.fill(false);path_capture_.fill(false);
     int budget=limits.movetime_ms;
     if(budget<=0){const int remaining=root.side==sb::WHITE?limits.wtime_ms:limits.btime_ms;const int inc=root.side==sb::WHITE?limits.winc_ms:limits.binc_ms;if(remaining>=0){budget=std::max(1,std::min(remaining/20+inc*3/4,remaining-100));budget=std::max(1,budget-std::min(250,budget/5));}}
