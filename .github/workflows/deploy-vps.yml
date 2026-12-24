@@ -1,27 +1,14 @@
 name: Shadowbot CI
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "bot.py"
-      - "learning.py"
-      - "src/**"
-      - "CMakeLists.txt"
-      - "Dockerfile"
-      - "docker-compose.yml"
-      - "requirements.txt"
-      - "komodo.zip"
-      - ".github/workflows/deploy-vps.yml"
-      - ".github/workflows/lichess-bot.yml"
   workflow_dispatch:
-
 permissions:
   contents: read
 
+
 concurrency:
-  group: shadowbot-ci
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   validate:

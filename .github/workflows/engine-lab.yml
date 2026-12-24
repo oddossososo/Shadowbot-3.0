@@ -1,17 +1,12 @@
 name: Shadowbot Engine Lab
 on:
-  push:
-    branches: [main]
-    paths:
-      - "bot.py"
-      - "learning.py"
-      - "tools/**"
-      - ".github/workflows/engine-lab.yml"
   workflow_dispatch:
-  schedule:
-    - cron: "30 3 * * 1"
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   benchmark:
     runs-on: ubuntu-latest

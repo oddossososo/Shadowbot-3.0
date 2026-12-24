@@ -4,8 +4,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: shadowbot-lichess-bot-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
   run-bot:
     # Build/test every branch; only the default branch may run the live bot.

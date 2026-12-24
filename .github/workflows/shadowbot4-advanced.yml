@@ -1,15 +1,26 @@
 name: Shadowbot 4.0 advanced validation
 on:
   push:
-    branches: [shadowbot4-nnue3-search]
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+      - "training/artifacts/**"
+      - "training/data/**"
   pull_request:
     branches: [main]
-    paths:
-      - "shadowbot4/**"
-      - ".github/workflows/shadowbot4-advanced.yml"
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+      - "training/artifacts/**"
+      - "training/data/**"
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   native:
     runs-on: ubuntu-latest

@@ -1,32 +1,14 @@
 name: Shadowbot Calibrated Elo Benchmark
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/benchmark.yml"
-      - "tools/estimate_elo.py"
-      - "src/**"
-      - "training/artifacts/**"
   workflow_dispatch:
-    inputs:
-      games_per_level:
-        description: "Games per Stockfish strength level (must be even)"
-        required: true
-        default: "20"
-        type: string
-      time_control:
-        description: "Cute Chess time control"
-        required: true
-        default: "1+0.1"
-        type: string
-
 permissions:
   contents: read
 
+
 concurrency:
-  group: shadowbot-calibrated-benchmark
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   benchmark:

@@ -2,26 +2,16 @@
 name: Sync verified Shadowbot experience memory
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/sync-lichess-learning.yml"
-      - "scripts/sync_lichess_learning.py"
-      # UPDATED: Rebuild Pages whenever verified inputs change.
-      - "docs/memory/verified-move-results.json"
-      - "docs/memory/selfplay-results.json"
   workflow_dispatch:
-  schedule:
-    - cron: "17,47 * * * *"
-
 permissions:
   contents: write
   pages: write
   id-token: write
 
+
 concurrency:
-  group: shadowbot-lichess-learning-sync
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   sync:
