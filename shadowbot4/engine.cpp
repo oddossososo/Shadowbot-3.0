@@ -319,6 +319,19 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
         if(net_.loaded)nnue3::update(net_,before,p,child_acc);
         const bool gives_check=p.in_check(p.side);
+        // Environmental Impact Pruning (EIP): estimate whether a late quiet
+        // move materially changes the static position. A negligible change
+        // earns one extra ply of reduction, never an outright move skip.
+        // Checks, king moves, captures, promotions, and critical positions
+        // are excluded; any reduced move that improves alpha is re-searched.
+        bool eip_low_impact=false;
+        if(quiet && !check && !gives_check && !pv && depth>=4 && searched>=4 &&
+           !back_rank_mate_pressure(before) &&
+           sb::type_of(before.board[m.from])!=sb::KING) {
+            const int child_static_eval=evaluate(p,child_acc);
+            const int positional_delta=std::abs(static_eval+child_static_eval);
+            eip_low_impact=positional_delta<=12;
+        }
         const int d=depth-1;int score;
         if(searched==0)score=-search_node(p,child_acc,d,-beta,-alpha,ply+1,pv,m);
         else{
@@ -327,6 +340,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
             if(gives_check)reduction=0;
             if(move_history>2048&&reduction>0)--reduction;
             else if(move_history< -2048)++reduction;
+            if(eip_low_impact && reduction>0)++reduction;
             reduction=std::clamp(reduction,0,std::min(3,d-1));
             score=-search_node(p,child_acc,d-reduction,-alpha-1,-alpha,ply+1,false,m);
             if(score>alpha&&reduction)score=-search_node(p,child_acc,d,-alpha-1,-alpha,ply+1,false,m);
