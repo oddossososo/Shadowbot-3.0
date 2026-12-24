@@ -394,7 +394,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         if(excluded.from>=0&&m==excluded)continue;
         const bool capture=p.is_capture(m);const bool quiet=!capture&&!is_promotion(m);
         if(!check&&capture&&depth<=5&&see(p,m)<-depth*55)continue;
-        if(!pv&&!check&&quiet&&depth<=4&&searched>=5+depth*depth+(improving?0:2)&&scores[i]<400000)continue;
+        if(!pv&&!check&&quiet&&depth<=4&&searched>=5+depth*depth+(improving?2:0)&&scores[i]<400000)continue;
         const sb::Color mover=p.side;
         const int move_history=quiet?history_[mover][m.from][m.to]:0;
         const sb::Position before=p;auto child_acc=acc;sb::StateInfo st;
@@ -410,7 +410,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         const bool counter_move=previous.from>=0&&previous.to>=0&&
             m==countermove_[previous.from][previous.to];
         if(!pv&&!check&&quiet&&!gives_check&&m!=ttmove&&!killer_move&&!counter_move){
-            const int futility_margin=180+110*(depth-1)+(improving?0:60);
+            const int futility_margin=180+110*(depth-1)+(improving?60:0);
             if(depth>=2&&depth<=3&&searched>0&&
                static_eval+futility_margin<=alpha&&move_history<3000){
                 p.unmake_move(st);
