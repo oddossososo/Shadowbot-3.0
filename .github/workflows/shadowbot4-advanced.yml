@@ -1,13 +1,10 @@
-name: Shadowbot 4.0 advanced validation
 on:
-  push:
-    branches: [shadowbot4-nnue3-search]
-  pull_request:
-    branches: [main]
-    paths:
-      - "shadowbot4/**"
-      - ".github/workflows/shadowbot4-advanced.yml"
   workflow_dispatch:
+
+concurrency:
+  group: shadowbot4-advanced-manual
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:
