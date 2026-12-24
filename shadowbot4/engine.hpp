@@ -7,7 +7,7 @@ static_assert(sizeof(void*) == 8, "64-bit build required");
 #include "nnue3.hpp"
 #include <array>
 #include <atomic>
-#include <chrono>
+#include <chrono>\n#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -36,7 +36,7 @@ public:
     bool resize_hash(int megabytes);
     int hash_megabytes() const noexcept { return hash_mb_; }
     void stop() noexcept { stop_.store(true,std::memory_order_relaxed); }
-    bool set_eval_file(const std::string& path);
+    bool set_eval_file(const std::string& path);\n    void set_hybrid_eval(bool enabled,int hce_weight_percent) noexcept { hybrid_eval_enabled_=enabled; hybrid_hce_weight_=std::clamp(hce_weight_percent,0,50); }
     const std::string& eval_file() const noexcept { return eval_file_; }
     bool nnue_loaded() const noexcept { return net_.loaded; }
     bool legacy2_loaded() const noexcept { return net_.legacy2; }
@@ -56,7 +56,7 @@ private:
     std::array<bool,MAX_PLY> repetition_path_{};
     std::vector<std::uint64_t> repetition_history_{};
     nnue3::Network net_{};
-    std::string eval_file_;
+    std::string eval_file_;\n    bool hybrid_eval_enabled_=false;\n    int hybrid_hce_weight_=25;
     std::atomic<bool> stop_{false};
     std::chrono::steady_clock::time_point deadline_{},soft_deadline_{},search_start_{};
     int normal_soft_budget_ms_=0;

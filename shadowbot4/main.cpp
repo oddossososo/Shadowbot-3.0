@@ -27,7 +27,7 @@ std::vector<std::uint64_t> game_history;
 int move_overhead_ms=50;
 bool uci_limit_strength=false;
 bool uci_out_of_book=false;
-int uci_elo=3000;
+int uci_elo=3000;\nbool hybrid_eval_enabled=false;\nint hybrid_hce_weight=25;
 void apply_strength(sb4::Limits& l){
  if(!uci_limit_strength)return;
  const int elo=std::clamp(uci_elo,100,3000);
@@ -109,7 +109,7 @@ int main(){
  while(std::getline(std::cin,line)){
   const auto t=split(line);if(t.empty())continue;
   if(t[0]=="uci"){
-   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name OutOfBook type check default false\n";
+   std::cout<<"id name Shadowbot 4.0\nid author oddossososo\noption name HybridEval type check default false\noption name HybridHCEWeight type spin default 25 min 0 max 50\noption name Hash type spin default 64 min 1 max 2048\noption name Threads type spin default 1 min 1 max 1\noption name Move Overhead type spin default 50 min 0 max 5000\noption name OutOfBook type check default false\n";
 #ifdef SHADOWBOT_HAS_EMBEDDED_NNUE3
    std::cout<<"option name EvalFile type string default <embedded>\n";
 #else
@@ -137,7 +137,7 @@ int main(){
       uci_limit_strength=(value=="true"||value=="1");std::cout<<"info string UCI_LimitStrength "<<(uci_limit_strength?"true":"false")<<std::endl;
      } else if(name=="UCI_Elo"){
       uci_elo=std::clamp(std::stoi(value),100,3000);std::cout<<"info string UCI_Elo set to "<<uci_elo<<std::endl;
-     } else if(name=="EvalFile"){
+     } else if(name=="HybridEval"){\n      hybrid_eval_enabled=(value=="true"||value=="1");engine.set_hybrid_eval(hybrid_eval_enabled,hybrid_hce_weight);\n      std::cout<<"info string HybridEval "<<(hybrid_eval_enabled?"true":"false")<<std::endl;\n     } else if(name=="HybridHCEWeight"){\n      hybrid_hce_weight=std::clamp(std::stoi(value),0,50);engine.set_hybrid_eval(hybrid_eval_enabled,hybrid_hce_weight);\n      std::cout<<"info string HybridHCEWeight set to "<<hybrid_hce_weight<<"%"<<std::endl;\n     } else if(name=="EvalFile"){
       engine.stop();join_worker();const std::string resolved=resolve_eval_path(value);
       if(engine.set_eval_file(value.empty()?std::string{}:resolved))
        std::cout<<"info string "<<(value.empty()?"NNUE disabled; handcrafted fallback active":"loaded SBNNUE3 "+resolved)<<std::endl;
