@@ -3,10 +3,6 @@ name: Publish Shadowbot learning memory to GitHub Pages
 on:
   workflow_dispatch:
 
-concurrency:
-  group: pages-memory-manual-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
   pages: write

@@ -3,10 +3,6 @@ name: Shadowbot 3.0 Stockfish Teacher Training
 on:
   workflow_dispatch:
 
-concurrency:
-  group: teacher-training-manual-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   actions: write
   contents: write

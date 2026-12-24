@@ -3,10 +3,6 @@ name: Shadowbot CI
 on:
   workflow_dispatch:
 
-concurrency:
-  group: deploy-vps-manual-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 

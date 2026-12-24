@@ -3,10 +3,6 @@ name: Shadowbot 4.0 Bot Startup
 on:
   workflow_dispatch:
 
-concurrency:
-  group: bot-start-manual-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   actions: read
   contents: write

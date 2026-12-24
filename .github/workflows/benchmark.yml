@@ -14,10 +14,6 @@ on:
         default: "1+0.1"
         type: string
 
-concurrency:
-  group: benchmark-manual-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 

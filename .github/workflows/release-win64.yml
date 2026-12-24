@@ -11,10 +11,6 @@ on:
         required: true
         type: string
 
-concurrency:
-  group: release-win64-manual-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: write
 
