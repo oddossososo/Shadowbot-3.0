@@ -79,7 +79,7 @@ void go(const std::vector<std::string>& t){
  }
  l.repetition_keys=game_history;
  const sb::Position root=board;searching.store(true);
- worker=std::thread([root,l](){auto r=engine.search(root,l);std::cout<<"info depth "<<r.depth<<" score cp "<<r.score<<" nodes "<<r.nodes<<"\n";std::cout<<"bestmove "<<(r.best.from<0?std::string("0000"):sb::move_to_uci(r.best))<<std::endl;searching.store(false);});
+ worker=std::thread([root,l](){auto r=engine.search(root,l);std::cout<<"info depth "<<r.depth<<" seldepth "<<r.seldepth<<" score cp "<<r.score<<" nodes "<<r.nodes<<"\n";std::cout<<"bestmove "<<(r.best.from<0?std::string("0000"):sb::move_to_uci(r.best))<<std::endl;searching.store(false);});
 }
 void bench(int depth){
  sb4::Limits limits;limits.depth=std::clamp(depth,1,20);
@@ -87,7 +87,7 @@ void bench(int depth){
  const auto result=engine.search(board,limits);
  const auto ms=std::max<std::int64_t>(1,std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count());
  const auto nps=result.nodes*1000u/static_cast<std::uint64_t>(ms);
- std::cout<<"info string bench depth "<<result.depth<<" nodes "<<result.nodes<<" time "<<ms<<" nps "<<nps<<"\n";
+ std::cout<<"info string bench depth "<<result.depth<<" seldepth "<<result.seldepth<<" nodes "<<result.nodes<<" time "<<ms<<" nps "<<nps<<"\n";
  std::cout<<"bestmove "<<(result.best.from<0?std::string("0000"):sb::move_to_uci(result.best))<<std::endl;
 }
 }
