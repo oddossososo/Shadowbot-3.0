@@ -1,0 +1,56 @@
+name: Shadowbot 4 selective extensions CI
+on:
+  push:
+    branches: [main]
+    paths:
+      - "shadowbot4/**"
+      - ".github/workflows/shadowbot4-selective-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shadowbot4-selective-ci
+  cancel-in-progress: true
+
+jobs:
+  release-and-search-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure optimized Release build
+        run: cmake -S shadowbot4 -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG"
+      - name: Build Release engine and tests
+        run: cmake --build build --config Release --parallel 2
+      - name: Run perft, NNUE and mate-safety tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Verify UCI seldepth reporting and bench
+        shell: bash
+        run: |
+          set -euo pipefail
+          { printf 'uci\nisready\nposition startpos\ngo depth 8\n'; sleep 5; printf 'quit\n'; } | build/shadowbot4 | tee uci-output.txt
+          python3 - <<'PY'
+          import re
+          text = open("uci-output.txt", encoding="utf-8").read()
+          matches = re.findall(r"^info depth (\d+) seldepth (\d+) score cp ", text, re.M)
+          if not matches:
+              raise SystemExit("UCI info line omitted seldepth")
+          depth, seldepth = map(int, matches[-1])
+          print(f"UCI: depth={depth}, seldepth={seldepth}")
+          if depth != 8 or seldepth < 8:
+              raise SystemExit("UCI search did not complete depth 8 with seldepth reporting")
+          PY
+          printf 'position startpos\nbench 12\nquit\n' | build/shadowbot4 | tee bench-output.txt
+          python3 - <<'PY'
+          import re
+          text = open("bench-output.txt", encoding="utf-8").read()
+          match = re.search(r"bench depth (\d+) seldepth (\d+) nodes (\d+)", text)
+          if not match:
+              raise SystemExit("bench did not report depth/seldepth/nodes")
+          depth, seldepth, nodes = map(int, match.groups())
+          print(f"bench: depth={depth}, seldepth={seldepth}, nodes={nodes}")
+          if depth != 12 or seldepth < 12 or nodes <= 0:
+              raise SystemExit("bench failed: incomplete depth or insufficient selective depth")
+          PY

@@ -28,7 +28,7 @@ struct Limits {
     int strength_tolerance_cp=0;
     std::vector<std::uint64_t> repetition_keys{};
 };
-struct SearchResult { sb::Move best=sb::Move::NO_MOVE; int score=0, depth=0; std::uint64_t nodes=0; };
+struct SearchResult { sb::Move best=sb::Move::NO_MOVE; int score=0, depth=0, seldepth=0; std::uint64_t nodes=0; };
 class Engine {
 public:
     Engine();
@@ -54,6 +54,8 @@ private:
     std::array<std::array<int,64>,64> continuation_{};
     std::array<std::uint64_t,MAX_PLY> path_keys_{};
     std::array<bool,MAX_PLY> repetition_path_{};
+    std::array<bool,MAX_PLY> path_capture_{};
+    int seldepth_=0;
     std::vector<std::uint64_t> repetition_history_{};
     nnue3::Network net_{};
     std::string eval_file_;
@@ -63,7 +65,7 @@ private:
     bool timed_=false,soft_timed_=false;
     std::uint64_t nodes_=0;
     int evaluate(const sb::Position& p,const nnue3::Accumulator& acc) const;
-    int search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int alpha,int beta,int ply,bool pv,const sb::Move& previous);
+    int search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int alpha,int beta,int ply,bool pv,const sb::Move& previous,const sb::Move& excluded=sb::Move::NO_MOVE);
     int quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int beta,int ply,int qply=0);
     int move_score(const sb::Position& p,const sb::Move& m,const sb::Move& ttmove,int ply,const sb::Move& previous) const;
     int see(sb::Position p,const sb::Move& m) const;
