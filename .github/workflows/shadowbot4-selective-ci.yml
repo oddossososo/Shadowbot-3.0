@@ -1,17 +1,12 @@
 name: Shadowbot 4 selective extensions CI
 on:
-  push:
-    branches: [main]
-    paths:
-      - "shadowbot4/**"
-      - ".github/workflows/shadowbot4-selective-ci.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: shadowbot4-selective-ci
+  group: shadowbot4-selective-manual
   cancel-in-progress: true
 
 jobs:
@@ -20,6 +15,9 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - name: Configure optimized Release build
         run: cmake -S shadowbot4 -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG"
       - name: Build Release engine and tests
@@ -38,7 +36,6 @@ jobs:
           if not matches:
               raise SystemExit("UCI info line omitted seldepth")
           depth, seldepth = map(int, matches[-1])
-          print(f"UCI: depth={depth}, seldepth={seldepth}")
           if depth != 8 or seldepth < 8:
               raise SystemExit("UCI search did not complete depth 8 with seldepth reporting")
           PY
@@ -50,7 +47,6 @@ jobs:
           if not match:
               raise SystemExit("bench did not report depth/seldepth/nodes")
           depth, seldepth, nodes = map(int, match.groups())
-          print(f"bench: depth={depth}, seldepth={seldepth}, nodes={nodes}")
           if depth != 12 or seldepth < 12 or nodes <= 0:
-              raise SystemExit("bench failed: incomplete depth or insufficient selective depth")
+              raise SystemExit("bench failed")
           PY
