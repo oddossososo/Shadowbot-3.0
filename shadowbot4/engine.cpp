@@ -331,16 +331,18 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         const bool gives_check=p.in_check(p.side);
         path_capture_[ply+1]=capture;
         int extension=0;
-        if(m==ttmove)extension+=singular_extension;
-        if(gives_check)++extension;
-        if(sb::type_of(before.board[m.from])==sb::PAWN){
-            const int advance=relative_rank(mover,m.to);
-            if(advance==5||advance==6)++extension;
-        }
-        if(pv&&depth>=4&&capture&&path_capture_[ply]&&previous.to==m.to)++extension;
-        if(!gives_check&&back_rank_mate_pressure(p)){
-            sb::Position passed=p;sb::StateInfo null_state;passed.make_null(null_state);
-            if(has_mate_in_one(passed))++extension;
+        if(ply<MAX_PLY-4){
+            if(m==ttmove)extension+=singular_extension;
+            if(gives_check)++extension;
+            if(sb::type_of(before.board[m.from])==sb::PAWN){
+                const int advance=relative_rank(mover,m.to);
+                if(advance==5||advance==6)++extension;
+            }
+            if(pv&&depth>=4&&capture&&path_capture_[ply]&&previous.to==m.to)++extension;
+            if(!gives_check&&depth>2&&back_rank_mate_pressure(p)){
+                sb::Position passed=p;sb::StateInfo null_state;passed.make_null(null_state);
+                if(has_mate_in_one(passed))++extension;
+            }
         }
         extension=std::min(extension,2);
         const int d=depth-1+extension;int score;
