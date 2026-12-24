@@ -1,8 +1,6 @@
 name: Shadowbot 4.0 SNN3 self-play training
 
 on:
-  schedule:
-    - cron: "30 0 * * 1-5"
   workflow_dispatch:
     inputs:
       selfplay_games:
@@ -20,6 +18,11 @@ on:
         required: false
         default: "10"
         type: string
+
+concurrency:
+  group: overnight-train-manual-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
