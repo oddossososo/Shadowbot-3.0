@@ -230,6 +230,9 @@ int Engine::move_score(const sb::Position& p,const sb::Move& m,const sb::Move& t
 int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int beta,int ply,int qply){
     seldepth_=std::max(seldepth_,ply);
     if(ply>=MAX_PLY-1)return evaluate(p,acc);
+    alpha=std::max(alpha,-MATE+ply);
+    beta=std::min(beta,MATE-ply-1);
+    if(alpha>=beta)return alpha;
     if(should_stop()) return evaluate(p,acc);
     ++nodes_;
     if(p.halfmove>=100||p.isInsufficientMaterial())return 0;
@@ -272,6 +275,10 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     ++nodes_;
     if(p.halfmove>=100||p.isInsufficientMaterial())return 0;
     if(ply>=MAX_PLY-1)return evaluate(p,acc);
+    // Mate-distance bounds tighten alpha-beta without excluding a reachable score.
+    alpha=std::max(alpha,-MATE+ply);
+    beta=std::min(beta,MATE-ply-1);
+    if(alpha>=beta)return alpha;
     const bool repetition_allowed = (ply==0) || (previous.from>=0 && repetition_path_[ply-1]);
     repetition_path_[ply]=repetition_allowed;
     if(repetition_allowed){
@@ -334,6 +341,8 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         if(!pv&&!check&&quiet&&depth<=4&&searched>=5+depth*depth&&scores[i]<400000)continue;
         const sb::Color mover=p.side;
         const int move_history=quiet?history_[mover][m.from][m.to]:0;
+        const int continuation_history=quiet&&previous.from>=0&&previous.to>=0
+            ?continuation_[previous.to][m.to]:0;
         const sb::Position before=p;auto child_acc=acc;sb::StateInfo st;
         if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
         if(net_.loaded)nnue3::update(net_,before,p,child_acc);
@@ -354,6 +363,12 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
                 continue;
             }
             if(depth<=2&&move_history < -6000){
+                p.unmake_move(st);
+                continue;
+            }
+            // Context-aware leaf pruning requires both history tables to be poor.
+            if(depth<=3&&searched>0&&move_history < -2500&&
+               continuation_history < -3000){
                 p.unmake_move(st);
                 continue;
             }
