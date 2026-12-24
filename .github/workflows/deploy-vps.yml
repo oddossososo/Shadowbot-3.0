@@ -2,13 +2,13 @@ name: Shadowbot CI
 
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
 
+
 concurrency:
-  group: shadowbot-ci
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   validate:

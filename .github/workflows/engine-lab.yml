@@ -1,38 +1,108 @@
-name: Shadowbot Engine Lab
+name: Shadowbot C++ Manual Validation
+
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "30 3 * * 1"
-
-concurrency:
-  group: engine-lab-manual-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
+
+concurrency:
+  group: shadowbot4-cpp-manual-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  benchmark:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
+
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements.txt
-      - name: Install dependencies and Stockfish
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y stockfish
-          python -m pip install -r requirements.txt
-      - name: Check Python syntax
-        run: python -m compileall -q bot.py learning.py tools
-      - name: Benchmark NNUE resource profiles
-        run: python tools/shadowbot_lab.py --engine "$(command -v stockfish)" --tune
-      - name: Upload benchmark report
-        uses: actions/upload-artifact@v6
+          sudo apt-get install -y cmake g++
+
+      - name: Configure optimized Release build
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -march=native"
+
+      - name: Compile Release engine
+        run: cmake --build build --config Release --parallel 2
+
+      - name: Run native Position unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: UCI smoke test
+        run: |
+          {
+            printf 'uci\nisready\nucinewgame\nposition startpos\n'
+            printf 'setoption name Hash value 32\ngo movetime 500\n'
+            sleep 2
+            printf 'quit\n'
+          } | timeout 10s build/shadowbot | tee engine-output.txt
+
+          grep -q '^uciok$' engine-output.txt
+          grep -q '^readyok$' engine-output.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' engine-output.txt
+
+      - name: Lazy SMP Threads=4 smoke test
+        run: python tests/threads_smoke.py --engine build/shadowbot
+
+      - name: Repetition-history search test
+        run: |
+          {
+            printf 'uci\nisready\n'
+            printf 'position startpos moves g1f3 g8f6 f3g1 f6g8\n'
+            printf 'go depth 3\n'
+            sleep 3
+            printf 'quit\n'
+          } | timeout 10s build/shadowbot | tee repetition-output.txt
+
+          grep -q '^uciok$' repetition-output.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' repetition-output.txt
+
+      - name: Install Python test dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Check NNUE trainer syntax
+        run: |
+          python -m py_compile \
+            training/build_teacher_dataset.py \
+            training/train_nnue.py
+
+      - name: Run tactical and search regression tests
+        run: python tests/test_search.py --engine build/shadowbot
+
+      - name: Run extended perft suite
+        run: python tests/test_perft_extended.py --engine build/shadowbot
+
+      - name: Run depth benchmark
+        run: |
+          python tests/depth_time_test.py \
+            --engine build/shadowbot \
+            --max-depth 20 \
+            --timeout 60
+
+      - name: Run three-second depth benchmark
+        run: python tests/three_second_depth_test.py --engine build/shadowbot
+
+      - name: Verify pruning safety
+        run: |
+          python tests/test_search.py --engine build/shadowbot
+          ctest --test-dir build --output-on-failure
+
+      - name: Save benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: shadowbot-engine-lab
-          path: shadowbot-tuning.json
-          if-no-files-found: error
+          name: shadowbot4-validation
+          path: |
+            engine-output.txt
+            repetition-output.txt
+            build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore

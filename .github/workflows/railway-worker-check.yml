@@ -1,9 +1,13 @@
 name: Railway Trainer Checks
 on:
   workflow_dispatch:
+  shadowbot4/stability-provenance-fixes
 
 concurrency:
   group: railway-worker-check-manual-${{ github.ref }}
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+main
   cancel-in-progress: true
 
 jobs:

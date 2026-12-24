@@ -22,8 +22,9 @@ on:
 permissions:
   contents: write
 
+
 concurrency:
-  group: shadowbot4-snn3-training-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

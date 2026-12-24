@@ -2,16 +2,16 @@ name: Publish archived Shadowbot training data
 
 on:
   workflow_dispatch:
-
 permissions:
   actions: read
   contents: write
   pages: write
   id-token: write
 
+
 concurrency:
-  group: shadowbot-training-archive
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   publish:

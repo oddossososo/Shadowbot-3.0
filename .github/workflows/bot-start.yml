@@ -7,8 +7,9 @@ permissions:
   actions: read
   contents: write
 
+
 concurrency:
-  group: shadowbot-live-bot
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

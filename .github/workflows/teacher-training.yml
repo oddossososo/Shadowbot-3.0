@@ -2,14 +2,14 @@ name: Shadowbot 3.0 Stockfish Teacher Training
 
 on:
   workflow_dispatch:
-
 permissions:
   actions: write
   contents: write
 
+
 concurrency:
-  group: shadowbot-stockfish-teacher-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   schedule-check:

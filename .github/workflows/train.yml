@@ -2,13 +2,13 @@ name: Shadowbot Six-Hour Self-Play Training
 
 on:
   workflow_dispatch:
-
 permissions:
   contents: write
 
+
 concurrency:
-  group: shadowbot-selfplay-training
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   train:

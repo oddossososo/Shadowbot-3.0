@@ -2,14 +2,14 @@ name: Publish Shadowbot learning memory to GitHub Pages
 
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
   pages: write
   id-token: write
 
+
 concurrency:
-  group: github-pages
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
