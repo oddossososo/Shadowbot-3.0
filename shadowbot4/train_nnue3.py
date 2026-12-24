@@ -13,6 +13,8 @@ except ImportError:
     nn = None
 
 INPUTS, BUCKETS, FEATURES, ACC, OUT, HEADS = 768, 32, 24576, 1536, 1536, 8
+# The C++ pairwise layer splits each 1536-value perspective accumulator in half.
+PERSPECTIVE_OUTPUTS = OUT // 2
 QA, QB, SCALE = 255, 64, 400
 PIECE_SLOTS = 64
 
