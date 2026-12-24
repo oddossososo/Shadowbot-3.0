@@ -1,10 +1,11 @@
 name: Build Shadowbot WebAssembly
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "docs/engine/**"
   workflow_dispatch:
+
+concurrency:
+  group: wasm-build-manual-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 jobs:
