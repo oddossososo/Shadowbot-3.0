@@ -57,11 +57,18 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
                 game.headers["White"] = "Shadowbot"
                 game.headers["Black"] = "Shadowbot"
                 failed = False
+                # Give each game its own python-chess game identity. This sends
+                # UCI ucinewgame before the next game, clearing Shadowbot's TT,
+                # killers and history so unrelated positions cannot contaminate
+                # the next self-play game.
+                game_token = object()
                 for ply in range(max_plies):
                     if board.is_game_over(claim_draw=True):
                         break
                     try:
-                        result = engine.play(board, chess.engine.Limit(depth=depth))
+                        result = engine.play(
+                            board, chess.engine.Limit(depth=depth), game=game_token
+                        )
                     except chess.engine.EngineError as exc:
                         print(f"WARNING: self-play game {number} aborted: engine protocol error: {exc}", flush=True)
                         failed = True

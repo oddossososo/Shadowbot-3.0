@@ -79,7 +79,16 @@ void go(const std::vector<std::string>& t){
  }
  l.repetition_keys=game_history;
  const sb::Position root=board;searching.store(true);
- worker=std::thread([root,l](){auto r=engine.search(root,l);std::cout<<"info depth "<<r.depth<<" score cp "<<r.score<<" nodes "<<r.nodes<<"\n";std::cout<<"bestmove "<<(r.best.from<0?std::string("0000"):sb::move_to_uci(r.best))<<std::endl;searching.store(false);});
+ worker=std::thread([root,l](){
+  auto r=engine.search(root,l);
+  sb::Position verify=root;sb::MoveList legal;sb::generate_legal(verify,legal);
+  const bool valid=std::find(legal.begin(),legal.end(),r.best)!=legal.end();
+  const sb::Move best=valid?r.best:(legal.empty()?sb::Move::NO_MOVE:legal[0]);
+  if(!valid)std::cout<<"info string WARNING engine returned invalid root move; legal fallback used"<<std::endl;
+  std::cout<<"info depth "<<r.depth<<" score cp "<<r.score<<" nodes "<<r.nodes<<"\n";
+  std::cout<<"bestmove "<<(best.from<0?std::string("0000"):sb::move_to_uci(best))<<std::endl;
+  searching.store(false);
+ });
 }
 void bench(int depth){
  sb4::Limits limits;limits.depth=std::clamp(depth,1,20);

@@ -77,3 +77,7 @@ add_test(NAME shadowbot4_mate_safety COMMAND shadowbot4_mate_safety_test)
 add_executable(shadowbot4_nnue3_test nnue3_test.cpp)
 target_link_libraries(shadowbot4_nnue3_test PRIVATE shadowbot4_core)
 add_test(NAME shadowbot4_nnue3_incremental COMMAND shadowbot4_nnue3_test)
+
+add_executable(shadowbot4_uci_legality_test uci_legality_test.cpp)
+target_link_libraries(shadowbot4_uci_legality_test PRIVATE shadowbot4_core)
+add_test(NAME shadowbot4_uci_root_legality COMMAND shadowbot4_uci_legality_test)
