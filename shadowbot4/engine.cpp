@@ -402,7 +402,13 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
         }
         if(stop_.load())break;
         completed_root_scores=root_scores_;
-        Entry& e=tt_[root.key%tt_.size()];if(e.key==root.key&&e.move.from>=0)result.best=e.move;
+        Entry& e=tt_[root.key%tt_.size()];
+        // A TT entry is only a move-ordering hint. Never trust its stored move
+        // as a root bestmove until it is verified against this exact position.
+        if(e.key==root.key&&e.move.from>=0){
+            const bool legal_root_move=std::find(legal.begin(),legal.end(),e.move)!=legal.end();
+            if(legal_root_move)result.best=e.move;
+        }
         result.score=score;result.depth=d;result.nodes=nodes_;
         const bool score_spike=d>1&&std::abs(score-previous_score)>120;
         const bool best_move_changed=d>1&&result.best!=previous_iteration_best;
@@ -417,6 +423,12 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
             stop_.store(true,std::memory_order_relaxed);
             break;
         }
+    }
+    // Final UCI safety invariant: search/TT state must never return a move
+    // that is not legal in the untouched root position.
+    if(std::find(legal.begin(),legal.end(),result.best)==legal.end()){
+        result.best=legal.front();
+        result.score=-INF;
     }
     std::vector<std::pair<sb::Move,int>> all_root_scores=fallback_root_scores;
     auto merge_scores=[&](const auto& source){for(const auto& item:source){
@@ -449,6 +461,11 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
             result.best=pick.first;
             result.score=pick.second;
         }
+    }
+    if(std::find(legal.begin(),legal.end(),result.best)==legal.end()){
+        const auto fallback=std::max_element(fallback_root_scores.begin(),fallback_root_scores.end(),
+            [](const auto& a,const auto& b){return a.second<b.second;});
+        result.best=fallback==fallback_root_scores.end()?legal.front():fallback->first;
     }
     result.nodes=nodes_;
     return result;
