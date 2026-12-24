@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          printf 'uci\nisready\nposition startpos\ngo depth 8\nquit\n' | build/shadowbot4 | tee uci-output.txt
+          { printf 'uci\nisready\nposition startpos\ngo depth 8\n'; sleep 5; printf 'quit\n'; } | build/shadowbot4 | tee uci-output.txt
           grep -Eq '^info depth [0-9]+ seldepth [0-9]+ score cp ' uci-output.txt
           printf 'bench 12\nquit\n' | build/shadowbot4 | tee bench-output.txt
           python3 - <<'PY'
