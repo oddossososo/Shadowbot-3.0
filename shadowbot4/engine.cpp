@@ -287,11 +287,11 @@ int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int bet
         std::swap(scores[i],scores[best]);std::swap(moves[i],moves[best]);
         const auto m=moves[i];if(scores[i]<0&&!check)break;
         if(!check&&p.is_capture(m)&&!is_promotion(m)&&stand+victim_value(p,m)+tuning::QSEARCH_DELTA_MARGIN<alpha)continue;
-        if(!check&&qply>=2&&p.is_capture(m)&&see(p,m)<tuning::QSEARCH_SEE_MARGIN)continue;
+        if(!check&&qply>=tuning::QSEARCH_SEE_PRUNE_PLY&&p.is_capture(m)&&see(p,m)<tuning::QSEARCH_SEE_MARGIN)continue;
         const sb::Position before=p;auto child_acc=acc;sb::StateInfo st;
         if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
         const bool gives_check=p.in_check(p.side);
-        if(!check&&!p.is_capture(m)&&!is_promotion(m)&&!(qply<2&&gives_check)){
+        if(!check&&!p.is_capture(m)&&!is_promotion(m)&&!(qply<tuning::QSEARCH_CHECK_EXTENSION_PLIES&&gives_check)){
             p.unmake_move(st);continue;
         }
         if(net_.loaded)nnue3::update(net_,before,p,child_acc);
@@ -386,8 +386,8 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
             m==countermove_[previous.from][previous.to];
         if(!pv&&!check&&quiet&&!gives_check&&m!=ttmove&&!killer_move&&!counter_move){
             const int futility_margin=tuning::futility_margin(depth);
-            if(depth>=2&&depth<=3&&searched>0&&
-               static_eval+futility_margin<=alpha&&move_history<3000){
+            if(depth>=2&&depth<=tuning::FUTILITY_MAX_DEPTH&&searched>=tuning::FUTILITY_MIN_SEARCHED&&
+               static_eval+futility_margin<=alpha&&move_history<tuning::FUTILITY_HISTORY_CEILING){
                 p.unmake_move(st);
                 continue;
             }
