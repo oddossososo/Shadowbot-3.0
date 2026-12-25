@@ -223,3 +223,14 @@ jobs:
           path: artifacts/
           if-no-files-found: warn
           retention-days: 7
+
+  sprt-unit-tests:
+    name: SPRT evaluator unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Validate sequential match statistics
+        run: python -m unittest discover -s training -p "test_sprt.py" -v
