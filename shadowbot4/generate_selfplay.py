@@ -136,11 +136,11 @@ def _generate_single(engine_path: str, output: Path, games: int, depth: int,
                                 "target_cp": target_cp, "result": result_white,
                                 "split": split, "mined": False,
                             }
-                            stream.write(json.dumps(payload, separators=(",", ":")) + "\\n")
+                            stream.write(json.dumps(payload, separators=(",", ":")) + "\n")
                             if mistake_loss >= mistake_threshold_cp:
                                 mined = dict(payload, mined=True, mistake_loss_cp=int(mistake_loss))
                                 for _ in range(mistake_multiplier - 1):
-                                    stream.write(json.dumps(mined, separators=(",", ":")) + "\\n")
+                                    stream.write(json.dumps(mined, separators=(",", ":")) + "\n")
                         stream.flush()
                         completed += 1
                         print(f"game {game_no}: result={result_white}, "
