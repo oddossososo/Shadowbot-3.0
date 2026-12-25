@@ -34,6 +34,8 @@ int move_overhead_ms = 50;
 bool uci_limit_strength = false;
 bool uci_out_of_book = false;
 int uci_elo = 3000;
+bool hybrid_eval_enabled = false;
+int hybrid_hce_weight = 25;
 
 void apply_strength(sb4::Limits& l) {
     if (!uci_limit_strength)
@@ -351,6 +353,8 @@ int main() {
             std::cout
                 << "id name Shadowbot 4.0\n"
                 << "id author oddossososo\n"
+                << "option name HybridEval type check default false\n"
+                << "option name HybridHCEWeight type spin default 25 min 0 max 50\n"
                 << "option name Hash type spin default 64 min 1 max 2048\n"
                 << "option name Threads type spin default 1 min 1 max 1\n"
                 << "option name Move Overhead type spin default 50 min 0 max 5000\n"
@@ -456,6 +460,18 @@ int main() {
                             << "info string UCI_Elo set to "
                             << uci_elo
                             << std::endl;
+                    }
+
+                    else if (name == "HybridEval") {
+                        hybrid_eval_enabled = (value == "true" || value == "1");
+                        engine.set_hybrid_eval(hybrid_eval_enabled, hybrid_hce_weight);
+                        std::cout << "info string HybridEval " << (hybrid_eval_enabled ? "true" : "false") << std::endl;
+                    }
+
+                    else if (name == "HybridHCEWeight") {
+                        hybrid_hce_weight = std::clamp(std::stoi(value), 0, 50);
+                        engine.set_hybrid_eval(hybrid_eval_enabled, hybrid_hce_weight);
+                        std::cout << "info string HybridHCEWeight set to " << hybrid_hce_weight << "%" << std::endl;
                     }
 
                     else if (name == "EvalFile") {
