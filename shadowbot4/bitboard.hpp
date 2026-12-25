@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <bit>
 #include <array>
 #include <string>
 namespace sb {
@@ -11,7 +12,7 @@ constexpr Bitboard bit(Square s){return s>=0&&s<64?Bitboard(1)<<s:0;}
 constexpr int file_of(Square s){return s&7;}
 constexpr int rank_of(Square s){return s>>3;}
 constexpr Square make_square(int f,int r){return r*8+f;}
-inline Square pop_lsb(Bitboard& b){Square s=__builtin_ctzll(b);b&=b-1;return s;}
+inline Square pop_lsb(Bitboard& b){if(!b)return -1;Square s=static_cast<Square>(std::countr_zero(b));b&=b-1;return s;}
 enum Color:int { WHITE=0, BLACK=1 };
 enum PieceType:int { PAWN=0, KNIGHT, BISHOP, ROOK, QUEEN, KING, NO_PIECE };
 enum Piece:int { EMPTY=0, WP=1,WN,WB,WR,WQ,WK,BP,BN,BB,BR,BQ,BK };

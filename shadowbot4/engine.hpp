@@ -44,21 +44,31 @@ public:
     std::uint64_t perft(sb::Position& p,int depth) const { return sb::perft(p,depth); }
 private:
     struct Entry { std::uint64_t key=0; sb::Move move=sb::Move::NO_MOVE; std::int16_t score=0; std::uint8_t depth=0,flag=0; };
+    struct SearchScratch { sb::MoveList moves{}; sb::MoveList tactical{}; std::array<int,256> scores{}; std::array<sb::Move,256> failed_quiets{}; };
     std::vector<Entry> tt_;
+    // Large fixed move buffers live on the heap, not on Windows' small thread stack.
+    std::vector<SearchScratch> scratch_;
     std::vector<std::pair<sb::Move,int>> root_scores_;
     std::uint64_t node_limit_=0;
     int hash_mb_=64;
     std::array<std::array<sb::Move,2>,MAX_PLY> killers_{};
     std::array<std::array<std::array<int,64>,64>,2> history_{};
+    // Capture history breaks ties between similarly-valued tactical moves.
+    std::array<std::array<std::array<std::array<int,64>,6>,6>,2> capture_history_{};
     std::array<std::array<sb::Move,64>,64> countermove_{};
     std::array<std::array<int,64>,64> continuation_{};
     std::array<std::uint64_t,MAX_PLY> path_keys_{};
     std::array<bool,MAX_PLY> repetition_path_{};
     std::array<bool,MAX_PLY> path_capture_{};
+    // Prevent consecutive check extensions from keeping a checking line at constant depth.
+    std::array<bool,MAX_PLY> check_extension_path_{};
     std::array<int,MAX_PLY> eval_stack_{};
     int seldepth_=0;
     std::vector<std::uint64_t> repetition_history_{};
     nnue3::Network net_{};
+    // Reuse per-ply accumulators on the heap; a 6 KiB local copy per recursive
+    // search frame can exhaust Windows' default 1 MiB thread stack.
+    std::vector<nnue3::Accumulator> accumulator_stack_;
     std::string eval_file_;
     std::atomic<bool> stop_{false};
     std::chrono::steady_clock::time_point deadline_{},soft_deadline_{},search_start_{};

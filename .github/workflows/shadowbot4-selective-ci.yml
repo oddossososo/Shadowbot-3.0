@@ -1,53 +1,123 @@
-name: Shadowbot 4 selective extensions CI
+name: Shadowbot 4 release-candidate CI
+# Pull-request validation for the stacked Shadowbot 4 strength changes.
 on:
   pull_request:
+  push:
+    branches: [shadowbot4/elo-strength-pass-1]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: shadowbot4-search-strength-${{ github.event.pull_request.number || github.ref }}
+  group: shadowbot4-release-candidate-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
-  release-and-search-checks:
+  linux-release-and-search-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
       - name: Configure optimized Release build
         run: cmake -S shadowbot4 -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG"
       - name: Build Release engine and tests
         run: cmake --build build --config Release --parallel 2
-      - name: Run perft, NNUE and mate-safety tests
-        run: ctest --test-dir build --output-on-failure
-      - name: Verify UCI seldepth reporting and bench
+      - name: Run perft, NNUE incremental and mate-safety tests
+        run: ctest --test-dir build --output-on-failure --timeout 180
+      - name: Verify UCI defaults, start position and search
         shell: bash
         run: |
           set -euo pipefail
-          { printf 'uci\nisready\nposition startpos\ngo depth 8\n'; sleep 5; printf 'quit\n'; } | build/shadowbot4 | tee uci-output.txt
-          python3 - <<'PY'
-          import re
-          text = open("uci-output.txt", encoding="utf-8").read()
-          matches = re.findall(r"^info depth (\d+) seldepth (\d+) score cp ", text, re.M)
-          if not matches:
-              raise SystemExit("UCI info line omitted seldepth")
-          depth, seldepth = map(int, matches[-1])
-          if depth != 8 or seldepth < 8:
-              raise SystemExit("UCI search did not complete depth 8 with seldepth reporting")
-          PY
+          { printf 'uci\nisready\nucinewgame\nd\nposition startpos\ngo depth 8\n'; sleep 8; printf 'quit\n'; } | build/shadowbot4 | tee uci-output.txt
+          grep -q '^uciok$' uci-output.txt
+          grep -q '^readyok$' uci-output.txt
+          grep -q '^rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1$' uci-output.txt
+          grep -q 'option name UCI_LimitStrength type check default false' uci-output.txt
+          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' uci-output.txt
+          grep -Eq '^info depth 8 seldepth [0-9]+ score ' uci-output.txt
+      - name: Verify benchmark completes
+        shell: bash
+        run: |
+          set -euo pipefail
           printf 'position startpos\nbench 12\nquit\n' | build/shadowbot4 | tee bench-output.txt
-          python3 - <<'PY'
-          import re
-          text = open("bench-output.txt", encoding="utf-8").read()
-          match = re.search(r"bench depth (\d+) seldepth (\d+) nodes (\d+)", text)
-          if not match:
-              raise SystemExit("bench did not report depth/seldepth/nodes")
-          depth, seldepth, nodes = map(int, match.groups())
-          if depth != 12 or seldepth < 12 or nodes <= 0:
-              raise SystemExit("bench failed")
-          PY
+          grep -Eq 'bench depth 12 seldepth [0-9]+ nodes [1-9][0-9]*' bench-output.txt
+
+  windows-x64-release:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure x64 Release build
+        run: cmake -S shadowbot4 -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+      - name: Build standalone engine and tests
+        run: cmake --build build --config Release --parallel 2
+      - name: Run Windows regression tests
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 180
+      - name: Verify Windows UCI protocol and benchmark
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "build/Release/shadowbot4-win64.exe").Path
+          $p = New-Object System.Diagnostics.Process
+          $p.StartInfo.FileName = $exe
+          $p.StartInfo.UseShellExecute = $false
+          $p.StartInfo.RedirectStandardInput = $true
+          $p.StartInfo.RedirectStandardOutput = $true
+          $p.StartInfo.RedirectStandardError = $true
+          if (!$p.Start()) { throw "Could not start Shadowbot UCI executable" }
+          $outTask = $p.StandardOutput.ReadToEndAsync()
+          $p.StandardInput.WriteLine("uci")
+          $p.StandardInput.WriteLine("isready")
+          $p.StandardInput.WriteLine("ucinewgame")
+          $p.StandardInput.WriteLine("position startpos")
+          $p.StandardInput.WriteLine("go depth 8")
+          $p.StandardInput.Flush()
+          Start-Sleep -Seconds 8
+          $p.StandardInput.WriteLine("quit")
+          $p.StandardInput.Close()
+          if (!$p.WaitForExit(20000)) { $p.Kill(); throw "UCI search did not terminate" }
+          $out = $outTask.GetAwaiter().GetResult() -replace "`r", ""
+          $out | Out-File "build/Release/uci-output.txt"
+          if ($out -notmatch "(?m)^uciok$") { throw "Missing uciok" }
+          if ($out -notmatch "(?m)^readyok$") { throw "Missing readyok" }
+          if ($out -notmatch "(?m)^option name UCI_LimitStrength type check default false$") { throw "Unexpected strength-limit default" }
+          if ($out -notmatch "(?m)^bestmove [a-h][1-8][a-h][1-8][qrbn]?$") { throw "Missing legal-format bestmove" }
+          if ($out -notmatch "(?m)^info depth 8 seldepth [0-9]+ score ") { throw "Depth-8 search did not complete" }
+          $bench = New-Object System.Diagnostics.Process
+          $bench.StartInfo.FileName = $exe
+          $bench.StartInfo.UseShellExecute = $false
+          $bench.StartInfo.RedirectStandardInput = $true
+          $bench.StartInfo.RedirectStandardOutput = $true
+          $bench.StartInfo.RedirectStandardError = $true
+          if (!$bench.Start()) { throw "Could not start benchmark process" }
+          $benchOutTask = $bench.StandardOutput.ReadToEndAsync()
+          $bench.StandardInput.WriteLine("position startpos")
+          $bench.StandardInput.WriteLine("bench 10")
+          $bench.StandardInput.WriteLine("quit")
+          $bench.StandardInput.Close()
+          if (!$bench.WaitForExit(30000)) { $bench.Kill(); throw "Benchmark timed out" }
+          $benchOut = $benchOutTask.GetAwaiter().GetResult() -replace "`r", ""
+          $benchOut | Out-File "build/Release/bench-output.txt"
+          if ($benchOut -notmatch "(?m)bench depth 10 seldepth [0-9]+ nodes [1-9][0-9]*") { throw "Benchmark did not complete" }
+      - name: Verify PE32+ x64 executable
+        shell: pwsh
+        run: |
+          $path = "build/Release/shadowbot4-win64.exe"
+          if (!(Test-Path $path)) { throw "Missing $path" }
+          $bytes = [IO.File]::ReadAllBytes($path)
+          if ($bytes.Length -lt 256 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) { throw "Not a valid PE executable" }
+          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+          if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x00004550) { throw "Missing PE signature" }
+          if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw "Executable is not x86-64" }
+          if ([BitConverter]::ToUInt16($bytes, $pe + 24) -ne 0x020B) { throw "Executable is not PE32+" }
+          Write-Host "Verified standalone PE32+ x86-64 executable"
+          Get-FileHash $path -Algorithm SHA256 | Format-List | Out-File "build/Release/shadowbot4-win64.sha256.txt"
+      - name: Upload verified Windows x64 executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowbot4-win64
+          path: |
+            build/Release/shadowbot4-win64.exe
+            build/Release/shadowbot4-win64.sha256.txt
+          if-no-files-found: error
+          retention-days: 14

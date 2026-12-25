@@ -38,7 +38,13 @@ struct Network {
     std::vector<std::int8_t> legacy_hidden_weights;
     std::int32_t legacy_final_bias = 0;
     std::array<std::int16_t,32> legacy_final_weights{};
-    mutable std::array<std::array<FinnyEntry,KING_BUCKETS>,2> finny{};
+    // Keep the 64-entry Finny cache on the heap. An inline cache made
+    // Network/Engine objects hundreds of kilobytes and overflowed the
+    // default 1 MiB Windows thread stack in regression tests and deep search.
+    mutable std::array<std::vector<FinnyEntry>,2> finny{};
+    Network() {
+        for (auto& side_cache : finny) side_cache.resize(KING_BUCKETS);
+    }
     std::int32_t output_bias = 0;
     std::array<std::int16_t, ACC_SIZE> feature_bias{};
     std::vector<std::int16_t> feature_weights;

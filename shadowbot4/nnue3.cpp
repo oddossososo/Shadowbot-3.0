@@ -12,9 +12,22 @@ extern const unsigned char shadowbot4_nnue3_end[];
 }
 #endif
 #include <limits>
-#if defined(__x86_64__) || defined(__i386__)
-#include <cpuid.h>
+#include <bit>
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+#define SB4_X86 1
 #include <immintrin.h>
+#else
+#define SB4_X86 0
+#endif
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
+#define SB4_HAS_AVX2_TARGET 1
+#define SB4_TARGET_AVX2 __attribute__((target("avx2")))
+#else
+#define SB4_HAS_AVX2_TARGET 0
+#define SB4_TARGET_AVX2
+#endif
+#if (defined(__GNUC__) || defined(__clang__)) && SB4_X86
+#include <cpuid.h>
 #endif
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
@@ -34,11 +47,11 @@ int piece_count(const sb::Position& p) {
     int n = 0;
     for (int c = 0; c < 2; ++c)
         for (int t = 0; t < 6; ++t)
-            n += __builtin_popcountll(static_cast<unsigned long long>(p.piece_bb[c][t]));
+            n += std::popcount(static_cast<std::uint64_t>(p.piece_bb[c][t]));
     return n;
 }
 bool has_avx2() {
-#if defined(__x86_64__) || defined(__i386__)
+#if SB4_HAS_AVX2_TARGET
     unsigned a=0,b=0,c=0,d=0;
     if (!__get_cpuid(1, &a, &b, &c, &d) || !(c & bit_OSXSAVE) || !(c & bit_AVX)) return false;
     unsigned xcr0_lo=0, xcr0_hi=0;
@@ -57,8 +70,8 @@ void pairwise_scalar(const std::int16_t* acc, std::int16_t* out) {
         out[i]=static_cast<std::int16_t>((a*b)>>8);
     }
 }
-#if defined(__x86_64__) || defined(__i386__)
-__attribute__((target("avx2")))
+#if SB4_HAS_AVX2_TARGET
+SB4_TARGET_AVX2
 void pairwise_avx2(const std::int16_t* acc, std::int16_t* out) {
     const __m256i zero=_mm256_setzero_si256();
     const __m256i cap=_mm256_set1_epi32(QA);
@@ -73,7 +86,7 @@ void pairwise_avx2(const std::int16_t* acc, std::int16_t* out) {
         _mm_storeu_si128(reinterpret_cast<__m128i*>(out+i),packed);
     }
 }
-__attribute__((target("avx2")))
+SB4_TARGET_AVX2
 std::int64_t dot_avx2(const std::int16_t* x,const std::int8_t* w,int n) {
     std::int64_t total=0;
     for(int i=0;i<n;i+=16) {
@@ -88,13 +101,15 @@ std::int64_t dot_avx2(const std::int16_t* x,const std::int8_t* w,int n) {
     return total;
 }
 #endif
-#if defined(__x86_64__) || defined(__i386__)
+#if SB4_X86
 bool has_sse2() {
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(_M_X64)
     return true;
-#else
+#elif defined(__GNUC__) || defined(__clang__)
     unsigned a=0,b=0,cc=0,d=0;
     return __get_cpuid(1,&a,&b,&cc,&d) && (d&bit_SSE2)!=0;
+#else
+    return false;
 #endif
 }
 void pairwise_sse2(const std::int16_t* acc,std::int16_t* out) {
@@ -152,8 +167,10 @@ std::int64_t dot_neon(const std::int16_t* x,const std::int8_t* w,int n) {
 }
 #endif
 void pairwise(const std::int16_t* a,std::int16_t* out) {
-#if defined(__x86_64__) || defined(__i386__)
+#if SB4_X86
+#if SB4_HAS_AVX2_TARGET
     if(has_avx2()) { pairwise_avx2(a,out); return; }
+#endif
     if(has_sse2()) { pairwise_sse2(a,out); return; }
 #endif
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
@@ -162,8 +179,10 @@ void pairwise(const std::int16_t* a,std::int16_t* out) {
     pairwise_scalar(a,out);
 }
 std::int64_t dot_output(const std::int16_t* x,const std::int8_t* w) {
-#if defined(__x86_64__) || defined(__i386__)
+#if SB4_X86
+#if SB4_HAS_AVX2_TARGET
     if(has_avx2()) return dot_avx2(x,w,OUTPUTS);
+#endif
     if(has_sse2()) return dot_sse2(x,w,OUTPUTS);
 #endif
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
@@ -202,11 +221,11 @@ int feature_index_for_piece(int bucket,int canonical_square,sb::Piece pc,sb::Col
     const int relative=(sb::color_of(pc)==perspective?0:6)+int(sb::type_of(pc));
     return bucket*INPUTS+relative*64+sb::rank_of(canonical_square)*8+sb::file_of(canonical_square);
 }
-#if defined(__x86_64__) || defined(__i386__)
-__attribute__((target("avx2")))
+#if SB4_HAS_AVX2_TARGET
+SB4_TARGET_AVX2
 #endif
 void add_feature(std::array<std::int32_t,ACC_SIZE>& sums,const std::int16_t* weights,int sign) {
-#if defined(__x86_64__) || defined(__i386__)
+#if SB4_HAS_AVX2_TARGET
     if(has_avx2()) {
         const __m256i sgn=_mm256_set1_epi32(sign);
         for(int i=0;i<ACC_SIZE;i+=8) {
@@ -237,7 +256,7 @@ std::array<std::uint64_t,12> bitboards(const sb::Position& p,sb::Color perspecti
     int i=0;
     for(int color=0;color<2;++color)for(int type=0;type<6;++type) {
         std::uint64_t bits=p.piece_bb[color][type],canonical=0;
-        while(bits){const int sq=__builtin_ctzll(bits);bits&=bits-1;int target=sq;
+        while(bits){const int sq=std::countr_zero(bits);bits&=bits-1;int target=sq;
             if(perspective==sb::BLACK)target^=56;
             if(mirror)target=(sb::rank_of(target)*8)+(7-sb::file_of(target));
             canonical|=std::uint64_t(1)<<target;
@@ -320,7 +339,7 @@ void refresh_perspective(const Network& n,const sb::Position& p,sb::Color color,
             const int color_index=slot/6,type_index=slot%6;
             const auto pc=sb::make_piece(static_cast<sb::Color>(color_index),static_cast<sb::PieceType>(type_index));
             while(changed) {
-                const int sq=__builtin_ctzll(changed);changed&=changed-1;
+                const int sq=std::countr_zero(changed);changed&=changed-1;
                 const bool was=(cache.piece_bitboards[slot]&(std::uint64_t(1)<<sq))!=0;
                 const int feature=feature_index_for_piece(bucket,sq,pc,color);
                 add_feature(sums,n.feature_weights.data()+std::size_t(feature)*ACC_SIZE,was?-1:1);
@@ -332,7 +351,7 @@ void refresh_perspective(const Network& n,const sb::Position& p,sb::Color color,
             std::uint64_t bits=current[slot];
             const int color_index=slot/6,type_index=slot%6;
             const auto pc=sb::make_piece(static_cast<sb::Color>(color_index),static_cast<sb::PieceType>(type_index));
-            while(bits){const int sq=__builtin_ctzll(bits);bits&=bits-1;
+            while(bits){const int sq=std::countr_zero(bits);bits&=bits-1;
                 const int feature=feature_index_for_piece(bucket,sq,pc,color);
                 add_feature(sums,n.feature_weights.data()+std::size_t(feature)*ACC_SIZE,1);
             }
