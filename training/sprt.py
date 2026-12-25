@@ -1,39 +1,59 @@
 #!/usr/bin/env python3
-"""Sequential Probability Ratio Test for paired chess-engine match totals.
+"""Trinomial W/D/L SPRT for paired engine-match results.
 
-Uses a trinomial W/D/L model with a fixed draw rate and logistic Elo-to-score
-mapping. This is a screening tool; keep openings, colors, time control and
-hardware identical between candidate and baseline.
+The logistic Elo model specifies the candidate's overall expected score.
+A fixed draw rate is then split symmetrically between wins and losses.
+This is a screening model: use identical openings, colors, time control and
+hardware for both engines.
 """
 from __future__ import annotations
+
 import argparse
 import math
 import sys
 
 
 def score_probability(elo: float) -> float:
+    """Expected score (win + half draw) at the supplied Elo difference."""
     return 1.0 / (1.0 + 10.0 ** (-elo / 400.0))
+
+
+def _outcome_probabilities(elo: float, draw_rate: float) -> tuple[float, float, float]:
+    score = score_probability(elo)
+    win = score - draw_rate / 2.0
+    loss = 1.0 - score - draw_rate / 2.0
+    if win <= 0.0 or loss <= 0.0:
+        raise ValueError(
+            "draw_rate is infeasible for elo0/elo1; it must be below "
+            "twice the smaller decisive-outcome score probability"
+        )
+    return win, draw_rate, loss
 
 
 def sprt(wins: int, draws: int, losses: int, elo0: float = 0.0,
          elo1: float = 5.0, alpha: float = 0.05, beta: float = 0.05,
          draw_rate: float = 0.60) -> tuple[float, str]:
-    if min(wins, draws, losses) < 0 or wins + draws + losses == 0:
-        raise ValueError("W/D/L counts must be non-negative with at least one game")
-    if not (0 < alpha < 1 and 0 < beta < 1 and 0 <= draw_rate < 1):
-        raise ValueError("alpha/beta must be in (0,1), draw_rate in [0,1)")
+    counts = (wins, draws, losses)
+    if any(not isinstance(n, int) or isinstance(n, bool) or n < 0 for n in counts):
+        raise ValueError("W/D/L counts must be non-negative integers")
+    if sum(counts) == 0:
+        raise ValueError("W/D/L counts must contain at least one game")
+    if not all(math.isfinite(x) for x in (elo0, elo1, alpha, beta, draw_rate)):
+        raise ValueError("all numeric parameters must be finite")
+    if not (0.0 < alpha < 1.0 and 0.0 < beta < 1.0):
+        raise ValueError("alpha and beta must be in (0,1)")
+    if not (0.0 <= draw_rate < 1.0):
+        raise ValueError("draw_rate must be in [0,1)")
     if elo0 >= elo1:
         raise ValueError("elo0 must be lower than elo1")
 
-    def probs(elo: float) -> tuple[float, float, float]:
-        score = score_probability(elo)
-        return ((1.0 - draw_rate) * score, draw_rate,
-                (1.0 - draw_rate) * (1.0 - score))
-
-    p0, p1 = probs(elo0), probs(elo1)
-    llr = (wins * math.log(p1[0] / p0[0])
-           + draws * math.log(p1[1] / p0[1])
-           + losses * math.log(p1[2] / p0[2]))
+    p0 = _outcome_probabilities(elo0, draw_rate)
+    p1 = _outcome_probabilities(elo1, draw_rate)
+    llr = (
+        wins * math.log(p1[0] / p0[0])
+        + draws * math.log(p1[1] / p0[1])
+        + losses * math.log(p1[2] / p0[2])
+    )
     upper = math.log((1.0 - beta) / alpha)
     lower = math.log(beta / (1.0 - alpha))
     verdict = "ACCEPT_H1" if llr >= upper else "REJECT_H1" if llr <= lower else "CONTINUE"
