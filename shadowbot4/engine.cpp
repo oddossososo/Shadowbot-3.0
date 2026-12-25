@@ -131,6 +131,7 @@ void Engine::new_game(){
     std::fill(tt_.begin(),tt_.end(),Entry{});
     for(auto& k:killers_)k={sb::Move::NO_MOVE,sb::Move::NO_MOVE};
     for(auto& s:history_)for(auto& f:s)f.fill(0);
+    for(auto& side:capture_history_)for(auto& attacker:side)for(auto& victim:attacker)victim.fill(0);
     for(auto& row:countermove_)row.fill(sb::Move::NO_MOVE);
     for(auto& row:continuation_)row.fill(0);
     eval_stack_.fill(-INF);
@@ -222,7 +223,10 @@ int Engine::move_score(const sb::Position& p,const sb::Move& m,const sb::Move& t
     if(is_promotion(m))return 2000000+VALUE[m.promotion];
     if(p.is_capture(m)){
         const int see_score=see(p,m);
-        return 1000000+victim_value(p,m)*16-VALUE[sb::type_of(p.board[m.from])]+see_score*8;
+        const int attacker=sb::type_of(p.board[m.from]);
+        const int victim=m.ep?sb::PAWN:sb::type_of(p.board[m.to]);
+        const int history=capture_history_[p.side][attacker][victim][m.to];
+        return 1000000+victim_value(p,m)*16-VALUE[attacker]+see_score*8+history*2;
     }
     if(ply<MAX_PLY&&m==killers_[ply][0])return 900000;
     if(ply<MAX_PLY&&m==killers_[ply][1])return 850000;
@@ -393,6 +397,8 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         std::swap(scores[i],scores[pick]);std::swap(moves[i],moves[pick]);const auto m=moves[i];
         if(excluded.from>=0&&m==excluded)continue;
         const bool capture=p.is_capture(m);const bool quiet=!capture&&!is_promotion(m);
+        const int attacker_type=sb::type_of(p.board[m.from]);
+        const int victim_type=m.ep?sb::PAWN:(capture?sb::type_of(p.board[m.to]):sb::PAWN);
         if(!check&&capture&&depth<=5&&see(p,m)<-depth*55)continue;
         if(!pv&&!check&&quiet&&depth<=4&&searched>=5+depth*depth+(improving?2:0)&&scores[i]<400000)continue;
         const sb::Color mover=p.side;
@@ -456,6 +462,10 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         p.unmake_move(st);if(stop_.load())return alpha;++searched;
         if(score>best){best=score;bestmove=m;}
         if(ply==0&&excluded.from<0)root_scores_.push_back({m,score});
+        if(capture){
+            const int bonus=depth*depth*(score>alpha?2:-1);
+            update_history_score(capture_history_[mover][attacker_type][victim_type][m.to],bonus);
+        }
         if(score>alpha){
             alpha=score;
             if(quiet&&ply<MAX_PLY)update_history_score(history_[mover][m.from][m.to],depth*depth);

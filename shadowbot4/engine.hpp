@@ -50,6 +50,8 @@ private:
     int hash_mb_=64;
     std::array<std::array<sb::Move,2>,MAX_PLY> killers_{};
     std::array<std::array<std::array<int,64>,64>,2> history_{};
+    // Capture history breaks ties between similarly-valued tactical moves.
+    std::array<std::array<std::array<std::array<int,64>,6>,6>,2> capture_history_{};
     std::array<std::array<sb::Move,64>,64> countermove_{};
     std::array<std::array<int,64>,64> continuation_{};
     std::array<std::uint64_t,MAX_PLY> path_keys_{};
