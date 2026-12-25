@@ -35,8 +35,8 @@ namespace {
  }
  void update_capture_history(int& value,int bonus) {
      bonus=std::clamp(bonus,-1024,1024);
-     value+=bonus-(value*std::abs(bonus))/16384;
-     value=std::clamp(value,-16384,16384);
+     value+=bonus-(value*std::abs(bonus))/tuning::HISTORY_GRAVITY;
+     value=std::clamp(value,-tuning::HISTORY_LIMIT,tuning::HISTORY_LIMIT);
  }
 
 constexpr int VALUE[6]={100,320,335,500,950,20000};
@@ -49,8 +49,8 @@ int victim_value(const sb::Position& p,const sb::Move& m){
 int center_bonus(int sq){const int f=sb::file_of(sq),r=sb::rank_of(sq);return 7-(std::abs(3-f)+std::abs(3-r));}
 void update_history_score(int& value,int bonus){
     bonus=std::clamp(bonus,-2048,2048);
-    value+=bonus-(value*std::abs(bonus))/16384;
-    value=std::clamp(value,-16384,16384);
+    value+=bonus-(value*std::abs(bonus))/tuning::HISTORY_GRAVITY;
+    value=std::clamp(value,-tuning::HISTORY_LIMIT,tuning::HISTORY_LIMIT);
 }
 int relative_rank(sb::Color c,int sq){return c==sb::WHITE?sb::rank_of(sq):7-sb::rank_of(sq);}
 bool has_non_pawn_material(const sb::Position& p,sb::Color side){
@@ -248,19 +248,19 @@ int Engine::see(sb::Position p,const sb::Move& first)const{
     return gain[0];
 }
 int Engine::move_score(const sb::Position& p,const sb::Move& m,const sb::Move& ttmove,int ply,const sb::Move& previous)const{
-    if(m==ttmove)return 3000000;
-    if(is_promotion(m))return 2000000+VALUE[m.promotion];
+    if(m==ttmove)return tuning::TT_MOVE_ORDER_SCORE;
+    if(is_promotion(m))return tuning::PROMOTION_ORDER_BASE+VALUE[m.promotion];
     if(p.is_capture(m)){
         const int see_score=see(p,m);
         const int attacker=static_cast<int>(sb::type_of(p.board[m.from]));
-        return 1000000+victim_value(p,m)*16-VALUE[attacker]+see_score*8
-            +capture_history.value[p.side][attacker][m.to]/4;
+        return tuning::capture_order_score(victim_value(p,m),VALUE[attacker],see_score,
+            capture_history.value[p.side][attacker][m.to]);
     }
-    if(ply<MAX_PLY&&m==killers_[ply][0])return 900000;
-    if(ply<MAX_PLY&&m==killers_[ply][1])return 850000;
+    if(ply<MAX_PLY&&m==killers_[ply][0])return tuning::KILLER_ONE_SCORE;
+    if(ply<MAX_PLY&&m==killers_[ply][1])return tuning::KILLER_TWO_SCORE;
     int score=history_[p.side][m.from][m.to];
     if(previous.from>=0&&previous.to>=0){
-        if(m==countermove_[previous.from][previous.to])score+=500000;
+        if(m==countermove_[previous.from][previous.to])score+=tuning::COUNTERMOVE_SCORE;
         score+=continuation_[previous.to][m.to];
     }
     return score;
@@ -412,7 +412,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
                 if(has_mate_in_one(passed))++extension;
             }
         }
-        extension=std::min(extension,2);
+        extension=std::min(extension,tuning::MAX_EXTENSION_PER_MOVE);
         const int d=depth-1+extension;int score;
         if(searched==0)score=-search_node(p,child_acc,d,-beta,-alpha,ply+1,pv,m);
         else{
@@ -426,19 +426,19 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         if(ply==0&&excluded.from<0)root_scores_.push_back({m,score});
         if(score>alpha){
             alpha=score;
-            if(quiet&&ply<MAX_PLY)update_history_score(history_[mover][m.from][m.to],depth*depth);
+            if(quiet&&ply<MAX_PLY)update_history_score(history_[mover][m.from][m.to],tuning::history_bonus(depth,false));
         }
         if(alpha>=beta){
             if(!quiet&&capture&&ply<MAX_PLY){
                 const int attacker=static_cast<int>(sb::type_of(before.board[m.from]));
-                update_capture_history(capture_history.value[mover][attacker][m.to],depth*depth*2);
+                update_capture_history(capture_history.value[mover][attacker][m.to],tuning::history_bonus(depth,true));
             }
             if(quiet&&ply<MAX_PLY){
                 if(m!=killers_[ply][0]){killers_[ply][1]=killers_[ply][0];killers_[ply][0]=m;}
-                update_history_score(history_[mover][m.from][m.to],depth*depth*2);
+                update_history_score(history_[mover][m.from][m.to],tuning::history_bonus(depth,true));
                 if(previous.from>=0&&previous.to>=0){
                     countermove_[previous.from][previous.to]=m;
-                    update_history_score(continuation_[previous.to][m.to],depth*depth*2);
+                    update_history_score(continuation_[previous.to][m.to],tuning::history_bonus(depth,true));
                 }
             }
             break;
