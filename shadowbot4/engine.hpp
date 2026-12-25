@@ -55,6 +55,8 @@ private:
     std::array<std::uint64_t,MAX_PLY> path_keys_{};
     std::array<bool,MAX_PLY> repetition_path_{};
     std::array<bool,MAX_PLY> path_capture_{};
+    // Bound consecutive checking-move extensions on each search path.
+    std::array<std::uint8_t,MAX_PLY> consecutive_check_extensions_{};
     int seldepth_=0;
     std::vector<std::uint64_t> repetition_history_{};
     nnue3::Network net_{};
