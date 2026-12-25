@@ -53,7 +53,7 @@ bool randomized_search_legality(sb4::Engine& engine){
     for(int ply=0;ply<48;++ply){
         sb::MoveList legal;sb::generate_legal(p,legal);
         if(legal.empty())break;
-        sb4::Limits limits;limits.depth=3;
+        sb4::Limits limits;limits.depth=3;limits.node_limit=20000;
         const std::string root_fen=p.fen();
         const auto result=engine.search(p,limits);
         if(p.fen()!=root_fen){
