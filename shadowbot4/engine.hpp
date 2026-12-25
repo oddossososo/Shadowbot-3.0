@@ -61,6 +61,9 @@ private:
     int seldepth_=0;
     std::vector<std::uint64_t> repetition_history_{};
     nnue3::Network net_{};
+    // Reuse per-ply accumulators on the heap; a 6 KiB local copy per recursive
+    // search frame can exhaust Windows' default 1 MiB thread stack.
+    std::vector<nnue3::Accumulator> accumulator_stack_;
     std::string eval_file_;
     std::atomic<bool> stop_{false};
     std::chrono::steady_clock::time_point deadline_{},soft_deadline_{},search_start_{};
