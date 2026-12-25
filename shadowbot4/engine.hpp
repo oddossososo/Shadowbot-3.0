@@ -38,7 +38,7 @@ public:
     int hash_megabytes() const noexcept { return hash_mb_; }
     void stop() noexcept { stop_.store(true,std::memory_order_relaxed); }
     bool set_eval_file(const std::string& path);
-    void set_hybrid_eval(bool enabled,int hce_weight_percent) noexcept { hybrid_eval_enabled_=enabled; hybrid_hce_weight_=std::clamp(hce_weight_percent,0,50); }
+    void set_hybrid_eval(bool enabled,int hce_weight_percent);
     const std::string& eval_file() const noexcept { return eval_file_; }
     bool nnue_loaded() const noexcept { return net_.loaded; }
     bool legacy2_loaded() const noexcept { return net_.legacy2; }
