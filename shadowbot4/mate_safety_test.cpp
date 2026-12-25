@@ -11,8 +11,8 @@ bool play(sb::Position& p,const char* uci){
 bool check_root_safety(sb4::Engine& engine,const std::string& fen,bool limited){
     sb::Position root;
     if(!root.set_fen(fen)){std::cerr<<"Invalid regression FEN: "<<fen<<"\\n";return false;}
-    sb4::Limits limits;limits.depth=5;
-    if(limited){limits.strength_limit=true;limits.node_limit=20;limits.strength_tolerance_cp=300;}
+    sb4::Limits limits;limits.depth=5;limits.node_limit=limited?20:150000;
+    if(limited){limits.strength_limit=true;limits.strength_tolerance_cp=300;}
     const auto result=engine.search(root,limits);
     const auto move=sb::move_to_uci(result.best);
     std::cout<<(limited?"Elo 400":"Full strength")<<" -> "<<move
