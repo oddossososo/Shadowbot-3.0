@@ -235,7 +235,7 @@ def run_shadowbot(board,state):
   if "outofbook" in {name.lower() for name in SHADOWBOT_PROCESS.options}:
    SHADOWBOT_PROCESS.configure({"OutOfBook":True})
   desired=(bool(state.get("_elo_limit",False)),max(100,min(3000,int(state.get("_elo_value",3000)))))
-  if state.get("rated",False):
+  if state.get("_rated",False):
    desired=(False,3000)
   if desired!=CURRENT_ENGINE_ELO:
    supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
@@ -580,6 +580,7 @@ def game(gid,botid):
      opponent_moves.append({"capture":prior.is_capture(reply_move),"check":prior.gives_check(reply_move),
                             "castle":prior.is_castling(reply_move)})
      last_opponent_ply=n
+    st["_rated"]=GAME_RATED.get(gid,False)
     elo_limit,elo_value=GAME_ELO.get(gid,(False,3000))
     if GAME_RATED.get(gid,False):
      elo_limit,elo_value=False,3000
@@ -660,7 +661,7 @@ CHALLENGE_RESPONSE_TIMEOUT = max(60, int(os.environ.get("SHADOWBOT_CHALLENGE_RES
 
 
 def challenge_request_data():
-    """Return the standard rated challenge payload used for every outgoing challenge."""
+    """Return a casual challenge by default; rated is an explicit opt-in."""
     return {
         "rated": "true" if SHADOWBOT_ALLOW_RATED else "false",
         "variant": "standard",
@@ -677,7 +678,7 @@ def should_accept_challenge(challenge):
 
 
 def challenge_opponent(username):
-    """Create a rated challenge and wait for its streamed status."""
+    """Create a challenge using the configured casual/rated policy."""
     response = S.post(
         f"{API}/api/challenge/{username}",
         data=challenge_request_data(),
@@ -742,7 +743,7 @@ def challenge_scheduler(botid):
                     LOG.info("Stopping training ladder: a game became active")
                     break
             try:
-                LOG.info("Sending rated training challenge to %s", opponent)
+                LOG.info("Sending %s training challenge to %s", "rated" if SHADOWBOT_ALLOW_RATED else "casual", opponent)
                 status = challenge_opponent(opponent)
             except requests.HTTPError as ex:
                 code = ex.response.status_code if ex.response is not None else "unknown"
