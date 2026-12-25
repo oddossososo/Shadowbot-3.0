@@ -364,7 +364,11 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         int extension=0;
         if(ply<MAX_PLY-4){
             if(m==ttmove)extension+=singular_extension;
-            if(gives_check)++extension;
+            const auto prior_check_extensions=consecutive_check_extensions_[ply];
+            if(gives_check&&prior_check_extensions<2)++extension;
+            consecutive_check_extensions_[ply+1]=gives_check
+                ? std::min<std::uint8_t>(2,static_cast<std::uint8_t>(prior_check_extensions+1))
+                : 0;
             if(sb::type_of(before.board[m.from])==sb::PAWN){
                 const int advance=relative_rank(mover,m.to);
                 if(advance==5||advance==6)++extension;
