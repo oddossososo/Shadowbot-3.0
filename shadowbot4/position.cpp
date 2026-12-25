@@ -2,6 +2,7 @@
 #include "attacks.hpp"
 #include "movegen.hpp"
 #include <array>
+#include <bit>
 #include <sstream>
 #include <random>
 namespace sb {
@@ -11,7 +12,7 @@ void init_z(){if(ready)return;std::mt19937_64 g(0x534841444f57424fULL);for(auto&
 void init_zobrist(){init_z();}
 Bitboard Position::occupied()const{return occupied(WHITE)|occupied(BLACK);}
 Bitboard Position::occupied(Color c)const{Bitboard b=0;for(auto x:piece_bb[c])b|=x;return b;}
-Square Position::king_square(Color c)const{Bitboard b=piece_bb[c][KING];return b?__builtin_ctzll(b):-1;}
+Square Position::king_square(Color c)const{Bitboard b=piece_bb[c][KING];return b?static_cast<Square>(std::countr_zero(b)):-1;}
 void Position::put(Square s,Piece p){
  if(s<0||s>=64||p==EMPTY)return;
  init_z();
