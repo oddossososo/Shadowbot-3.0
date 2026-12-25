@@ -414,7 +414,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
 }
 SearchResult Engine::search(sb::Position root,const Limits& limits){
     stop_.store(false);nodes_=0;seldepth_=0;timed_=false;node_limit_=limits.strength_limit?limits.node_limit:0;root_scores_.clear();
-    repetition_history_=limits.repetition_keys;path_keys_.fill(0);repetition_path_.fill(false);path_capture_.fill(false);
+    repetition_history_=limits.repetition_keys;path_keys_.fill(0);repetition_path_.fill(false);path_capture_.fill(false);consecutive_check_extensions_.fill(0);
     int budget=limits.movetime_ms;
     if(budget<=0){const int remaining=root.side==sb::WHITE?limits.wtime_ms:limits.btime_ms;const int inc=root.side==sb::WHITE?limits.winc_ms:limits.binc_ms;if(remaining>=0){budget=std::max(1,std::min(remaining/20+inc*3/4,remaining-100));budget=std::max(1,budget-std::min(250,budget/5));}}
     if(budget>0){
