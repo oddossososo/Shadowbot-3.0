@@ -2,6 +2,8 @@ name: Shadowbot 4 release-candidate CI
 # Pull-request validation for the stacked Shadowbot 4 strength changes.
 on:
   pull_request:
+  push:
+    branches: [shadowbot4/elo-strength-pass-1]
   workflow_dispatch:
 
 permissions:
