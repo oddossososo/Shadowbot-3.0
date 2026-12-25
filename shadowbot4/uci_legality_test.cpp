@@ -30,6 +30,7 @@ int main() {
         sb4::Engine engine;
         sb4::Limits limits;
         limits.depth = 5;
+        limits.node_limit = 100000;
         const auto result = engine.search(root, limits);
         bool found = false;
         for (const auto& move : legal) {
