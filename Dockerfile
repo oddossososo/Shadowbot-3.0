@@ -21,4 +21,8 @@ ENV SHADOWBOT_NNUE_PATH=/app/training/artifacts/shadowbot4-sbnnue3.nnue
 ENV SHADOWBOT_BOOK_PATH=/app/book.bin
 ENV SHADOWBOT_BOOK_ZIP=/app/DCbook_large.zip
 
+# Railway is production-only: no idle self-play or background training workload.
+# NNUE self-play/training runs on GitHub Actions instead.
+ENV SHADOWBOT_SELFPLAY=0
+
 CMD ["python", "-u", "bot.py"]

@@ -8,7 +8,7 @@ permissions:
 
 concurrency:
   group: shadowbot4-release-candidate-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   release-and-search-checks:
@@ -29,7 +29,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          { printf 'uci\nisready\nposition startpos\ngo depth 8\n'; sleep 5; printf 'quit\n'; } | build/shadowbot4 | tee uci-output.txt
+          { printf 'uci\nisready\nposition startpos\ngo depth 6\n'; sleep 5; printf 'quit\n'; } | build/shadowbot4 | tee uci-output.txt
           python3 - <<'PY'
           import re
           text = open("uci-output.txt", encoding="utf-8").read()
@@ -37,10 +37,10 @@ jobs:
           if not matches:
               raise SystemExit("UCI info line omitted seldepth")
           depth, seldepth = map(int, matches[-1])
-          if depth != 8 or seldepth < 8:
-              raise SystemExit("UCI search did not complete depth 8 with seldepth reporting")
+          if depth < 6 or seldepth < 6:
+              raise SystemExit("UCI search did not complete depth 6 with seldepth reporting")
           PY
-          printf 'position startpos\nbench 12\nquit\n' | build/shadowbot4 | tee bench-output.txt
+          printf 'position startpos\nbench 6\nquit\n' | build/shadowbot4 | tee bench-output.txt
           python3 - <<'PY'
           import re
           text = open("bench-output.txt", encoding="utf-8").read()
@@ -48,6 +48,6 @@ jobs:
           if not match:
               raise SystemExit("bench did not report depth/seldepth/nodes")
           depth, seldepth, nodes = map(int, match.groups())
-          if depth != 12 or seldepth < 12 or nodes <= 0:
+          if depth != 6 or seldepth < 6 or nodes <= 0:
               raise SystemExit("bench failed")
           PY

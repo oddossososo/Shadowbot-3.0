@@ -11,7 +11,7 @@ from fair_play import (RATED_ELO_REPLY, elo_settings_for_game, elo_request_polic
 from learning import record_game, has_position_data as learning_has_position, suggest_move as learning_suggest_move
 from game_insights import adaptive_time_limit_ms, record_game_insights, opening_key, detect_tactical_drops
 # UPDATED: Reuse self-play's exact evaluation-drop gate for live-game learning.
-from selfplay import selfplay_scheduler, _move_is_quality
+from selfplay import ENABLED as SELFPLAY_ENABLED, selfplay_scheduler, _move_is_quality
 API="https://lichess.org"
 SHADOWBOT_ALLOW_RATED = rated_mode_allowed()
 raw_token=os.environ.get("LICHESS_TOKEN", "").strip().strip('"').strip("'").strip()
@@ -818,9 +818,12 @@ def main():
     if not background_workers_started:
      # Optional workloads start only after the primary bot event stream is live.
      threading.Thread(target=challenge_scheduler,args=(bid,),daemon=True,name="shadowbot-challenge-scheduler").start()
-     threading.Thread(target=selfplay_scheduler,args=(ENGINE,ACTIVE,LOCK),daemon=True,name="shadowbot-selfplay").start()
+     if SELFPLAY_ENABLED:
+      threading.Thread(target=selfplay_scheduler,args=(ENGINE,ACTIVE,LOCK),daemon=True,name="shadowbot-selfplay").start()
+      LOG.info("Challenge scheduler + idle self-play started after the live event stream.")
+     else:
+      LOG.info("Challenge scheduler started; idle self-play is disabled (SHADOWBOT_SELFPLAY=0).")
      background_workers_started=True
-     LOG.info("Secondary workers started after primary bot startup: challenge scheduler + self-play")
     for e in iter_json_events(stream,"event"):
      event_count+=1
      retry_delay=2

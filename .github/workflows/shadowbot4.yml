@@ -7,7 +7,7 @@ permissions:
 
 concurrency:
   group: shadowbot4-standalone-manual
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   release:

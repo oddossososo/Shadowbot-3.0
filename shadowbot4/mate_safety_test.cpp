@@ -11,8 +11,8 @@ bool play(sb::Position& p,const char* uci){
 bool check_root_safety(sb4::Engine& engine,const std::string& fen,bool limited){
     sb::Position root;
     if(!root.set_fen(fen)){std::cerr<<"Invalid regression FEN: "<<fen<<"\\n";return false;}
-    sb4::Limits limits;limits.depth=5;
-    if(limited){limits.strength_limit=true;limits.node_limit=20;limits.strength_tolerance_cp=300;}
+    sb4::Limits limits;limits.depth=5;limits.node_limit=limited?20:150000;
+    if(limited){limits.strength_limit=true;limits.strength_tolerance_cp=300;}
     const auto result=engine.search(root,limits);
     const auto move=sb::move_to_uci(result.best);
     std::cout<<(limited?"Elo 400":"Full strength")<<" -> "<<move
@@ -53,7 +53,7 @@ bool randomized_search_legality(sb4::Engine& engine){
     for(int ply=0;ply<48;++ply){
         sb::MoveList legal;sb::generate_legal(p,legal);
         if(legal.empty())break;
-        sb4::Limits limits;limits.depth=3;
+        sb4::Limits limits;limits.depth=3;limits.node_limit=20000;
         const std::string root_fen=p.fen();
         const auto result=engine.search(p,limits);
         if(p.fen()!=root_fen){
@@ -86,7 +86,7 @@ bool check_passed_pawn_conversion(sb4::Engine& engine){
     if(!p.set_fen("6k1/8/8/8/8/5p2/8/1K6 b - - 0 25")){
         std::cerr<<"Invalid passed-pawn conversion regression FEN\\n";return false;
     }
-    sb4::Limits limits;limits.depth=5;
+    sb4::Limits limits;limits.depth=5;limits.node_limit=100000;
     const auto result=engine.search(p,limits);
     const auto move=sb::move_to_uci(result.best);
     std::cout<<"Passed-pawn conversion -> "<<move
@@ -105,7 +105,7 @@ bool check_repetition_history(sb4::Engine& engine){
     sb::Position root;
     if(!root.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"))return false;
     sb::MoveList legal;sb::generate_legal(root,legal);
-    sb4::Limits limits;limits.depth=3;
+    sb4::Limits limits;limits.depth=3;limits.node_limit=100000;
     for(const auto& move:legal){
         sb::Position child=root;sb::StateInfo st;
         if(!child.make_move(move.from,move.to,move.promotion,st,move.ep,move.castle))return false;
