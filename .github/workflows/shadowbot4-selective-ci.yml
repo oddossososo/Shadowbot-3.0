@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: shadowbot4-release-candidate-${{ github.event.pull_request.number || github.ref }}
+  group: shadowbot4-release-candidate-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -24,7 +24,7 @@ jobs:
       - name: Build Release engine and tests
         run: cmake --build build --config Release --parallel 2
       - name: Run perft, NNUE incremental and mate-safety tests
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure --timeout 180
       - name: Verify UCI defaults, start position and search
         shell: bash
         run: |
@@ -53,7 +53,7 @@ jobs:
       - name: Build standalone engine and tests
         run: cmake --build build --config Release --parallel 2
       - name: Run Windows regression tests
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 180
       - name: Verify Windows UCI protocol and benchmark
         shell: pwsh
         run: |
@@ -76,7 +76,7 @@ jobs:
           $p.StandardInput.WriteLine("quit")
           $p.StandardInput.Close()
           if (!$p.WaitForExit(20000)) { $p.Kill(); throw "UCI search did not terminate" }
-          $out = $outTask.GetAwaiter().GetResult()
+          $out = $outTask.GetAwaiter().GetResult() -replace "`r", ""
           $out | Out-File "build/Release/uci-output.txt"
           if ($out -notmatch "(?m)^uciok$") { throw "Missing uciok" }
           if ($out -notmatch "(?m)^readyok$") { throw "Missing readyok" }
@@ -96,7 +96,7 @@ jobs:
           $bench.StandardInput.WriteLine("quit")
           $bench.StandardInput.Close()
           if (!$bench.WaitForExit(30000)) { $bench.Kill(); throw "Benchmark timed out" }
-          $benchOut = $benchOutTask.GetAwaiter().GetResult()
+          $benchOut = $benchOutTask.GetAwaiter().GetResult() -replace "`r", ""
           $benchOut | Out-File "build/Release/bench-output.txt"
           if ($benchOut -notmatch "(?m)bench depth 10 seldepth [0-9]+ nodes [1-9][0-9]*") { throw "Benchmark did not complete" }
       - name: Verify PE32+ x64 executable
