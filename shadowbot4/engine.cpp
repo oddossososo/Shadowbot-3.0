@@ -145,39 +145,77 @@ bool Engine::should_stop(){
 int Engine::score_to_tt(int s,int ply){if(s>MATE-MAX_PLY)return s+ply;if(s< -MATE+MAX_PLY)return s-ply;return s;}
 int Engine::score_from_tt(int s,int ply){if(s>MATE-MAX_PLY)return s-ply;if(s< -MATE+MAX_PLY)return s+ply;return s;}
 int Engine::evaluate(const sb::Position& p,const nnue3::Accumulator& acc)const{
-    int score=0;
-    if(net_.loaded){
-        score=nnue3::evaluate(net_,p,&acc);
-        score-=back_rank_trap_penalty(p,p.side);
-        score+=back_rank_trap_penalty(p,~p.side);
-        score+=passed_pawn_race_bonus(p,p.side);
-        score-=passed_pawn_race_bonus(p,~p.side);
-    }else{
-        int mg=0,eg=0,phase=0;int bishops[2]={0,0};int pawn_files[2][8]{};
-        for(int sq=0;sq<64;++sq){const sb::Piece pc=p.board[sq];if(!pc)continue;const auto c=sb::color_of(pc);const int side=c==sb::WHITE?0:1,sign=side==0?1:-1;const auto t=sb::type_of(pc);const int rr=relative_rank(c,sq),cb=center_bonus(sq);int m=VALUE[t],e=VALUE[t];
-            switch(t){
-            case sb::PAWN:pawn_files[side][sb::file_of(sq)]++;m+=rr*7+cb*2;e+=rr*12+cb;break;
-            case sb::KNIGHT:m+=cb*9-12;e+=cb*5;phase+=1;break;
-            case sb::BISHOP:m+=cb*5;e+=cb*6;bishops[side]++;phase+=1;break;
-            case sb::ROOK:m+=(rr==6?18:0);e+=rr*4;phase+=2;break;
-            case sb::QUEEN:m+=cb*2;e+=cb*3;phase+=4;break;
-            case sb::KING:m-=cb*7+rr*2;e+=cb*10;break;
-            case sb::NO_PIECE:break;
+    // Pure NNUE is the default fast path. Do not scan the board for HCE
+    // unless a positive HCE blend weight is explicitly enabled.
+    const int blend_weight=std::clamp(hybrid_hce_weight_,0,50);
+    if(net_.loaded && (!hybrid_eval_enabled_ || blend_weight==0)){
+        int score=nnue3::evaluate(net_,p,&acc);
+        if(p.halfmove>16)score=score*(116-std::min(100,p.halfmove))/100;
+        return score;
+    }
+    // Independently authored, Stockfish-inspired classical evaluation priors.
+    // No Stockfish source code or NNUE network is used.
+    constexpr int HCE_VALUE[6]={100,320,330,500,900,20000};
+    int mg=0,eg=0,phase=0;
+    int bishops[2]={0,0};
+    int pawn_files[2][8]{};
+    for(int sq=0;sq<64;++sq){
+        const sb::Piece pc=p.board[sq];if(!pc)continue;
+        const auto c=sb::color_of(pc);
+        const int side=c==sb::WHITE?0:1,sign=side==0?1:-1;
+        const auto t=sb::type_of(pc);
+        const int rr=relative_rank(c,sq),cb=center_bonus(sq);
+        int m=HCE_VALUE[t],e=HCE_VALUE[t];
+        switch(t){
+        case sb::PAWN:pawn_files[side][sb::file_of(sq)]++;m+=rr*7+cb*2;e+=rr*12+cb;break;
+        case sb::KNIGHT:m+=cb*9-12;e+=cb*5;phase+=1;break;
+        case sb::BISHOP:m+=cb*5;e+=cb*6;bishops[side]++;phase+=1;break;
+        case sb::ROOK:m+=(rr==6?18:0);e+=rr*4;phase+=2;break;
+        case sb::QUEEN:m+=cb*2;e+=cb*3;phase+=4;break;
+        case sb::KING:m-=cb*7+rr*2;e+=cb*10;break;
+        case sb::NO_PIECE:break;
+        }
+        mg+=sign*m;eg+=sign*e;
+    }
+    for(int side=0;side<2;++side){
+        const int sign=side==0?1:-1;
+        if(bishops[side]>=2){mg+=sign*28;eg+=sign*42;}
+        for(int f=0;f<8;++f)if(pawn_files[side][f]>1){mg-=sign*12;eg-=sign*18;}
+    }
+    for(int sq=0;sq<64;++sq){
+        const auto pc=p.board[sq];if(!pc||sb::type_of(pc)!=sb::PAWN)continue;
+        const auto c=sb::color_of(pc);const int sign=c==sb::WHITE?1:-1;
+        const int f=sb::file_of(sq),r=sb::rank_of(sq);bool blocked=false;
+        for(int q=0;q<64&&!blocked;++q){
+            const auto enemy=p.board[q];
+            if(!enemy||sb::type_of(enemy)!=sb::PAWN||sb::color_of(enemy)==c)continue;
+            if(std::abs(sb::file_of(q)-f)>1)continue;
+            if((c==sb::WHITE&&sb::rank_of(q)>r)||(c==sb::BLACK&&sb::rank_of(q)<r))blocked=true;
+        }
+        if(!blocked){const int advance=relative_rank(c,sq);mg+=sign*(advance*advance*2);eg+=sign*(advance*advance*5);}
+    }
+    for(int side=0;side<2;++side){
+        const auto c=side==0?sb::WHITE:sb::BLACK;const int sign=side==0?1:-1;
+        const int k=p.king_square(c);if(k<0)continue;
+        const int f=sb::file_of(k);int shield=0;const int dr=c==sb::WHITE?1:-1;
+        for(int df=-1;df<=1;++df){
+            const int nf=f+df,nr=sb::rank_of(k)+dr;
+            if(nf>=0&&nf<8&&nr>=0&&nr<8){
+                const auto q=p.board[sb::make_square(nf,nr)];
+                if(q&&sb::color_of(q)==c&&sb::type_of(q)==sb::PAWN)++shield;
             }
-            mg+=sign*m;eg+=sign*e;
         }
-        for(int side=0;side<2;++side){const int sign=side==0?1:-1;if(bishops[side]>=2){mg+=sign*28;eg+=sign*42;}
-            for(int f=0;f<8;++f)if(pawn_files[side][f]>1){mg-=sign*12;eg-=sign*18;}
-        }
-        for(int sq=0;sq<64;++sq){const auto pc=p.board[sq];if(!pc||sb::type_of(pc)!=sb::PAWN)continue;const auto c=sb::color_of(pc);const int sign=c==sb::WHITE?1:-1;const int f=sb::file_of(sq),r=sb::rank_of(sq);bool blocked=false;
-            for(int q=0;q<64&&!blocked;++q){const auto enemy=p.board[q];if(!enemy||sb::type_of(enemy)!=sb::PAWN||sb::color_of(enemy)==c)continue;if(std::abs(sb::file_of(q)-f)>1)continue;if((c==sb::WHITE&&sb::rank_of(q)>r)||(c==sb::BLACK&&sb::rank_of(q)<r))blocked=true;}
-            if(!blocked){const int advance=relative_rank(c,sq);mg+=sign*(advance*advance*2);eg+=sign*(advance*advance*5);}
-        }
-        for(int side=0;side<2;++side){const auto c=side==0?sb::WHITE:sb::BLACK;const int sign=side==0?1:-1;const int k=p.king_square(c);if(k<0)continue;const int f=sb::file_of(k),r=sb::rank_of(k);int shield=0;const int dr=c==sb::WHITE?1:-1;for(int df=-1;df<=1;++df){const int nf=f+df,nr=r+dr;if(nf>=0&&nf<8&&nr>=0&&nr<8){const auto q=p.board[sb::make_square(nf,nr)];if(q&&sb::color_of(q)==c&&sb::type_of(q)==sb::PAWN)++shield;}}mg+=sign*(shield*12-center_bonus(k)*2);}
-        mg-=back_rank_trap_penalty(p,sb::WHITE);mg+=back_rank_trap_penalty(p,sb::BLACK);
-        phase=std::min(24,phase);const int raw=(mg*phase+eg*(24-phase))/24
-            +passed_pawn_race_bonus(p,sb::WHITE)-passed_pawn_race_bonus(p,sb::BLACK);
-        score=p.side==sb::WHITE?raw:-raw;
+        mg+=sign*(shield*12-center_bonus(k)*2);
+    }
+    mg-=back_rank_trap_penalty(p,sb::WHITE);mg+=back_rank_trap_penalty(p,sb::BLACK);
+    phase=std::min(24,phase);
+    const int raw=(mg*phase+eg*(24-phase))/24+
+        passed_pawn_race_bonus(p,sb::WHITE)-passed_pawn_race_bonus(p,sb::BLACK);
+    const int hce=p.side==sb::WHITE?raw:-raw;
+    int score=hce;
+    if(net_.loaded){
+        const int nnue=nnue3::evaluate(net_,p,&acc);
+        score=(nnue*(100-blend_weight)+hce*blend_weight)/100;
     }
     if(p.halfmove>16)score=score*(116-std::min(100,p.halfmove))/100;
     return score;
