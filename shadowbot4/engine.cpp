@@ -119,7 +119,7 @@ bool back_rank_mate_pressure(const sb::Position& p){
 }
 }
 bool opponent_has_mate_in_1(sb::Position position){return has_mate_in_one(position);}
-Engine::Engine():accumulator_stack_(MAX_PLY){resize_hash(64);new_game();}
+Engine::Engine():scratch_(MAX_PLY),accumulator_stack_(MAX_PLY){resize_hash(64);new_game();}
 bool Engine::resize_hash(int mb){
     mb=std::clamp(mb,1,2048);
     const std::size_t bytes=std::size_t(mb)*1024u*1024u;
@@ -245,8 +245,8 @@ int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int bet
     if(p.halfmove>=100||p.isInsufficientMaterial())return 0;
     const bool check=p.in_check(p.side);const int stand=check?-INF:evaluate(p,acc);
     if(!check){if(stand>=beta)return beta;if(stand>alpha)alpha=stand;}
-    sb::MoveList moves;sb::generate_legal(p,moves);
-    std::array<int,256> scores{};
+    auto& scratch=scratch_[ply];auto& moves=scratch.moves;auto& scores=scratch.scores;sb::generate_legal(p,moves);
+    scores.fill(0);
     for(int i=0;i<moves.size();++i){
         const auto& m=moves[i];
         if(check)scores[i]=move_score(p,m,sb::Move::NO_MOVE,ply,sb::Move::NO_MOVE);
@@ -369,7 +369,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     if(excluded.from<0&&!pv&&!check&&depth>=6&&tt_depth<depth-3&&
        beta<MATE-MAX_PLY){
         const int prob_beta=std::min(INF,beta+180);
-        sb::MoveList tactical;sb::generate_legal(p,tactical);
+        auto& tactical=scratch_[ply].tactical;sb::generate_legal(p,tactical);
         for(const auto& m:tactical){
             if(!p.is_capture(m)&&!is_promotion(m))continue;
             if(p.is_capture(m)&&see(p,m)<-80)continue;
@@ -387,10 +387,9 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         }
     }
 
-    sb::MoveList moves;sb::generate_legal(p,moves);if(moves.empty())return check?-MATE+ply:0;
-    std::array<int,256> scores{};for(int i=0;i<moves.size();++i)scores[i]=move_score(p,moves[i],ttmove,ply,previous);
+    auto& scratch=scratch_[ply];auto& moves=scratch.moves;auto& scores=scratch.scores;auto& failed_quiets=scratch.failed_quiets;sb::generate_legal(p,moves);if(moves.empty())return check?-MATE+ply:0;
+    for(int i=0;i<moves.size();++i)scores[i]=move_score(p,moves[i],ttmove,ply,previous);
     int best=-INF;sb::Move bestmove=sb::Move::NO_MOVE;int searched=0;
-    std::array<sb::Move,256> failed_quiets{};
     int failed_quiet_count=0;
     for(int i=0;i<moves.size();++i){
         int pick=i;for(int j=i+1;j<moves.size();++j)if(scores[j]>scores[pick])pick=j;
