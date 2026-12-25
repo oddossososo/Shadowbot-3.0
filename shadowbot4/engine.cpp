@@ -130,6 +130,12 @@ void Engine::new_game(){
     for(auto& row:continuation_)row.fill(0);
     stop_.store(false);nodes_=0;
 }
+void Engine::set_hybrid_eval(bool enabled,int hce_weight_percent){
+    hybrid_eval_enabled_=enabled;
+    hybrid_hce_weight_=std::clamp(hce_weight_percent,0,50);
+    // Evaluator changes invalidate every cached score/bound.
+    std::fill(tt_.begin(),tt_.end(),Entry{});
+}
 bool Engine::set_eval_file(const std::string& path){
     if(path.empty()){net_=nnue3::Network{};eval_file_.clear();return true;}
     nnue3::Network candidate;
