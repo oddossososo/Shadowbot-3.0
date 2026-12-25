@@ -11,12 +11,16 @@ CHECKPOINT="$DATA/sbnnue3-$STAMP.pt"
 FLOAT="$DATA/sbnnue3-$STAMP.npz"
 CANDIDATE="$DATA/sbnnue3-candidate-$STAMP.nnue"
 
-GAMES="${SELFPLAY_GAMES:-16}"
-DEPTH="${SELFPLAY_DEPTH:-4}"
-EPOCHS="${TRAIN_EPOCHS:-2}"
+# The trainer service is limited to 1 vCPU / 1 GiB. Keep each scheduled
+# batch deterministic and bounded; environment overrides previously allowed
+# 8 games at depth 5, which ran until the seven-hour watchdog killed the job.
+GAMES=5
+DEPTH=3
+MAX_PLIES=240
+EPOCHS=2
 
-echo "[trainer] Shadowbot 4.0 overnight run $STAMP"
-echo "[trainer] generating $GAMES pure self-play games at depth $DEPTH"
+echo "[trainer] Shadowbot 4.0 bounded overnight run $STAMP"
+echo "[trainer] generating $GAMES pure self-play games at depth $DEPTH (max plies $MAX_PLIES)"
 
 # Generator rejects illegal moves and aborts the cycle if engine output is unreliable.
 timeout 7h python -u shadowbot4/generate_selfplay.py \
@@ -24,7 +28,7 @@ timeout 7h python -u shadowbot4/generate_selfplay.py \
   --output "$DATASET" \
   --games "$GAMES" \
   --depth "$DEPTH" \
-  --max-plies 240 \
+  --max-plies "$MAX_PLIES" \
   --book-zip /workspace/DCbook_large.zip
 
 test -s "$DATASET"
