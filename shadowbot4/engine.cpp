@@ -145,6 +145,14 @@ bool Engine::should_stop(){
 int Engine::score_to_tt(int s,int ply){if(s>MATE-MAX_PLY)return s+ply;if(s< -MATE+MAX_PLY)return s-ply;return s;}
 int Engine::score_from_tt(int s,int ply){if(s>MATE-MAX_PLY)return s-ply;if(s< -MATE+MAX_PLY)return s+ply;return s;}
 int Engine::evaluate(const sb::Position& p,const nnue3::Accumulator& acc)const{
+    // Pure NNUE is the default fast path. Do not scan the board for HCE
+    // unless a positive HCE blend weight is explicitly enabled.
+    const int blend_weight=std::clamp(hybrid_hce_weight_,0,50);
+    if(net_.loaded && (!hybrid_eval_enabled_ || blend_weight==0)){
+        int score=nnue3::evaluate(net_,p,&acc);
+        if(p.halfmove>16)score=score*(116-std::min(100,p.halfmove))/100;
+        return score;
+    }
     // Independently authored, Stockfish-inspired classical evaluation priors.
     // No Stockfish source code or NNUE network is used.
     constexpr int HCE_VALUE[6]={100,320,330,500,900,20000};
@@ -207,10 +215,7 @@ int Engine::evaluate(const sb::Position& p,const nnue3::Accumulator& acc)const{
     int score=hce;
     if(net_.loaded){
         const int nnue=nnue3::evaluate(net_,p,&acc);
-        if(hybrid_eval_enabled_){
-            const int w=std::clamp(hybrid_hce_weight_,0,50);
-            score=(nnue*(100-w)+hce*w)/100;
-        }else score=nnue;
+        score=(nnue*(100-blend_weight)+hce*blend_weight)/100;
     }
     if(p.halfmove>16)score=score*(116-std::min(100,p.halfmove))/100;
     return score;
