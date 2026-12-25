@@ -352,6 +352,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         sb::StateInfo ns;p.make_null(ns);
         const int reduction=2+depth/4+std::min(2,std::max(0,(static_eval-beta)/250))+(improving?1:0);
         path_capture_[ply+1]=false;
+        check_extension_path_[ply+1]=false;
         const int v=-search_node(p,acc,depth-1-reduction,-beta,-beta+1,ply+1,false,sb::Move::NO_MOVE);
         p.unmake_null(ns);
         if(stop_.load(std::memory_order_relaxed))return static_eval;
@@ -428,10 +429,11 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         }
 
         path_capture_[ply+1]=capture;
+        check_extension_path_[ply+1]=gives_check;
         int extension=0;
         if(ply<MAX_PLY-4){
             if(m==ttmove)extension+=singular_extension;
-            if(gives_check)++extension;
+            if(gives_check&&!check_extension_path_[ply])++extension;
             if(sb::type_of(before.board[m.from])==sb::PAWN){
                 const int advance=relative_rank(mover,m.to);
                 if(advance==5||advance==6)++extension;
@@ -501,7 +503,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
 }
 SearchResult Engine::search(sb::Position root,const Limits& limits){
     stop_.store(false);nodes_=0;seldepth_=0;timed_=false;eval_stack_.fill(-INF);node_limit_=limits.strength_limit?limits.node_limit:0;root_scores_.clear();
-    repetition_history_=limits.repetition_keys;path_keys_.fill(0);repetition_path_.fill(false);path_capture_.fill(false);
+    repetition_history_=limits.repetition_keys;path_keys_.fill(0);repetition_path_.fill(false);path_capture_.fill(false);check_extension_path_.fill(false);
     int budget=limits.movetime_ms;
     if(budget<=0){const int remaining=root.side==sb::WHITE?limits.wtime_ms:limits.btime_ms;const int inc=root.side==sb::WHITE?limits.winc_ms:limits.binc_ms;if(remaining>=0){budget=std::max(1,std::min(remaining/20+inc*3/4,remaining-100));budget=std::max(1,budget-std::min(250,budget/5));}}
     if(budget>0){
