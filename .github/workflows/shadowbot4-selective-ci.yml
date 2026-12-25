@@ -54,6 +54,51 @@ jobs:
         run: cmake --build build --config Release --parallel 2
       - name: Run Windows regression tests
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Verify Windows UCI protocol and benchmark
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "build/Release/shadowbot4-win64.exe").Path
+          $p = New-Object System.Diagnostics.Process
+          $p.StartInfo.FileName = $exe
+          $p.StartInfo.UseShellExecute = $false
+          $p.StartInfo.RedirectStandardInput = $true
+          $p.StartInfo.RedirectStandardOutput = $true
+          $p.StartInfo.RedirectStandardError = $true
+          if (!$p.Start()) { throw "Could not start Shadowbot UCI executable" }
+          $outTask = $p.StandardOutput.ReadToEndAsync()
+          $p.StandardInput.WriteLine("uci")
+          $p.StandardInput.WriteLine("isready")
+          $p.StandardInput.WriteLine("ucinewgame")
+          $p.StandardInput.WriteLine("position startpos")
+          $p.StandardInput.WriteLine("go depth 8")
+          $p.StandardInput.Flush()
+          Start-Sleep -Seconds 8
+          $p.StandardInput.WriteLine("quit")
+          $p.StandardInput.Close()
+          if (!$p.WaitForExit(20000)) { $p.Kill(); throw "UCI search did not terminate" }
+          $out = $outTask.GetAwaiter().GetResult()
+          $out | Out-File "build/Release/uci-output.txt"
+          if ($out -notmatch "(?m)^uciok$") { throw "Missing uciok" }
+          if ($out -notmatch "(?m)^readyok$") { throw "Missing readyok" }
+          if ($out -notmatch "(?m)^option name UCI_LimitStrength type check default false$") { throw "Unexpected strength-limit default" }
+          if ($out -notmatch "(?m)^bestmove [a-h][1-8][a-h][1-8][qrbn]?$") { throw "Missing legal-format bestmove" }
+          if ($out -notmatch "(?m)^info depth 8 seldepth [0-9]+ score ") { throw "Depth-8 search did not complete" }
+          $bench = New-Object System.Diagnostics.Process
+          $bench.StartInfo.FileName = $exe
+          $bench.StartInfo.UseShellExecute = $false
+          $bench.StartInfo.RedirectStandardInput = $true
+          $bench.StartInfo.RedirectStandardOutput = $true
+          $bench.StartInfo.RedirectStandardError = $true
+          if (!$bench.Start()) { throw "Could not start benchmark process" }
+          $benchOutTask = $bench.StandardOutput.ReadToEndAsync()
+          $bench.StandardInput.WriteLine("position startpos")
+          $bench.StandardInput.WriteLine("bench 10")
+          $bench.StandardInput.WriteLine("quit")
+          $bench.StandardInput.Close()
+          if (!$bench.WaitForExit(30000)) { $bench.Kill(); throw "Benchmark timed out" }
+          $benchOut = $benchOutTask.GetAwaiter().GetResult()
+          $benchOut | Out-File "build/Release/bench-output.txt"
+          if ($benchOut -notmatch "(?m)bench depth 10 seldepth [0-9]+ nodes [1-9][0-9]*") { throw "Benchmark did not complete" }
       - name: Verify PE32+ x64 executable
         shell: pwsh
         run: |
