@@ -119,7 +119,7 @@ bool back_rank_mate_pressure(const sb::Position& p){
 }
 }
 bool opponent_has_mate_in_1(sb::Position position){return has_mate_in_one(position);}
-Engine::Engine(){resize_hash(64);new_game();}
+Engine::Engine():accumulator_stack_(MAX_PLY){resize_hash(64);new_game();}
 bool Engine::resize_hash(int mb){
     mb=std::clamp(mb,1,2048);
     const std::size_t bytes=std::size_t(mb)*1024u*1024u;
@@ -259,7 +259,7 @@ int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int bet
         std::swap(scores[i],scores[best]);std::swap(moves[i],moves[best]);
         const auto m=moves[i];if(scores[i]<0&&!check)break;
         const int captured_value=victim_value(p,m);
-        const sb::Position before=p;auto child_acc=acc;sb::StateInfo st;
+        const sb::Position before=p;auto& child_acc=accumulator_stack_[ply+1];child_acc=acc;sb::StateInfo st;
         if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
         const bool gives_check=p.in_check(p.side);
         // Never delta/SEE-prune a checking capture: checks can carry mating
@@ -374,7 +374,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
             if(!p.is_capture(m)&&!is_promotion(m))continue;
             if(p.is_capture(m)&&see(p,m)<-80)continue;
             const sb::Position before=p;
-            auto child_acc=acc;
+            auto& child_acc=accumulator_stack_[ply+1];child_acc=acc;
             sb::StateInfo st;
             if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
             if(net_.loaded)nnue3::update(net_,before,p,child_acc);
@@ -403,7 +403,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         if(!pv&&!check&&quiet&&depth<=4&&searched>=5+depth*depth+(improving?2:0)&&scores[i]<400000)continue;
         const sb::Color mover=p.side;
         const int move_history=quiet?history_[mover][m.from][m.to]:0;
-        const sb::Position before=p;auto child_acc=acc;sb::StateInfo st;
+        const sb::Position before=p;auto& child_acc=accumulator_stack_[ply+1];child_acc=acc;sb::StateInfo st;
         if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
         if(net_.loaded)nnue3::update(net_,before,p,child_acc);
         const bool gives_check=p.in_check(p.side);
