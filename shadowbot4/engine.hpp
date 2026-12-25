@@ -44,7 +44,10 @@ public:
     std::uint64_t perft(sb::Position& p,int depth) const { return sb::perft(p,depth); }
 private:
     struct Entry { std::uint64_t key=0; sb::Move move=sb::Move::NO_MOVE; std::int16_t score=0; std::uint8_t depth=0,flag=0; };
+    struct SearchScratch { sb::MoveList moves{}; sb::MoveList tactical{}; std::array<int,256> scores{}; std::array<sb::Move,256> failed_quiets{}; };
     std::vector<Entry> tt_;
+    // Large fixed move buffers live on the heap, not on Windows' small thread stack.
+    std::vector<SearchScratch> scratch_;
     std::vector<std::pair<sb::Move,int>> root_scores_;
     std::uint64_t node_limit_=0;
     int hash_mb_=64;
