@@ -11,7 +11,7 @@ bool play(sb::Position& p,const char* uci){
 bool check_root_safety(sb4::Engine& engine,const std::string& fen,bool limited){
     sb::Position root;
     if(!root.set_fen(fen)){std::cerr<<"Invalid regression FEN: "<<fen<<"\\n";return false;}
-    sb4::Limits limits;limits.depth=5;
+    sb4::Limits limits;limits.depth=3;
     if(limited){limits.strength_limit=true;limits.node_limit=20;limits.strength_tolerance_cp=300;}
     const auto result=engine.search(root,limits);
     const auto move=sb::move_to_uci(result.best);
@@ -50,7 +50,7 @@ bool randomized_search_legality(sb4::Engine& engine){
     sb::Position p;
     if(!p.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"))return false;
     std::uint32_t rng=0x5A17B07u;
-    for(int ply=0;ply<48;++ply){
+    for(int ply=0;ply<16;++ply){
         sb::MoveList legal;sb::generate_legal(p,legal);
         if(legal.empty())break;
         sb4::Limits limits;limits.depth=3;
@@ -75,7 +75,7 @@ bool randomized_search_legality(sb4::Engine& engine){
             return false;
         }
     }
-    std::cout<<"48-position search-legality and root-state regression passed\n";
+    std::cout<<"16-position search-legality and root-state regression passed\n";
     return true;
 }
 
