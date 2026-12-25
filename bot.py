@@ -5,13 +5,15 @@ from pathlib import Path
 import chess, chess.engine, chess.polyglot, requests
 from tablebase import get_online_tablebase_move
 from elo_picker import parse_elo_command, default_elo_for_opponent
-from fair_play import RATED_ELO_REPLY, elo_settings_for_game, elo_request_policy
+from fair_play import (RATED_ELO_REPLY, elo_settings_for_game, elo_request_policy,
+                       rated_mode_allowed, challenge_is_allowed, run_engine_with_recovery)
 # UPDATED: expose confidence-aware FEN book lookup without changing bot interfaces.
 from learning import record_game, has_position_data as learning_has_position, suggest_move as learning_suggest_move
 from game_insights import adaptive_time_limit_ms, record_game_insights, opening_key, detect_tactical_drops
 # UPDATED: Reuse self-play's exact evaluation-drop gate for live-game learning.
 from selfplay import ENABLED as SELFPLAY_ENABLED, selfplay_scheduler, _move_is_quality
 API="https://lichess.org"
+SHADOWBOT_ALLOW_RATED = rated_mode_allowed()
 raw_token=os.environ.get("LICHESS_TOKEN", "").strip().strip('"').strip("'").strip()
 if raw_token.lower().startswith("bearer "):raw_token=raw_token[7:].strip()
 TOKEN="".join(raw_token.split())
@@ -217,43 +219,43 @@ def configure_elo_picker(limit_strength, elo=3000, game_id=None):
   CURRENT_ENGINE_ELO=normalized
 
 def run_shadowbot(board,state):
- global SHADOWBOT_PROCESS
+ global SHADOWBOT_PROCESS, CURRENT_ENGINE_ELO
  wtime=int(state.get("wtime",30000));btime=int(state.get("btime",30000))
- winc=int(state.get("winc",0));binc=int(state.get("binc",0))
- # UPDATED: Give Shadowbot a focused 3-second search budget on every
- # normal engine move, capped below the remaining clock to avoid flagging.
- # The C++ engine subtracts its configured move overhead before searching.
- remaining_seconds=max(0.0,(wtime if board.turn==chess.WHITE else btime)/1000.0)
  search_ms=adaptive_time_limit_ms(board,state,MOVE_OVERHEAD_MS)
+ remaining_seconds=max(0.0,(wtime if board.turn==chess.WHITE else btime)/1000.0)
  search_seconds=min(search_ms/1000.0,max(0.05,remaining_seconds-0.20))
  limit=chess.engine.Limit(time=search_seconds)
+
+ def search_once():
+  global SHADOWBOT_PROCESS, CURRENT_ENGINE_ELO
+  if SHADOWBOT_PROCESS is None:
+   _start_shadowbot_engine()
+  # Bound UCI response waiting to the move budget plus a small transport grace.
+  SHADOWBOT_PROCESS.timeout=max(0.25,min(30.0,search_seconds+0.75))
+  if "outofbook" in {name.lower() for name in SHADOWBOT_PROCESS.options}:
+   SHADOWBOT_PROCESS.configure({"OutOfBook":True})
+  desired=(bool(state.get("_elo_limit",False)),max(100,min(3000,int(state.get("_elo_value",3000)))))
+  if state.get("_rated",False):
+   desired=(False,3000)
+  if desired!=CURRENT_ENGINE_ELO:
+   supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
+   SHADOWBOT_PROCESS.configure({supported["uci_limitstrength"]:desired[0],supported["uci_elo"]:desired[1]})
+   CURRENT_ENGINE_ELO=desired
+  result=SHADOWBOT_PROCESS.play(board,limit)
+  return result.move
+
+ def reset_engine():
+  _stop_shadowbot()
+
+ def report_error(attempt,exc):
+  LOG.error("Shadowbot UCI search attempt %d failed; restarting engine: %s",attempt,exc,
+            exc_info=(type(exc),exc,exc.__traceback__))
+
  with SHADOWBOT_LOCK:
-  for attempt in range(2):
-   try:
-    if SHADOWBOT_PROCESS is None:
-     _start_shadowbot_engine()
-    # This entry point is reached only after the opening/tablebase policy
-    # declines to supply a move, so mark the search as out-of-book.
-    if "outofbook" in {name.lower() for name in SHADOWBOT_PROCESS.options}:
-     SHADOWBOT_PROCESS.configure({"OutOfBook":True})
-    desired=(bool(state.get("_elo_limit",False)),max(100,min(3000,int(state.get("_elo_value",3000)))))
-    global CURRENT_ENGINE_ELO
-    if desired!=CURRENT_ENGINE_ELO:
-     supported={name.lower():name for name in SHADOWBOT_PROCESS.options}
-     SHADOWBOT_PROCESS.configure({
-      supported["uci_limitstrength"]:desired[0],
-      supported["uci_elo"]:desired[1]
-     })
-     CURRENT_ENGINE_ELO=desired
-    result=SHADOWBOT_PROCESS.play(board,limit)
-    if result.move is None:raise RuntimeError("Shadowbot returned no move")
-    if result.move not in board.legal_moves:raise RuntimeError("Shadowbot returned illegal move "+result.move.uci())
-    LOG.info("Shadowbot C++ search plays %s",result.move.uci())
-    return result.move
-   except Exception:
-    LOG.exception("Shadowbot C++ engine attempt %d/2 failed",attempt+1)
-    _stop_shadowbot()
-  return _fallback_move(board)
+  move=run_engine_with_recovery(board,search_once,reset_engine,
+       lambda:_fallback_move(board),attempts=2,on_error=report_error)
+  LOG.info("Move selected after engine recovery pipeline: %s",move.uci() if move else "none")
+  return move
 
 # UPDATED: Reject experience-book moves that lose too much engine evaluation.
 # UPDATED: Skip book-verification searches in low-clock positions; let the timed C++ search move immediately.
@@ -578,6 +580,7 @@ def game(gid,botid):
      opponent_moves.append({"capture":prior.is_capture(reply_move),"check":prior.gives_check(reply_move),
                             "castle":prior.is_castling(reply_move)})
      last_opponent_ply=n
+    st["_rated"]=GAME_RATED.get(gid,False)
     elo_limit,elo_value=GAME_ELO.get(gid,(False,3000))
     if GAME_RATED.get(gid,False):
      elo_limit,elo_value=False,3000
@@ -658,9 +661,9 @@ CHALLENGE_RESPONSE_TIMEOUT = max(60, int(os.environ.get("SHADOWBOT_CHALLENGE_RES
 
 
 def challenge_request_data():
-    """Return the standard rated challenge payload used for every outgoing challenge."""
+    """Return a casual challenge by default; rated is an explicit opt-in."""
     return {
-        "rated": "true",
+        "rated": "true" if SHADOWBOT_ALLOW_RATED else "false",
         "variant": "standard",
         "color": "random",
         "clock.limit": str(CHALLENGE_CLOCK),
@@ -670,23 +673,12 @@ def challenge_request_data():
 
 
 def should_accept_challenge(challenge):
-    """Accept standard rated or casual games with a real-time clock of at least 60 seconds."""
-    if not isinstance(challenge, dict):
-        return False
-    variant_info = challenge.get("variant") or {}
-    variant = variant_info.get("key") if isinstance(variant_info, dict) else variant_info
-    time_control = challenge.get("timeControl") or {}
-    if not isinstance(time_control, dict):
-        return False
-    try:
-        limit = int(time_control.get("limit") or 0)
-    except (TypeError, ValueError):
-        return False
-    return variant == "standard" and limit >= 60
+    """Accept standard real-time challenges subject to the explicit rated opt-in."""
+    return challenge_is_allowed(challenge, allow_rated=SHADOWBOT_ALLOW_RATED)
 
 
 def challenge_opponent(username):
-    """Create a rated challenge and wait for its streamed status."""
+    """Create a challenge using the configured casual/rated policy."""
     response = S.post(
         f"{API}/api/challenge/{username}",
         data=challenge_request_data(),
@@ -751,7 +743,7 @@ def challenge_scheduler(botid):
                     LOG.info("Stopping training ladder: a game became active")
                     break
             try:
-                LOG.info("Sending rated training challenge to %s", opponent)
+                LOG.info("Sending %s training challenge to %s", "rated" if SHADOWBOT_ALLOW_RATED else "casual", opponent)
                 status = challenge_opponent(opponent)
             except requests.HTTPError as ex:
                 code = ex.response.status_code if ex.response is not None else "unknown"
@@ -806,7 +798,8 @@ def main():
  if a.get("title") != "BOT":
   raise SystemExit(f"Lichess account authentication succeeded, but this token belongs to a non-BOT account (title={a.get('title')!r}). Create a Lichess BOT account/token and update Railway.")
  bid=a["id"]
- LOG.info("Training challenge ladder: opponents=%s interval=%ss clock=%s+%s",
+ LOG.info("Challenge policy: rated_allowed=%s; outgoing_mode=%s; opponents=%s interval=%ss clock=%s+%s",
+          SHADOWBOT_ALLOW_RATED,"rated" if SHADOWBOT_ALLOW_RATED else "casual-only",
           ",".join(CHALLENGE_OPPONENTS), CHALLENGE_INTERVAL, CHALLENGE_CLOCK, CHALLENGE_INCREMENT)
  # PRIORITY: connect the live Lichess event stream before starting optional workers.
  # This makes challenge scheduling and self-play strictly secondary to bot availability.
@@ -846,7 +839,7 @@ def main():
       elif cid:
        LOG.info("Declining challenge: id=%s variant=%s rated=%s limit=%s",
                 cid,variant,rated,limit)
-       post(f"/api/challenge/{cid}/decline")
+       post(f"/api/challenge/{cid}/decline",data={"reason":"casual"} if rated and not SHADOWBOT_ALLOW_RATED else None)
      elif k=="gameStart":
       gid=(e.get("game") or {}).get("id")
       if gid:
