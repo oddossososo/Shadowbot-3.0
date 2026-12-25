@@ -86,7 +86,7 @@ bool check_passed_pawn_conversion(sb4::Engine& engine){
     if(!p.set_fen("6k1/8/8/8/8/5p2/8/1K6 b - - 0 25")){
         std::cerr<<"Invalid passed-pawn conversion regression FEN\\n";return false;
     }
-    sb4::Limits limits;limits.depth=5;
+    sb4::Limits limits;limits.depth=5;limits.node_limit=100000;
     const auto result=engine.search(p,limits);
     const auto move=sb::move_to_uci(result.best);
     std::cout<<"Passed-pawn conversion -> "<<move
