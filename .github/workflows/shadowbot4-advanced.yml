@@ -7,6 +7,8 @@ on:
       - "README.md"
       - "training/artifacts/**"
       - "training/data/**"
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
