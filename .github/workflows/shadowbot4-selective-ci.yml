@@ -1,12 +1,13 @@
 name: Shadowbot 4 selective extensions CI
 on:
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: shadowbot4-selective-manual
+  group: shadowbot4-release-candidate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
