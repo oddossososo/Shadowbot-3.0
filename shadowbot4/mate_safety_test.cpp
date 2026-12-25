@@ -141,14 +141,14 @@ int main(){
 
     sb4::Engine engine;
     bool ok=true;
-    ok=check_root_safety(engine,before,false)&&ok;
-    ok=check_root_safety(engine,before,true)&&ok;
-    ok=check_root_safety(engine,after,false)&&ok;
-    ok=check_root_safety(engine,after,true)&&ok;
-    ok=check_mate_first(engine,false)&&ok;
-    ok=check_mate_first(engine,true)&&ok;
-    ok=randomized_search_legality(engine)&&ok;
-    ok=check_passed_pawn_conversion(engine)&&ok;
-    ok=check_repetition_history(engine)&&ok;
+    std::cerr<<"mate-safety: before/full"<<std::endl; ok=check_root_safety(engine,before,false)&&ok;
+    std::cerr<<"mate-safety: before/limited"<<std::endl; ok=check_root_safety(engine,before,true)&&ok;
+    std::cerr<<"mate-safety: after/full"<<std::endl; ok=check_root_safety(engine,after,false)&&ok;
+    std::cerr<<"mate-safety: after/limited"<<std::endl; ok=check_root_safety(engine,after,true)&&ok;
+    std::cerr<<"mate-safety: mate-first/full"<<std::endl; ok=check_mate_first(engine,false)&&ok;
+    std::cerr<<"mate-safety: mate-first/limited"<<std::endl; ok=check_mate_first(engine,true)&&ok;
+    std::cerr<<"mate-safety: randomized legality"<<std::endl; ok=randomized_search_legality(engine)&&ok;
+    std::cerr<<"mate-safety: passed pawn"<<std::endl; ok=check_passed_pawn_conversion(engine)&&ok;
+    std::cerr<<"mate-safety: repetition"<<std::endl; ok=check_repetition_history(engine)&&ok;
     return ok?0:1;
 }
