@@ -463,12 +463,16 @@ int main() {
                     }
 
                     else if (name == "HybridEval") {
+                        engine.stop();
+                        join_worker();
                         hybrid_eval_enabled = (value == "true" || value == "1");
                         engine.set_hybrid_eval(hybrid_eval_enabled, hybrid_hce_weight);
                         std::cout << "info string HybridEval " << (hybrid_eval_enabled ? "true" : "false") << std::endl;
                     }
 
                     else if (name == "HybridHCEWeight") {
+                        engine.stop();
+                        join_worker();
                         hybrid_hce_weight = std::clamp(std::stoi(value), 0, 50);
                         engine.set_hybrid_eval(hybrid_eval_enabled, hybrid_hce_weight);
                         std::cout << "info string HybridHCEWeight set to " << hybrid_hce_weight << "%" << std::endl;
