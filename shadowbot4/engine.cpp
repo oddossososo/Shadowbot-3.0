@@ -311,6 +311,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         sb::StateInfo ns;p.make_null(ns);
         const int reduction=2+depth/4+std::min(2,std::max(0,(static_eval-beta)/250));
         path_capture_[ply+1]=false;
+        consecutive_check_extensions_[ply+1]=0;
         const int v=-search_node(p,acc,depth-1-reduction,-beta,-beta+1,ply+1,false,sb::Move::NO_MOVE);
         p.unmake_null(ns);
         if(stop_.load(std::memory_order_relaxed))return static_eval;
