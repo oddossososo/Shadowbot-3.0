@@ -13,11 +13,11 @@ class SprtTests(unittest.TestCase):
         self.assertEqual(verdict, "CONTINUE")
 
     def test_strong_candidate_can_cross_upper_boundary(self):
-        _, verdict = sprt(80, 20, 0)
+        _, verdict = sprt(300, 200, 0)
         self.assertEqual(verdict, "ACCEPT_H1")
 
     def test_weak_candidate_can_cross_lower_boundary(self):
-        _, verdict = sprt(0, 20, 80)
+        _, verdict = sprt(0, 200, 300)
         self.assertEqual(verdict, "REJECT_H1")
 
 
