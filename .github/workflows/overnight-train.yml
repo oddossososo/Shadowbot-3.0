@@ -68,7 +68,7 @@ jobs:
 
       - name: Generate Polyglot-seeded Shadowbot self-play
         env:
-          SELFPLAY_GAMES: ${{ inputs.selfplay_games || '32' }}
+          SELFPLAY_GAMES: ${{ inputs.selfplay_games || '200' }}
           SELFPLAY_DEPTH: ${{ inputs.selfplay_depth || '9' }}
           SELFPLAY_WORKERS: ${{ inputs.selfplay_workers || '4' }}
         run: |
@@ -88,7 +88,7 @@ jobs:
 
       - name: Train SNN3 with resume and 70/30 new/replay batches
         env:
-          EPOCHS: ${{ inputs.epochs || '10' }}
+          EPOCHS: ${{ inputs.epochs || '20' }}
         run: |
           set -euo pipefail
           mkdir -p training/artifacts training/data
