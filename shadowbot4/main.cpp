@@ -92,7 +92,7 @@ void bench(int depth){
 }
 }
 int main(){
- sb::init_attacks();sb::init_zobrist();board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKbnr w KQkq - 0 1");
+ sb::init_attacks();sb::init_zobrist();board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
 #ifdef SHADOWBOT_HAS_EMBEDDED_NNUE3
  engine.set_eval_file("<embedded>");
 #endif
@@ -138,7 +138,7 @@ int main(){
    }
   }
   else if(t[0]=="isready")std::cout<<"readyok"<<std::endl;
-  else if(t[0]=="ucinewgame"){engine.stop();join_worker();engine.new_game();board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKbnr w KQkq - 0 1");}
+  else if(t[0]=="ucinewgame"){engine.stop();join_worker();engine.new_game();board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");}
   else if(t[0]=="position"){engine.stop();join_worker();start_position(t);}
   else if(t[0]=="go"){
    engine.stop();join_worker();
