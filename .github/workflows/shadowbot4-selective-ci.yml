@@ -64,3 +64,13 @@ jobs:
           if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw "Executable is not x86-64" }
           if ([BitConverter]::ToUInt16($bytes, $pe + 24) -ne 0x020B) { throw "Executable is not PE32+" }
           Write-Host "Verified standalone PE32+ x86-64 executable"
+          Get-FileHash $path -Algorithm SHA256 | Format-List | Out-File "build/Release/shadowbot4-win64.sha256.txt"
+      - name: Upload verified Windows x64 executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowbot4-win64
+          path: |
+            build/Release/shadowbot4-win64.exe
+            build/Release/shadowbot4-win64.sha256.txt
+          if-no-files-found: error
+          retention-days: 14
