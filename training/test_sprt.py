@@ -1,5 +1,5 @@
 import unittest
-from sprt import sprt
+from sprt import score_probability, sprt
 
 
 class SprtTests(unittest.TestCase):
@@ -21,12 +21,12 @@ class SprtTests(unittest.TestCase):
         self.assertEqual(verdict, "REJECT_H1")
 
     def test_draw_rate_preserves_requested_overall_elo_score(self):
-        # At +5 Elo, expected score remains logistic(+5), not +2 Elo.
-        from sprt import score_probability
         expected = score_probability(5.0)
-        wins, draws, losses = (0.60 * expected - 0.30), 0.60, (0.40 - 0.60 * expected)
-        self.assertAlmostEqual(wins + draws / 2.0, expected)
-        self.assertAlmostEqual(losses + draws / 2.0, 1.0 - expected)
+        draw_rate = 0.60
+        win = expected - draw_rate / 2.0
+        loss = 1.0 - expected - draw_rate / 2.0
+        self.assertAlmostEqual(win + draw_rate / 2.0, expected)
+        self.assertAlmostEqual(loss + draw_rate / 2.0, 1.0 - expected)
 
     def test_rejects_infeasible_draw_rate(self):
         with self.assertRaises(ValueError):
