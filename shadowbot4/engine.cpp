@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "search_tuning.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -278,15 +279,15 @@ int Engine::quiescence(sb::Position& p,nnue3::Accumulator& acc,int alpha,int bet
         const auto& m=moves[i];
         if(check)scores[i]=move_score(p,m,sb::Move::NO_MOVE,ply,sb::Move::NO_MOVE);
         else if(p.is_capture(m)||is_promotion(m))scores[i]=move_score(p,m,sb::Move::NO_MOVE,ply,sb::Move::NO_MOVE);
-        else if(qply<2)scores[i]=0;
+        else if(qply<tuning::QSEARCH_CHECK_EXTENSION_PLIES)scores[i]=0;
         else scores[i]=-1000000;
     }
     for(int i=0;i<moves.size();++i){
         int best=i;for(int j=i+1;j<moves.size();++j)if(scores[j]>scores[best])best=j;
         std::swap(scores[i],scores[best]);std::swap(moves[i],moves[best]);
         const auto m=moves[i];if(scores[i]<0&&!check)break;
-        if(!check&&p.is_capture(m)&&!is_promotion(m)&&stand+victim_value(p,m)+200<alpha)continue;
-        if(!check&&qply>=2&&p.is_capture(m)&&see(p,m)<-40)continue;
+        if(!check&&p.is_capture(m)&&!is_promotion(m)&&stand+victim_value(p,m)+tuning::QSEARCH_DELTA_MARGIN<alpha)continue;
+        if(!check&&qply>=2&&p.is_capture(m)&&see(p,m)<tuning::QSEARCH_SEE_MARGIN)continue;
         const sb::Position before=p;auto child_acc=acc;sb::StateInfo st;
         if(!p.make_move(m.from,m.to,m.promotion,st,m.ep,m.castle))continue;
         const bool gives_check=p.in_check(p.side);
@@ -346,7 +347,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     if(!pv&&!check&&depth<=6&&static_eval-105*depth>=beta)return static_eval-105*depth;
     if(depth>=3&&!check&&ply>0&&beta<MATE-MAX_PLY&&has_non_pawn_material(p,p.side)){
         sb::StateInfo ns;p.make_null(ns);
-        const int reduction=2+depth/4+std::min(2,std::max(0,(static_eval-beta)/250));
+        const int reduction=tuning::null_move_reduction(depth,static_eval-beta);
         path_capture_[ply+1]=false;
         const int v=-search_node(p,acc,depth-1-reduction,-beta,-beta+1,ply+1,false,sb::Move::NO_MOVE);
         p.unmake_null(ns);
@@ -384,13 +385,13 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         const bool counter_move=previous.from>=0&&previous.to>=0&&
             m==countermove_[previous.from][previous.to];
         if(!pv&&!check&&quiet&&!gives_check&&m!=ttmove&&!killer_move&&!counter_move){
-            const int futility_margin=180+110*(depth-1);
+            const int futility_margin=tuning::futility_margin(depth);
             if(depth>=2&&depth<=3&&searched>0&&
                static_eval+futility_margin<=alpha&&move_history<3000){
                 p.unmake_move(st);
                 continue;
             }
-            if(depth<=2&&move_history < -6000){
+            if(depth<=tuning::HISTORY_PRUNE_DEPTH&&move_history < tuning::HISTORY_PRUNE_THRESHOLD){
                 p.unmake_move(st);
                 continue;
             }
@@ -415,12 +416,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         const int d=depth-1+extension;int score;
         if(searched==0)score=-search_node(p,child_acc,d,-beta,-alpha,ply+1,pv,m);
         else{
-            int reduction=(depth>=3&&searched>=3&&quiet&&!check)?std::min(3,1+int(std::log2(depth)*std::log2(searched+1)/2.0)):0;
-            if(pv&&reduction>0)--reduction;
-            if(gives_check)reduction=0;
-            if(move_history>2048&&reduction>0)--reduction;
-            else if(move_history< -2048)++reduction;
-            reduction=std::clamp(reduction,0,std::min(3,d-1));
+            int reduction=quiet&&!check?tuning::lmr_reduction(depth,searched,move_history,pv,gives_check,d):0;
             score=-search_node(p,child_acc,d-reduction,-alpha-1,-alpha,ply+1,false,m);
             if(score>alpha&&reduction)score=-search_node(p,child_acc,d,-alpha-1,-alpha,ply+1,false,m);
             if(score>alpha&&score<beta)score=-search_node(p,child_acc,d,-beta,-alpha,ply+1,pv,m);
@@ -457,14 +453,14 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
     stop_.store(false);nodes_=0;seldepth_=0;timed_=false;node_limit_=limits.strength_limit?limits.node_limit:0;root_scores_.clear();
     repetition_history_=limits.repetition_keys;path_keys_.fill(0);repetition_path_.fill(false);path_capture_.fill(false);
     int budget=limits.movetime_ms;
-    if(budget<=0){const int remaining=root.side==sb::WHITE?limits.wtime_ms:limits.btime_ms;const int inc=root.side==sb::WHITE?limits.winc_ms:limits.binc_ms;if(remaining>=0){budget=std::max(1,std::min(remaining/20+inc*3/4,remaining-100));budget=std::max(1,budget-std::min(250,budget/5));}}
+    if(budget<=0){const int remaining=root.side==sb::WHITE?limits.wtime_ms:limits.btime_ms;const int inc=root.side==sb::WHITE?limits.winc_ms:limits.binc_ms;if(remaining>=0){budget=std::max(1,std::min(remaining/tuning::TIME_REMAINING_DIVISOR+inc*tuning::TIME_INCREMENT_NUMERATOR/tuning::TIME_INCREMENT_DENOMINATOR,remaining-tuning::TIME_SAFETY_MS));budget=std::max(1,budget-std::min(250,budget/tuning::TIME_OVERHEAD_FRACTION_DIVISOR));}}
     if(budget>0){
         const int overhead=std::clamp(limits.move_overhead_ms,0,5000);
         budget=std::max(1,budget-overhead);
         timed_=true;soft_timed_=true;search_start_=std::chrono::steady_clock::now();
         deadline_=search_start_+std::chrono::milliseconds(budget);
-        normal_soft_budget_ms_=std::max(1,budget/2);
-        const int initial_soft=limits.out_of_book?std::min(budget,normal_soft_budget_ms_*3/2):normal_soft_budget_ms_;
+        normal_soft_budget_ms_=std::max(1,budget/tuning::SOFT_TIME_FRACTION_DIVISOR);
+        const int initial_soft=limits.out_of_book?std::min(budget,normal_soft_budget_ms_*tuning::OUT_OF_BOOK_SOFT_NUMERATOR/tuning::OUT_OF_BOOK_SOFT_DENOMINATOR):normal_soft_budget_ms_;
         soft_deadline_=search_start_+std::chrono::milliseconds(initial_soft);
     } else { soft_timed_=false;normal_soft_budget_ms_=0; }
     SearchResult result;sb::MoveList legal;sb::generate_legal(root,legal);if(legal.empty())return result;result.best=legal[0];
@@ -486,27 +482,28 @@ SearchResult Engine::search(sb::Position root,const Limits& limits){
     sb::Move previous_iteration_best=result.best;
     std::vector<std::pair<sb::Move,int>> completed_root_scores;
     for(int d=1;d<=std::clamp(limits.depth,1,MAX_PLY-2);++d){
-        int alpha=d>1?std::max(-INF,previous_score-35):-INF;
-        int beta=d>1?std::min(INF,previous_score+35):INF;
+        const int aspiration=d>1?tuning::aspiration_window(d):INF;
+        int alpha=d>1?std::max(-INF,previous_score-aspiration):-INF;
+        int beta=d>1?std::min(INF,previous_score+aspiration):INF;
         int score=0;
         while(true){
             root_scores_.clear();
             score=search_node(root,root_acc,d,alpha,beta,0,true,sb::Move::NO_MOVE);
             if(stop_.load())break;
-            if(score<=alpha){alpha=std::max(-INF,alpha-120);beta=std::min(INF,beta+40);continue;}
-            if(score>=beta){beta=std::min(INF,beta+120);alpha=std::max(-INF,alpha-40);continue;}
+            if(score<=alpha){alpha=std::max(-INF,alpha-tuning::ASPIRATION_BASE*4);beta=std::min(INF,beta+tuning::ASPIRATION_BASE);continue;}
+            if(score>=beta){beta=std::min(INF,beta+tuning::ASPIRATION_BASE*4);alpha=std::max(-INF,alpha-tuning::ASPIRATION_BASE);continue;}
             break;
         }
         if(stop_.load())break;
         completed_root_scores=root_scores_;
         Entry& e=tt_[root.key%tt_.size()];if(e.key==root.key&&e.move.from>=0)result.best=e.move;
         result.score=score;result.depth=d;result.seldepth=seldepth_;result.nodes=nodes_;
-        const bool score_spike=d>1&&std::abs(score-previous_score)>120;
+        const bool score_spike=d>1&&std::abs(score-previous_score)>tuning::SCORE_INSTABILITY_CP;
         const bool best_move_changed=d>1&&result.best!=previous_iteration_best;
         previous_score=score;
         previous_iteration_best=result.best;
         if(soft_timed_&&(score_spike||best_move_changed)){
-            const int extra=score_spike?normal_soft_budget_ms_*2:normal_soft_budget_ms_/4;
+            const int extra=score_spike?normal_soft_budget_ms_*tuning::INSTABILITY_SOFT_MULTIPLIER:normal_soft_budget_ms_/4;
             const auto extended=search_start_+std::chrono::milliseconds(extra);
             soft_deadline_=std::min(deadline_,std::max(soft_deadline_,extended));
         }
