@@ -73,7 +73,7 @@ jobs:
           echo "$output"
           grep -q 'uciok' <<< "$output"
           grep -q 'readyok' <<< "$output"
-          grep -Eq 'bench depth [1-6] nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
+          grep -Eq 'bench depth [1-6]( seldepth [0-9]+)? nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
 
   windows-x64:
     name: Windows x64 standalone Release
