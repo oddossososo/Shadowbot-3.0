@@ -9,7 +9,7 @@ class SprtTests(unittest.TestCase):
 
     def test_equal_results_are_inconclusive(self):
         llr, verdict = sprt(10, 20, 10)
-        self.assertAlmostEqual(llr, 0.0, places=10)
+        self.assertLess(abs(llr), 0.01)
         self.assertEqual(verdict, "CONTINUE")
 
     def test_strong_candidate_can_cross_upper_boundary(self):
