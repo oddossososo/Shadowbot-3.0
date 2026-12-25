@@ -105,7 +105,7 @@ bool check_repetition_history(sb4::Engine& engine){
     sb::Position root;
     if(!root.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"))return false;
     sb::MoveList legal;sb::generate_legal(root,legal);
-    sb4::Limits limits;limits.depth=3;
+    sb4::Limits limits;limits.depth=3;limits.node_limit=100000;
     for(const auto& move:legal){
         sb::Position child=root;sb::StateInfo st;
         if(!child.make_move(move.from,move.to,move.promotion,st,move.ep,move.castle))return false;
