@@ -55,6 +55,7 @@ private:
     std::array<std::uint64_t,MAX_PLY> path_keys_{};
     std::array<bool,MAX_PLY> repetition_path_{};
     std::array<bool,MAX_PLY> path_capture_{};
+    std::array<int,MAX_PLY> eval_stack_{};
     int seldepth_=0;
     std::vector<std::uint64_t> repetition_history_{};
     nnue3::Network net_{};
