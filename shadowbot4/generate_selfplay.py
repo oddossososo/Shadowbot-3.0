@@ -119,7 +119,7 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
                             continue
                         result_white = (0 if outcome.winner is None else
                                         1 if outcome.winner == chess.WHITE else -1)
-                        split = "validation" if game_no % 5 == 0 else "train"
+                        split = "validation" if (completed + 1) % 5 == 0 else "train"
                         for row in positions:
                             target_cp = max(-12000, min(
                                 12000, 0.70 * row["cp"] + 0.30 * result_white * 1000.0
