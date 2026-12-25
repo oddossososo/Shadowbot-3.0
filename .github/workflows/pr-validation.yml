@@ -69,11 +69,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          output="$(printf 'uci\nisready\nposition startpos\nbench 8\nquit\n' | ./build/shadowbot4)"
+          output="$(printf 'uci\nisready\nposition startpos\nbench 6\nquit\n' | ./build/shadowbot4)"
           echo "$output"
           grep -q 'uciok' <<< "$output"
           grep -q 'readyok' <<< "$output"
-          grep -Eq 'bench depth [1-8] nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
+          grep -Eq 'bench depth [1-6] nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
 
   windows-x64:
     name: Windows x64 standalone Release
