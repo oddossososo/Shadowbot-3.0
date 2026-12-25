@@ -5,6 +5,11 @@
 #include <cmath>
 namespace sb4::tuning {
 inline constexpr int LMR_BASE=1, LMR_LOG_SCALE_MILLI=500, LMR_MAX_REDUCTION=3, LMR_HISTORY_DIVISOR=2048;
+inline constexpr int TT_MOVE_ORDER_SCORE=3000000, PROMOTION_ORDER_BASE=2000000;
+inline constexpr int CAPTURE_ORDER_BASE=1000000, CAPTURE_VICTIM_SCALE=16, CAPTURE_SEE_SCALE=8, CAPTURE_HISTORY_DIVISOR=4;
+inline constexpr int KILLER_ONE_SCORE=900000, KILLER_TWO_SCORE=850000, COUNTERMOVE_SCORE=500000;
+inline constexpr int HISTORY_GRAVITY=16384, HISTORY_LIMIT=16384, HISTORY_BONUS_CUTOFF_SCALE=2;
+inline constexpr int MAX_EXTENSION_PER_MOVE=2;
 inline constexpr int NULL_BASE=2, NULL_DEPTH_DIVISOR=4, NULL_MARGIN_DIVISOR=250, NULL_MARGIN_MAX=2;
 inline constexpr int FUTILITY_BASE=180, FUTILITY_PER_DEPTH=110, HISTORY_PRUNE_DEPTH=2, HISTORY_PRUNE_THRESHOLD=-6000;
 inline constexpr int ASPIRATION_BASE=35, ASPIRATION_PER_DEPTH=2, ASPIRATION_MAX=96;
@@ -26,4 +31,8 @@ inline int null_move_reduction(int depth,int eval_minus_beta) noexcept {
 }
 inline int futility_margin(int depth) noexcept { return FUTILITY_BASE+FUTILITY_PER_DEPTH*(depth-1); }
 inline int aspiration_window(int depth) noexcept { return std::clamp(ASPIRATION_BASE+ASPIRATION_PER_DEPTH*depth,ASPIRATION_BASE,ASPIRATION_MAX); }
+inline int history_bonus(int depth,bool cutoff) noexcept { return depth*depth*(cutoff?HISTORY_BONUS_CUTOFF_SCALE:1); }
+inline int capture_order_score(int victim,int attacker,int see,int capture_history) noexcept {
+ return CAPTURE_ORDER_BASE+victim*CAPTURE_VICTIM_SCALE-attacker+see*CAPTURE_SEE_SCALE+capture_history/CAPTURE_HISTORY_DIVISOR;
+}
 } // namespace sb4::tuning
