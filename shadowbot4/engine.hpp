@@ -30,8 +30,19 @@ struct Limits {
     std::vector<std::uint64_t> repetition_keys{};
 };
 struct SearchResult { sb::Move best=sb::Move::NO_MOVE; int score=0, depth=0, seldepth=0; std::uint64_t nodes=0; };
+struct SearchTuning {
+    int lmr_base=1;
+    int lmr_move_divisor=3;
+    int null_move_base=2;
+    int null_move_depth_divisor=4;
+    int null_move_eval_divisor=250;
+    int futility_base=180;
+    int futility_per_depth=110;
+    int passed_pawn_scale=100;
+};
 class Engine {
 public:
+    void set_search_tuning(const SearchTuning& tuning) noexcept { tuning_=tuning; }
     Engine();
     void new_game();
     bool resize_hash(int megabytes);
@@ -50,6 +61,7 @@ private:
     std::vector<std::pair<sb::Move,int>> root_scores_;
     std::uint64_t node_limit_=0;
     int hash_mb_=64;
+    SearchTuning tuning_{};
     std::array<std::array<sb::Move,2>,MAX_PLY> killers_{};
     std::array<std::array<std::array<int,64>,64>,2> history_{};
     std::array<std::array<sb::Move,64>,64> countermove_{};
