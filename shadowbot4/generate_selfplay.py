@@ -251,8 +251,8 @@ def main() -> None:
     parser.add_argument("--move-timeout", type=float, default=45.0)
     parser.add_argument("--game-timeout", type=float, default=900.0)
     args = parser.parse_args()
-    if not 2 <= args.games <= 250:
-        parser.error("--games must be between 2 and 250")
+    if not 2 <= args.games <= 1000:
+        parser.error("--games must be between 2 and 1000")
     if not 1 <= args.depth <= 20 or not 10 <= args.max_plies <= 400:
         parser.error("depth must be 1..20 and max-plies 10..400")
     if not 0 <= args.opening_min_plies <= args.opening_max_plies <= 40:
@@ -266,7 +266,8 @@ def main() -> None:
     generate(args.engine, Path(args.output), args.games, args.depth,
              args.max_plies, args.seed, args.book_zip,
              args.opening_min_plies, args.opening_max_plies,
-             args.workers, args.mistake_multiplier, args.mistake_threshold_cp)
+             args.workers, args.mistake_multiplier, args.mistake_threshold_cp,
+             args.move_timeout, args.game_timeout)
 
 
 if __name__ == "__main__":
