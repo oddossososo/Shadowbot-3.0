@@ -19,9 +19,14 @@ on:
         default: "4"
         type: string
       epochs:
-        description: PyTorch training epochs
+        description: Maximum PyTorch epochs (also bounded by the training time budget)
         required: false
-        default: "20"
+        default: "100"
+        type: string
+      training_minutes:
+        description: NNUE training budget in minutes (checkpointed at epoch boundaries)
+        required: false
+        default: "60"
         type: string
 
 permissions:
@@ -105,10 +110,12 @@ jobs:
 
       - name: Train SNN3 with resume, early stopping and 70/30 replay batches
         env:
-          EPOCHS: ${{ inputs.epochs || '20' }}
+          EPOCHS: ${{ inputs.epochs || '100' }}
+          TRAINING_MINUTES: ${{ inputs.training_minutes || '60' }}
         run: |
           set -euo pipefail
-          [[ "$EPOCHS" =~ ^[0-9]+$ ]] && (( EPOCHS >= 1 && EPOCHS <= 100 ))
+          [[ "$EPOCHS" =~ ^[0-9]+$ ]] && (( EPOCHS >= 1 && EPOCHS <= 500 ))
+          [[ "$TRAINING_MINUTES" =~ ^[0-9]+$ ]] && (( TRAINING_MINUTES >= 5 && TRAINING_MINUTES <= 240 ))
           mkdir -p training/artifacts training/data
           args=(--dataset training/data/shadowbot4-selfplay.jsonl
                 --output training/artifacts/shadowbot4-sbnnue3-float.npz
@@ -124,7 +131,7 @@ jobs:
           if [ -s training/data/snn3-replay.jsonl ]; then
             args+=(--replay-dataset training/data/snn3-replay.jsonl)
           fi
-          python shadowbot4/train_nnue3.py "${args[@]}"
+          python shadowbot4/train_nnue3.py "${args[@]}" --max-minutes "$TRAINING_MINUTES"
           python shadowbot4/export_nnue3.py \
             --input training/artifacts/shadowbot4-sbnnue3-float.npz \
             --output training/artifacts/shadowbot4-sbnnue3-candidate.nnue
