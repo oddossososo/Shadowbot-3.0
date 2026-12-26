@@ -6,12 +6,12 @@ on:
       selfplay_games:
         description: Number of Shadowbot self-play games
         required: false
-        default: "200"
+        default: "250"
         type: string
       selfplay_depth:
         description: Shadowbot search depth for each move
         required: false
-        default: "9"
+        default: "6"
         type: string
       epochs:
         description: PyTorch training epochs
@@ -55,9 +55,11 @@ jobs:
           cmake --build /tmp/cutechess-build --target cli --parallel 2
           sudo install -m 0755 /tmp/cutechess-build/cutechess-cli /usr/local/bin/cutechess-cli
           cutechess-cli --version
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m venv .venv
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 
       - name: Build Shadowbot 4.0 Release and run native tests
         run: |
@@ -68,12 +70,12 @@ jobs:
 
       - name: Generate Polyglot-seeded Shadowbot self-play
         env:
-          SELFPLAY_GAMES: ${{ inputs.selfplay_games || '200' }}
-          SELFPLAY_DEPTH: ${{ inputs.selfplay_depth || '9' }}
+          SELFPLAY_GAMES: ${{ inputs.selfplay_games || '250' }}
+          SELFPLAY_DEPTH: ${{ inputs.selfplay_depth || '6' }}
           SELFPLAY_WORKERS: ${{ inputs.selfplay_workers || '4' }}
         run: |
           set -euo pipefail
-          [[ "$SELFPLAY_GAMES" =~ ^[0-9]+$ ]] && (( SELFPLAY_GAMES >= 2 && SELFPLAY_GAMES <= 200 ))
+          [[ "$SELFPLAY_GAMES" =~ ^[0-9]+$ ]] && (( SELFPLAY_GAMES >= 2 && SELFPLAY_GAMES <= 250 ))
           [[ "$SELFPLAY_DEPTH" =~ ^[0-9]+$ ]] && (( SELFPLAY_DEPTH >= 1 && SELFPLAY_DEPTH <= 16 ))
           [[ "$SELFPLAY_WORKERS" =~ ^[0-9]+$ ]] && (( SELFPLAY_WORKERS >= 1 && SELFPLAY_WORKERS <= 16 ))
           (( SELFPLAY_GAMES >= SELFPLAY_WORKERS * 2 ))
