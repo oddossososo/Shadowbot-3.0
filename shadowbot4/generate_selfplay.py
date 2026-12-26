@@ -11,6 +11,7 @@ import json
 import random
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import chess
@@ -60,9 +61,10 @@ def apply_opening(board: chess.Board, reader, rng: random.Random,
         board.push(move)
 
 
-def generate(engine_path: str, output: Path, games: int, depth: int,
-             max_plies: int, seed: int, book_zip: str,
-             opening_min_plies: int, opening_max_plies: int) -> None:
+def _generate_single(engine_path: str, output: Path, games: int, depth: int,
+                     max_plies: int, seed: int, book_zip: str,
+                     opening_min_plies: int, opening_max_plies: int,
+                     mistake_multiplier: int, mistake_threshold_cp: int) -> None:
     rng = random.Random(seed)
     output.parent.mkdir(parents=True, exist_ok=True)
     failed = 0
@@ -86,7 +88,7 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
                         board = chess.Board()
                         apply_opening(board, reader, rng,
                                       opening_min_plies, opening_max_plies)
-                        game_id = f"shadowbot4-selfplay-{game_no:06d}"
+                        game_id = f"shadowbot4-selfplay-{seed:010d}-{game_no:06d}"
                         # A fresh identity causes python-chess to send ucinewgame
                         # before each new game, preventing stale search state.
                         game_token = object()
@@ -120,21 +122,25 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
                         result_white = (0 if outcome.winner is None else
                                         1 if outcome.winner == chess.WHITE else -1)
                         split = "validation" if (completed + 1) % 5 == 0 else "train"
-                        for row in positions:
+                        for index, row in enumerate(positions):
                             target_cp = max(-12000, min(
                                 12000, 0.70 * row["cp"] + 0.30 * result_white * 1000.0
                             ))
+                            mover = chess.Board(row["fen"]).turn
+                            next_cp = positions[index + 1]["cp"] if index + 1 < len(positions) else row["cp"]
+                            mover_sign = 1 if mover == chess.WHITE else -1
+                            mistake_loss = mover_sign * (row["cp"] - next_cp)
                             payload = {
-                                "source": SOURCE,
-                                "game_id": game_id,
-                                "fen": row["fen"],
-                                "cp": row["cp"],
-                                "target_cp": target_cp,
-                                "result": result_white,
-                                "split": split,
-                                "mined": False,
+                                "source": SOURCE, "game_id": game_id,
+                                "fen": row["fen"], "cp": row["cp"],
+                                "target_cp": target_cp, "result": result_white,
+                                "split": split, "mined": False,
                             }
                             stream.write(json.dumps(payload, separators=(",", ":")) + "\n")
+                            if mistake_loss >= mistake_threshold_cp:
+                                mined = dict(payload, mined=True, mistake_loss_cp=int(mistake_loss))
+                                for _ in range(mistake_multiplier - 1):
+                                    stream.write(json.dumps(mined, separators=(",", ":")) + "\n")
                         stream.flush()
                         completed += 1
                         print(f"game {game_no}: result={result_white}, "
@@ -151,6 +157,48 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
           f"{failed} failed; dataset={output}", flush=True)
 
 
+
+def generate(engine_path: str, output: Path, games: int, depth: int,
+             max_plies: int, seed: int, book_zip: str,
+             opening_min_plies: int, opening_max_plies: int,
+             workers: int = 1, mistake_multiplier: int = 3,
+             mistake_threshold_cp: int = 180) -> None:
+    if workers == 1:
+        return _generate_single(engine_path, output, games, depth, max_plies,
+                                seed, book_zip, opening_min_plies,
+                                opening_max_plies, mistake_multiplier,
+                                mistake_threshold_cp)
+    if games < workers * 2:
+        raise ValueError("parallel generation requires at least two games per worker")
+    counts = [games // workers + (1 if i < games % workers else 0)
+              for i in range(workers)]
+    parts = [output.with_name(f"{output.stem}.worker-{i}{output.suffix}")
+             for i in range(workers)]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(
+                _generate_single, engine_path, parts[i], counts[i], depth,
+                max_plies, seed + i * 1000003, book_zip, opening_min_plies,
+                opening_max_plies, mistake_multiplier, mistake_threshold_cp
+            ) for i in range(workers)]
+            for future in futures:
+                future.result()
+        temp_output = output.with_suffix(output.suffix + ".tmp")
+        with temp_output.open("w", encoding="utf-8") as merged:
+            for part in parts:
+                with part.open(encoding="utf-8") as source:
+                    for line in source:
+                        if json.loads(line).get("source") != SOURCE:
+                            raise RuntimeError("refusing non-Shadowbot provenance row")
+                        merged.write(line)
+        temp_output.replace(output)
+    finally:
+        for part in parts:
+            part.unlink(missing_ok=True)
+    print(f"Parallel pure Shadowbot self-play complete: {games} games, {workers} workers", flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", required=True)
@@ -162,6 +210,9 @@ def main() -> None:
     parser.add_argument("--book-zip", default="DCbook_large.zip")
     parser.add_argument("--opening-min-plies", type=int, default=4)
     parser.add_argument("--opening-max-plies", type=int, default=12)
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--mistake-multiplier", type=int, default=3)
+    parser.add_argument("--mistake-threshold-cp", type=int, default=180)
     args = parser.parse_args()
     if not 2 <= args.games <= 200:
         parser.error("--games must be between 2 and 200")
@@ -169,9 +220,14 @@ def main() -> None:
         parser.error("depth must be 1..20 and max-plies 10..400")
     if not 0 <= args.opening_min_plies <= args.opening_max_plies <= 40:
         parser.error("opening plies must satisfy 0 <= min <= max <= 40")
+    if not 1 <= args.workers <= 16 or args.games < args.workers * 2:
+        parser.error("--workers must be 1..16 with at least two games per worker")
+    if not 1 <= args.mistake_multiplier <= 5 or not 50 <= args.mistake_threshold_cp <= 2000:
+        parser.error("mistake mining multiplier must be 1..5 and threshold 50..2000 cp")
     generate(args.engine, Path(args.output), args.games, args.depth,
              args.max_plies, args.seed, args.book_zip,
-             args.opening_min_plies, args.opening_max_plies)
+             args.opening_min_plies, args.opening_max_plies,
+             args.workers, args.mistake_multiplier, args.mistake_threshold_cp)
 
 
 if __name__ == "__main__":

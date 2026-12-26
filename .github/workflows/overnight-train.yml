@@ -6,17 +6,22 @@ on:
       selfplay_games:
         description: Number of Shadowbot self-play games
         required: false
-        default: "32"
+        default: "200"
         type: string
       selfplay_depth:
         description: Shadowbot search depth for each move
         required: false
-        default: "8"
+        default: "9"
         type: string
       epochs:
         description: PyTorch training epochs
         required: false
-        default: "10"
+        default: "20"
+        type: string
+      selfplay_workers:
+        description: Independent Shadowbot self-play workers
+        required: false
+        default: "4"
         type: string
 permissions:
   contents: write
@@ -63,23 +68,27 @@ jobs:
 
       - name: Generate Polyglot-seeded Shadowbot self-play
         env:
-          SELFPLAY_GAMES: ${{ inputs.selfplay_games || '32' }}
-          SELFPLAY_DEPTH: ${{ inputs.selfplay_depth || '8' }}
+          SELFPLAY_GAMES: ${{ inputs.selfplay_games || '200' }}
+          SELFPLAY_DEPTH: ${{ inputs.selfplay_depth || '9' }}
+          SELFPLAY_WORKERS: ${{ inputs.selfplay_workers || '4' }}
         run: |
           set -euo pipefail
           [[ "$SELFPLAY_GAMES" =~ ^[0-9]+$ ]] && (( SELFPLAY_GAMES >= 2 && SELFPLAY_GAMES <= 200 ))
           [[ "$SELFPLAY_DEPTH" =~ ^[0-9]+$ ]] && (( SELFPLAY_DEPTH >= 1 && SELFPLAY_DEPTH <= 16 ))
+          [[ "$SELFPLAY_WORKERS" =~ ^[0-9]+$ ]] && (( SELFPLAY_WORKERS >= 1 && SELFPLAY_WORKERS <= 16 ))
+          (( SELFPLAY_GAMES >= SELFPLAY_WORKERS * 2 ))
           python -m py_compile shadowbot4/generate_selfplay.py shadowbot4/train_nnue3.py shadowbot4/export_nnue3.py
           python shadowbot4/generate_selfplay.py \
             --engine build-sb4/shadowbot4 \
             --book-zip DCbook_large.zip \
             --output training/data/shadowbot4-selfplay.jsonl \
-            --games "$SELFPLAY_GAMES" --depth "$SELFPLAY_DEPTH"
+            --games "$SELFPLAY_GAMES" --depth "$SELFPLAY_DEPTH" \
+            --workers "$SELFPLAY_WORKERS" --mistake-multiplier 3 --mistake-threshold-cp 180
           test -s training/data/shadowbot4-selfplay.jsonl
 
       - name: Train SNN3 with resume and 70/30 new/replay batches
         env:
-          EPOCHS: ${{ inputs.epochs || '10' }}
+          EPOCHS: ${{ inputs.epochs || '20' }}
         run: |
           set -euo pipefail
           mkdir -p training/artifacts training/data
