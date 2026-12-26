@@ -189,7 +189,8 @@ def _to_device(data, device):
 
 
 def train(train_data, valid_data, epochs, batch_size, seed, resume_checkpoint=None,
-          replay_data=None, threads=0, device_name="auto", checkpoint_output=None):
+          replay_data=None, threads=0, device_name="auto", checkpoint_output=None,
+          patience=5, min_delta=0.001, metrics_path=None):
     if torch is None:
         raise RuntimeError("PyTorch is required for SNN3 training; install torch")
     torch.manual_seed(seed)
@@ -244,6 +245,11 @@ def train(train_data, valid_data, epochs, batch_size, seed, resume_checkpoint=No
     best_state = None
     best_loss = float("inf")
     best_optimizer = None
+    stale_epochs = 0
+    history_path = Path(metrics_path) if metrics_path else None
+    if history_path:
+        history_path.parent.mkdir(parents=True, exist_ok=True)
+        history_path.write_text("", encoding="utf-8")
     n = len(ids)
     for epoch in range(epochs):
         model.train()
@@ -286,11 +292,35 @@ def train(train_data, valid_data, epochs, batch_size, seed, resume_checkpoint=No
         with torch.no_grad():
             val_pred = model(vi, vturns, vbuckets)
             val_loss = float((((val_pred - vy).square() * vs).mean()).cpu())
-        print(f"epoch {epoch + 1}/{epochs} lr={lr:.6g} train_loss={np.mean(losses):.3f} validation_mse={val_loss:.3f}", flush=True)
-        if val_loss < best_loss:
+            val_mae = float((val_pred - vy).abs().mean().cpu())
+        train_loss = float(np.mean(losses))
+        improved = val_loss < best_loss - min_delta
+        if improved:
             best_loss = val_loss
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
             best_optimizer = optimizer.state_dict()
+            stale_epochs = 0
+        else:
+            stale_epochs += 1
+        record = {"epoch": epoch + 1, "max_epochs": epochs, "train_loss": train_loss,
+                  "validation_mse": val_loss, "validation_mae": val_mae,
+                  "best_validation_mse": best_loss, "improved": improved,
+                  "stale_epochs": stale_epochs}
+        print(json.dumps(record, separators=(",", ":")), flush=True)
+        if history_path:
+            with history_path.open("a", encoding="utf-8") as metrics:
+                metrics.write(json.dumps(record, separators=(",", ":")) + "\\n")
+                metrics.flush()
+                os.fsync(metrics.fileno())
+        if checkpoint_output:
+            checkpoint_path = Path(checkpoint_output)
+            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+            torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
+                        "best_validation_mse": best_loss, "epoch": epoch + 1},
+                       checkpoint_path)
+        if stale_epochs >= patience:
+            print(f"early stopping after {epoch + 1} epochs; patience={patience}", flush=True)
+            break
     if best_state is None:
         raise RuntimeError("No SNN3 checkpoint was produced")
     model.load_state_dict(best_state)
@@ -316,12 +346,15 @@ def main():
     ap.add_argument("--epochs",type=int,default=20); ap.add_argument("--batch-size",type=int,default=32)
     ap.add_argument("--seed",type=int,default=7); ap.add_argument("--threads",type=int,default=0)
     ap.add_argument("--device",default="auto",choices=("auto","cpu","cuda","mps"))
+    ap.add_argument("--patience",type=int,default=5)
+    ap.add_argument("--min-delta",type=float,default=0.001)
+    ap.add_argument("--metrics",default="training/artifacts/sbnnue3-metrics.jsonl")
     a=ap.parse_args()
-    if a.epochs<1 or a.batch_size<2: ap.error("invalid training options")
+    if a.epochs<1 or a.batch_size<2 or a.patience<1 or a.min_delta<0: ap.error("invalid training options")
     tr,va=load_dataset(a.dataset)
     replay=load_dataset(a.replay_dataset)[0] if a.replay_dataset else None
     print(f"Loaded SNN3 rows: train={len(tr[0])}, validation={len(va[0])}, replay={len(replay[0]) if replay else 0}",flush=True)
-    fb,fw,ow,bias=train(tr,va,a.epochs,a.batch_size,a.seed,a.resume_checkpoint,replay,a.threads,a.device,a.checkpoint_output)
+    fb,fw,ow,bias=train(tr,va,a.epochs,a.batch_size,a.seed,a.resume_checkpoint,replay,a.threads,a.device,a.checkpoint_output,a.patience,a.min_delta,a.metrics)
     out=Path(a.output); out.parent.mkdir(parents=True,exist_ok=True)
     np.savez(out,feature_bias=fb,feature_weights=fw,output_weights=ow,output_bias=np.asarray(bias,np.float32))
     print(f"Saved exporter-compatible float checkpoint: {out}",flush=True)
