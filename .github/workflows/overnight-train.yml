@@ -2,9 +2,6 @@ name: Shadowbot 4.0 SNN3 self-play training
 
 on:
   workflow_dispatch:
-  workflow_run:
-    workflows: ["SBNNUE3 PyTorch-to-C++ smoke test"]
-    types: [completed]
     inputs:
       selfplay_games:
         description: Number of Shadowbot self-play games
@@ -16,33 +13,33 @@ on:
         required: false
         default: "6"
         type: string
-      epochs:
-        description: PyTorch training epochs
-        required: false
-        default: "20"
-        type: string
       selfplay_workers:
         description: Independent Shadowbot self-play workers
         required: false
         default: "4"
         type: string
+      epochs:
+        description: PyTorch training epochs
+        required: false
+        default: "20"
+        type: string
+
 permissions:
   contents: write
 
-
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: shadowbot4-snn3-training-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   train:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == '8d95274d165791331f1e89147badfd3b0cc64bf7')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.ref_name }}
+          ref: main
           fetch-depth: 0
 
       - uses: actions/setup-python@v6
@@ -50,8 +47,9 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install build, chess and PyTorch dependencies
+      - name: Install build, chess and CPU PyTorch dependencies
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build g++ git qt6-base-dev qt6-svg-dev
           git clone --depth 1 https://github.com/cutechess/cutechess.git /tmp/cutechess
@@ -64,22 +62,23 @@ jobs:
           .venv/bin/python -m pip install --upgrade pip
           .venv/bin/python -m pip install -r requirements.txt
           .venv/bin/python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          .venv/bin/python -c "import chess, numpy, torch; print('python-chess', chess.__version__, 'numpy', numpy.__version__, 'torch', torch.__version__)"
 
-      - name: Build Shadowbot 4.0 Release and run native tests
+      - name: Build Shadowbot 4.0 Release (-O3) and run native tests
         run: |
           set -euo pipefail
           cmake -S shadowbot4 -B build-sb4 -DCMAKE_BUILD_TYPE=Release
           cmake --build build-sb4 --parallel 2
           ctest --test-dir build-sb4 --output-on-failure
 
-      - name: Generate Polyglot-seeded Shadowbot self-play
+      - name: Generate Polyglot-seeded pure Shadowbot self-play
         env:
           SELFPLAY_GAMES: ${{ inputs.selfplay_games || '250' }}
           SELFPLAY_DEPTH: ${{ inputs.selfplay_depth || '6' }}
           SELFPLAY_WORKERS: ${{ inputs.selfplay_workers || '4' }}
         run: |
           set -euo pipefail
-          [[ "$SELFPLAY_GAMES" =~ ^[0-9]+$ ]] && (( SELFPLAY_GAMES >= 2 && SELFPLAY_GAMES <= 250 ))
+          [[ "$SELFPLAY_GAMES" =~ ^[0-9]+$ ]] && (( SELFPLAY_GAMES >= 8 && SELFPLAY_GAMES <= 250 ))
           [[ "$SELFPLAY_DEPTH" =~ ^[0-9]+$ ]] && (( SELFPLAY_DEPTH >= 1 && SELFPLAY_DEPTH <= 16 ))
           [[ "$SELFPLAY_WORKERS" =~ ^[0-9]+$ ]] && (( SELFPLAY_WORKERS >= 1 && SELFPLAY_WORKERS <= 16 ))
           (( SELFPLAY_GAMES >= SELFPLAY_WORKERS * 2 ))
@@ -91,17 +90,28 @@ jobs:
             --games "$SELFPLAY_GAMES" --depth "$SELFPLAY_DEPTH" \
             --workers "$SELFPLAY_WORKERS" --mistake-multiplier 3 --mistake-threshold-cp 180
           test -s training/data/shadowbot4-selfplay.jsonl
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows = [json.loads(line) for line in Path("training/data/shadowbot4-selfplay.jsonl").read_text().splitlines() if line.strip()]
+          assert rows, "empty self-play dataset"
+          assert all(row.get("source") == "shadowbot4-selfplay" for row in rows), "non-self-play provenance"
+          assert all(row.get("game_id") for row in rows), "missing game_id"
+          assert not any(any(k in row for k in ("teacher", "teacher_cp", "stockfish_cp", "external_cp", "consensus_cp")) for row in rows), "external labels found"
+          print(f"Validated {len(rows)} pure self-play position rows across {len({r['game_id'] for r in rows})} games.")
+          PY
 
       - name: Train SNN3 with resume and 70/30 new/replay batches
         env:
           EPOCHS: ${{ inputs.epochs || '20' }}
         run: |
           set -euo pipefail
+          [[ "$EPOCHS" =~ ^[0-9]+$ ]] && (( EPOCHS >= 1 && EPOCHS <= 100 ))
           mkdir -p training/artifacts training/data
           args=(--dataset training/data/shadowbot4-selfplay.jsonl
                 --output training/artifacts/shadowbot4-sbnnue3-float.npz
                 --checkpoint-output training/artifacts/shadowbot4-sbnnue3.pt
-                --epochs "$EPOCHS" --batch-size 32 --device auto)
+                --epochs "$EPOCHS" --batch-size 32 --device cpu)
           if [ -s training/artifacts/shadowbot4-sbnnue3.pt ]; then
             args+=(--resume-checkpoint training/artifacts/shadowbot4-sbnnue3.pt)
           fi
@@ -113,15 +123,17 @@ jobs:
             --input training/artifacts/shadowbot4-sbnnue3-float.npz \
             --output training/artifacts/shadowbot4-sbnnue3-candidate.nnue
 
-      - name: Verify exporter-to-C++ SNN3 load round-trip
+      - name: Verify exported network loads in C++ and passes bench
         run: |
           set -euo pipefail
-          test -s training/artifacts/shadowbot4-sbnnue3-candidate.nnue
-          build-sb4/shadowbot4_nnue3_test training/artifacts/shadowbot4-sbnnue3-candidate.nnue
-          printf 'uci\nsetoption name EvalFile value training/artifacts/shadowbot4-sbnnue3-candidate.nnue\nisready\nposition startpos\ngo depth 4\nquit\n' \
-            | build-sb4/shadowbot4 | tee training/artifacts/snn3-uci-load.txt
-          grep -q 'loaded SBNNUE3' training/artifacts/snn3-uci-load.txt
-          grep -Eq '^bestmove [a-h][1-8][a-h][1-8][qrbn]?$' training/artifacts/snn3-uci-load.txt
+          candidate=training/artifacts/shadowbot4-sbnnue3-candidate.nnue
+          test -s "$candidate"
+          test "$(stat -c%s "$candidate")" -gt 100000
+          build-sb4/shadowbot4_nnue3_test "$candidate"
+          output="$( { printf 'uci\nsetoption name EvalFile value %s\nisready\nposition startpos\nbench 6\n' "$candidate"; sleep 2; printf 'quit\n'; } | build-sb4/shadowbot4 )"
+          echo "$output"
+          grep -q 'loaded SBNNUE3' <<< "$output"
+          grep -Eq 'bench depth [1-6]( seldepth [0-9]+)? nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
 
       - name: Run paired Cute Chess candidate-versus-champion match
         run: |
@@ -211,9 +223,9 @@ jobs:
           fi
           git commit -m "Promote validated Shadowbot 4.0 SNN3 self-play network"
           for attempt in 1 2 3 4 5; do
-            git fetch origin "${GITHUB_REF_NAME}"
-            git rebase "origin/${GITHUB_REF_NAME}"
-            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+            git fetch origin main
+            git rebase origin/main
+            if git push origin HEAD:main; then
               exit 0
             fi
             sleep $((attempt * 3))
