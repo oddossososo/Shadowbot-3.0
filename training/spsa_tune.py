@@ -67,8 +67,7 @@ def load_openings(path: Path, limit: int) -> list[chess.Board]:
     return boards
 
 
-def score_game(candidate: str, baseline: str, candidate_options: dict[str, int],
-               baseline_options: dict[str, int], start: chess.Board,
+def score_game(candidate: str, baseline: str, candidate_options: dict[str, int], start: chess.Board,
                limit: chess.engine.Limit, candidate_color: chess.Color,
                hash_mb: int) -> float:
     engines: list[chess.engine.SimpleEngine] = []
@@ -87,14 +86,14 @@ def score_game(candidate: str, baseline: str, candidate_options: dict[str, int],
             if "ownbook" in options:
                 config[options["ownbook"]] = False
             engine.configure(config)
-        c_options = {next((k for k in candidate_engine.options if k.lower() == n.lower()), n): v
-                     for n, v in candidate_options.items()}
-        b_options = {next((k for k in baseline_engine.options if k.lower() == n.lower()), n): v
-                     for n, v in baseline_options.items()}
+        c_options = {}
+        for name, value in candidate_options.items():
+            actual = next((key for key in candidate_engine.options if key.lower() == name.lower()), None)
+            if actual is None:
+                raise ValueError(f"candidate engine does not expose tunable UCI option: {name}")
+            c_options[actual] = value
         if c_options:
             candidate_engine.configure(c_options)
-        if b_options:
-            baseline_engine.configure(b_options)
 
         board = start.copy()
         for _ in range(240):
@@ -145,7 +144,6 @@ def main() -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     limit = chess.engine.Limit(depth=args.depth)
     theta = [p.value for p in params]
-    baseline_options = {p.name: p.clamp(p.value) for p in params}
     total_games = 0
 
     with args.output.open("a", encoding="utf-8") as out:
@@ -161,11 +159,9 @@ def main() -> int:
             for board in positions:
                 for candidate_color in (chess.WHITE, chess.BLACK):
                     plus_score += score_game(args.candidate, args.baseline,
-                        dict(zip((p.name for p in params), plus)), baseline_options,
-                        board, limit, candidate_color, args.hash_mb)
+                        dict(zip((p.name for p in params), plus)), board, limit, candidate_color, args.hash_mb)
                     minus_score += score_game(args.candidate, args.baseline,
-                        dict(zip((p.name for p in params), minus)), baseline_options,
-                        board, limit, candidate_color, args.hash_mb)
+                        dict(zip((p.name for p in params), minus)), board, limit, candidate_color, args.hash_mb)
                     games += 2
             total_games += games
             # Scores are normalized to [0,1] per game; paired color reversal

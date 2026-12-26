@@ -36,6 +36,7 @@ bool uci_out_of_book = false;
 int uci_elo = 3000;
 bool hybrid_eval_enabled = false;
 int hybrid_hce_weight = 25;
+sb4::SearchTuning search_tuning{};
 
 void apply_strength(sb4::Limits& l) {
     if (!uci_limit_strength)
@@ -355,6 +356,14 @@ int main() {
                 << "id author oddossososo\n"
                 << "option name HybridEval type check default false\n"
                 << "option name HybridHCEWeight type spin default 25 min 0 max 50\n"
+                << "option name LMRBase type spin default 1 min 0 max 3\n"
+                << "option name LMRMoveDivisor type spin default 3 min 1 max 8\n"
+                << "option name NullMoveBase type spin default 2 min 1 max 4\n"
+                << "option name NullMoveDepthDivisor type spin default 4 min 2 max 8\n"
+                << "option name NullMoveEvalDivisor type spin default 250 min 100 max 600\n"
+                << "option name FutilityBase type spin default 180 min 80 max 400\n"
+                << "option name FutilityPerDepth type spin default 110 min 40 max 200\n"
+                << "option name PassedPawnScale type spin default 100 min 0 max 200\n"
                 << "option name Hash type spin default 64 min 1 max 2048\n"
                 << "option name Threads type spin default 1 min 1 max 1\n"
                 << "option name Move Overhead type spin default 50 min 0 max 5000\n"
@@ -476,6 +485,25 @@ int main() {
                         hybrid_hce_weight = std::clamp(std::stoi(value), 0, 50);
                         engine.set_hybrid_eval(hybrid_eval_enabled, hybrid_hce_weight);
                         std::cout << "info string HybridHCEWeight set to " << hybrid_hce_weight << "%" << std::endl;
+                    }
+
+                    else if (name == "LMRBase" || name == "LMRMoveDivisor" ||
+                             name == "NullMoveBase" || name == "NullMoveDepthDivisor" ||
+                             name == "NullMoveEvalDivisor" || name == "FutilityBase" ||
+                             name == "FutilityPerDepth" || name == "PassedPawnScale") {
+                        engine.stop();
+                        join_worker();
+                        const int v = std::stoi(value);
+                        if (name == "LMRBase") search_tuning.lmr_base = std::clamp(v, 0, 3);
+                        else if (name == "LMRMoveDivisor") search_tuning.lmr_move_divisor = std::clamp(v, 1, 8);
+                        else if (name == "NullMoveBase") search_tuning.null_move_base = std::clamp(v, 1, 4);
+                        else if (name == "NullMoveDepthDivisor") search_tuning.null_move_depth_divisor = std::clamp(v, 2, 8);
+                        else if (name == "NullMoveEvalDivisor") search_tuning.null_move_eval_divisor = std::clamp(v, 100, 600);
+                        else if (name == "FutilityBase") search_tuning.futility_base = std::clamp(v, 80, 400);
+                        else if (name == "FutilityPerDepth") search_tuning.futility_per_depth = std::clamp(v, 40, 200);
+                        else if (name == "PassedPawnScale") search_tuning.passed_pawn_scale = std::clamp(v, 0, 200);
+                        engine.set_search_tuning(search_tuning);
+                        std::cout << "info string " << name << " set to " << v << std::endl;
                     }
 
                     else if (name == "EvalFile") {

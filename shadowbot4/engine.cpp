@@ -71,7 +71,7 @@ int passed_pawn_race_bonus(const sb::Position& p,sb::Color side){
         }
         if(!clear)continue;
         const int steps=side==sb::WHITE?7-rank:rank;
-        int value=15+(6-std::min(6,steps))*12;
+        int value=(15+(6-std::min(6,steps))*12);
         const int enemy_king=p.king_square(~side);
         if(enemy_king>=0){
             const int king_distance=std::max(std::abs(sb::file_of(enemy_king)-file),
@@ -128,6 +128,7 @@ void Engine::new_game(){
     for(auto& s:history_)for(auto& f:s)f.fill(0);
     for(auto& row:countermove_)row.fill(sb::Move::NO_MOVE);
     for(auto& row:continuation_)row.fill(0);
+    for(auto& side:correction_history_)for(auto& row:side)row.fill(0);
     stop_.store(false);nodes_=0;
 }
 void Engine::set_hybrid_eval(bool enabled,int hce_weight_percent){
@@ -216,7 +217,7 @@ int Engine::evaluate(const sb::Position& p,const nnue3::Accumulator& acc)const{
     mg-=back_rank_trap_penalty(p,sb::WHITE);mg+=back_rank_trap_penalty(p,sb::BLACK);
     phase=std::min(24,phase);
     const int raw=(mg*phase+eg*(24-phase))/24+
-        passed_pawn_race_bonus(p,sb::WHITE)-passed_pawn_race_bonus(p,sb::BLACK);
+        (passed_pawn_race_bonus(p,sb::WHITE)-passed_pawn_race_bonus(p,sb::BLACK))*std::clamp(tuning_.passed_pawn_scale,0,200)/100;
     const int hce=p.side==sb::WHITE?raw:-raw;
     int score=hce;
     if(net_.loaded){
@@ -330,7 +331,10 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     int tt_depth=-1,tt_score=0;
     if(entry.key==p.key){ttmove=entry.move;tt_depth=entry.depth;tt_score=score_from_tt(entry.score,ply);if(excluded.from<0&&entry.depth>=depth&&!pv){const int v=tt_score;if(entry.flag==0)return v;if(entry.flag==1&&v<=alpha)return v;if(entry.flag==2&&v>=beta)return v;}}
     if(depth>=4&&ttmove.from<0&&!check)--depth;
-    const int static_eval=evaluate(p,acc);
+    const int raw_static_eval=evaluate(p,acc);
+    const int correction=(previous.from>=0&&previous.to>=0)
+        ? correction_history_[p.side][previous.from][previous.to]/64 : 0;
+    const int static_eval=raw_static_eval+std::clamp(correction,-160,160);
 
     // Conservative razoring: at shallow non-PV nodes, let quiescence
     // establish whether the position is already too far below alpha.
@@ -353,7 +357,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     if(!pv&&!check&&depth<=6&&static_eval-105*depth>=beta)return static_eval-105*depth;
     if(depth>=3&&!check&&ply>0&&beta<MATE-MAX_PLY&&has_non_pawn_material(p,p.side)){
         sb::StateInfo ns;p.make_null(ns);
-        const int reduction=2+depth/4+std::min(2,std::max(0,(static_eval-beta)/250));
+        const int reduction=tuning_.null_move_base+depth/std::max(1,tuning_.null_move_depth_divisor)+std::min(2,std::max(0,(static_eval-beta)/std::max(50,tuning_.null_move_eval_divisor)));
         path_capture_[ply+1]=false;
         consecutive_check_extensions_[ply+1]=0;
         const int v=-search_node(p,acc,depth-1-reduction,-beta,-beta+1,ply+1,false,sb::Move::NO_MOVE);
@@ -392,7 +396,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         const bool counter_move=previous.from>=0&&previous.to>=0&&
             m==countermove_[previous.from][previous.to];
         if(!pv&&!check&&quiet&&!gives_check&&m!=ttmove&&!killer_move&&!counter_move){
-            const int futility_margin=180+110*(depth-1);
+            const int futility_margin=tuning_.futility_base+tuning_.futility_per_depth*(depth-1);
             if(depth>=2&&depth<=3&&searched>0&&
                static_eval+futility_margin<=alpha&&move_history<3000){
                 p.unmake_move(st);
@@ -427,7 +431,7 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
         const int d=depth-1+extension;int score;
         if(searched==0)score=-search_node(p,child_acc,d,-beta,-alpha,ply+1,pv,m);
         else{
-            int reduction=(depth>=3&&searched>=3&&quiet&&!check)?std::min(3,1+int(std::log2(depth)*std::log2(searched+1)/2.0)):0;
+            int reduction=(depth>=3&&searched>=3&&quiet&&!check)?std::min(3,tuning_.lmr_base+int(std::log2(depth)*std::log2(searched+1)/std::max(1,tuning_.lmr_move_divisor))):0;
             if(pv&&reduction>0)--reduction;
             if(gives_check)reduction=0;
             if(move_history>2048&&reduction>0)--reduction;
@@ -451,6 +455,11 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
                 if(previous.from>=0&&previous.to>=0){
                     countermove_[previous.from][previous.to]=m;
                     update_history_score(continuation_[previous.to][m.to],depth*depth*2);
+                    // Learn a small, bounded correction for evaluations following this move.
+                    const int residual=std::clamp((best-raw_static_eval)*depth*2,-512,512);
+                    int& correction_value=correction_history_[mover][previous.from][previous.to];
+                    correction_value+=residual-(correction_value*std::abs(residual))/32768;
+                    correction_value=std::clamp(correction_value,-8192,8192);
                 }
             }
             break;
