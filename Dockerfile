@@ -1,6 +1,8 @@
 FROM python:3.12-slim
 
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONUNBUFFERED=1 \
+    SHADOWBOT_ALLOW_RATED=false \
+    SHADOWBOT_SELFPLAY=0
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
