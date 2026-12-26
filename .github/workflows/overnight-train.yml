@@ -36,7 +36,7 @@ concurrency:
 
 jobs:
   train:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == '8d95274d165791331f1e89147badfd3b0cc64bf7')
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
