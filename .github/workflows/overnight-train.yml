@@ -103,6 +103,30 @@ jobs:
           print(f"Validated {len(rows)} pure self-play position rows across {len({r['game_id'] for r in rows})} games.")
           PY
 
+      - name: Train SNN3 with resume, early stopping and 70/30 replay batches
+        env:
+          EPOCHS: ${{ inputs.epochs || '20' }}
+        run: |
+          set -euo pipefail
+          [[ "$EPOCHS" =~ ^[0-9]+$ ]] && (( EPOCHS >= 1 && EPOCHS <= 100 ))
+          mkdir -p training/artifacts training/data
+          args=(--dataset training/data/shadowbot4-selfplay.jsonl
+                --output training/artifacts/shadowbot4-sbnnue3-float.npz
+                --checkpoint-output training/artifacts/shadowbot4-sbnnue3.pt
+                --epochs "$EPOCHS" --batch-size 32 --device cpu \\
+                --patience 5 --min-delta 0.001 \\
+                --metrics training/artifacts/sbnnue3-metrics.jsonl)
+          if [ -s training/artifacts/shadowbot4-sbnnue3.pt ]; then
+            args+=(--resume-checkpoint training/artifacts/shadowbot4-sbnnue3.pt)
+          fi
+          if [ -s training/data/snn3-replay.jsonl ]; then
+            args+=(--replay-dataset training/data/snn3-replay.jsonl)
+          fi
+          python shadowbot4/train_nnue3.py "${args[@]}"
+          python shadowbot4/export_nnue3.py \
+            --input training/artifacts/shadowbot4-sbnnue3-float.npz \
+            --output training/artifacts/shadowbot4-sbnnue3-candidate.nnue
+
       - name: Grow bounded pure-self-play replay dataset
         run: |
           set -euo pipefail
@@ -128,30 +152,6 @@ jobs:
           temp.replace(replay)
           print(f"Replay buffer now contains {len(rows)} pure self-play positions.")
           PY
-
-      - name: Train SNN3 with resume, early stopping and 70/30 replay batches
-        env:
-          EPOCHS: ${{ inputs.epochs || '20' }}
-        run: |
-          set -euo pipefail
-          [[ "$EPOCHS" =~ ^[0-9]+$ ]] && (( EPOCHS >= 1 && EPOCHS <= 100 ))
-          mkdir -p training/artifacts training/data
-          args=(--dataset training/data/shadowbot4-selfplay.jsonl
-                --output training/artifacts/shadowbot4-sbnnue3-float.npz
-                --checkpoint-output training/artifacts/shadowbot4-sbnnue3.pt
-                --epochs "$EPOCHS" --batch-size 32 --device cpu \\
-                --patience 5 --min-delta 0.001 \\
-                --metrics training/artifacts/sbnnue3-metrics.jsonl)
-          if [ -s training/artifacts/shadowbot4-sbnnue3.pt ]; then
-            args+=(--resume-checkpoint training/artifacts/shadowbot4-sbnnue3.pt)
-          fi
-          if [ -s training/data/snn3-replay.jsonl ]; then
-            args+=(--replay-dataset training/data/snn3-replay.jsonl)
-          fi
-          python shadowbot4/train_nnue3.py "${args[@]}"
-          python shadowbot4/export_nnue3.py \
-            --input training/artifacts/shadowbot4-sbnnue3-float.npz \
-            --output training/artifacts/shadowbot4-sbnnue3-candidate.nnue
 
       - name: Verify exported network loads in C++ and passes bench
         run: |
@@ -185,7 +185,7 @@ jobs:
             cutechess-cli \
               -engine cmd=build-sb4/shadowbot4 name=Candidate option.EvalFile="$candidate" \
               -engine cmd=build-sb4/shadowbot4 name=HandcraftedBaseline \
-              -each tc=10+0.1 -rounds 20 -repeat -concurrency 2 \
+              -each tc=10+0.1 -rounds 40 -repeat -concurrency 2 \
               -pgnout training/artifacts/snn3-candidate-vs-best.pgn
           fi
 
