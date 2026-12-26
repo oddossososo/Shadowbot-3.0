@@ -118,6 +118,8 @@ jobs:
                 --metrics training/artifacts/sbnnue3-metrics.jsonl)
           if [ -s training/artifacts/shadowbot4-sbnnue3.pt ]; then
             args+=(--resume-checkpoint training/artifacts/shadowbot4-sbnnue3.pt)
+          elif [ -s training/artifacts/shadowbot4-sbnnue3.nnue ]; then
+            args+=(--resume-checkpoint training/artifacts/shadowbot4-sbnnue3.nnue)
           fi
           if [ -s training/data/snn3-replay.jsonl ]; then
             args+=(--replay-dataset training/data/snn3-replay.jsonl)
