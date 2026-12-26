@@ -1,8 +1,17 @@
-# Retired trainer image. Heavy self-play and PyTorch training run only on GitHub Actions.
-# The separate Shadowbot-Live service uses the production Dockerfile at repository root.
+# Lightweight, engine-only Railway trainer placeholder.
+# Production Lichess bot runs in Shadowbot-Live from the repository-root Dockerfile.
+# No Python training stack, self-play scheduler, or PyTorch is installed here.
 FROM python:3.12-slim
-ENV PYTHONUNBUFFERED=1 \
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
     SHADOWBOT_ALLOW_RATED=false \
     SHADOWBOT_SELFPLAY=0
-WORKDIR /app
-CMD ["python", "-c", "print('Shadowbot Railway trainer is retired; use GitHub Actions for SBNNUE3 training.')"]
+WORKDIR /workspace
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential cmake g++ ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY shadowbot4/ ./shadowbot4/
+RUN cmake -S shadowbot4 -B build-sb4 -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build-sb4 --parallel 1 \
+    && test -x build-sb4/shadowbot4
+CMD ["python", "-c", "print('Railway trainer retired: SBNNUE3 self-play and PyTorch training run in GitHub Actions.')"]
