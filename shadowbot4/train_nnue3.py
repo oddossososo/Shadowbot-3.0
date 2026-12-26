@@ -309,7 +309,7 @@ def train(train_data, valid_data, epochs, batch_size, seed, resume_checkpoint=No
         print(json.dumps(record, separators=(",", ":")), flush=True)
         if history_path:
             with history_path.open("a", encoding="utf-8") as metrics:
-                metrics.write(json.dumps(record, separators=(",", ":")) + "\\n")
+                metrics.write(json.dumps(record, separators=(",", ":")) + "\n")
                 metrics.flush()
                 os.fsync(metrics.fileno())
         if checkpoint_output:
