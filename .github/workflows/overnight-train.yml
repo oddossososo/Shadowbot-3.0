@@ -78,7 +78,7 @@ jobs:
           SELFPLAY_WORKERS: ${{ inputs.selfplay_workers || '4' }}
         run: |
           set -euo pipefail
-          [[ "$SELFPLAY_GAMES" =~ ^[0-9]+$ ]] && (( SELFPLAY_GAMES >= 8 && SELFPLAY_GAMES <= 250 ))
+          [[ "$SELFPLAY_GAMES" =~ ^[0-9]+$ ]] && (( SELFPLAY_GAMES >= 8 && SELFPLAY_GAMES <= 1000 ))
           [[ "$SELFPLAY_DEPTH" =~ ^[0-9]+$ ]] && (( SELFPLAY_DEPTH >= 1 && SELFPLAY_DEPTH <= 16 ))
           [[ "$SELFPLAY_WORKERS" =~ ^[0-9]+$ ]] && (( SELFPLAY_WORKERS >= 1 && SELFPLAY_WORKERS <= 16 ))
           (( SELFPLAY_GAMES >= SELFPLAY_WORKERS * 2 ))
@@ -88,7 +88,9 @@ jobs:
             --book-zip DCbook_large.zip \
             --output training/data/shadowbot4-selfplay.jsonl \
             --games "$SELFPLAY_GAMES" --depth "$SELFPLAY_DEPTH" \
-            --workers "$SELFPLAY_WORKERS" --mistake-multiplier 3 --mistake-threshold-cp 180
+            --workers "$SELFPLAY_WORKERS" --seed "$GITHUB_RUN_NUMBER" \\
+            --move-timeout 45 --game-timeout 900 \\
+            --mistake-multiplier 3 --mistake-threshold-cp 180
           test -s training/data/shadowbot4-selfplay.jsonl
           python - <<'PY'
           import json
@@ -101,7 +103,33 @@ jobs:
           print(f"Validated {len(rows)} pure self-play position rows across {len({r['game_id'] for r in rows})} games.")
           PY
 
-      - name: Train SNN3 with resume and 70/30 new/replay batches
+      - name: Grow bounded pure-self-play replay dataset
+        run: |
+          set -euo pipefail
+          mkdir -p training/data
+          python - <<'PY'
+          import json, random
+          from pathlib import Path
+          current = Path("training/data/shadowbot4-selfplay.jsonl")
+          replay = Path("training/data/snn3-replay.jsonl")
+          rows = []
+          if replay.exists():
+              rows.extend(json.loads(line) for line in replay.read_text().splitlines() if line.strip())
+          rows.extend(json.loads(line) for line in current.read_text().splitlines() if line.strip())
+          if any(row.get("source") != "shadowbot4-selfplay" for row in rows):
+              raise SystemExit("replay rejected: non-pure self-play provenance")
+          # Bound storage while retaining a broad deterministic sample.
+          if len(rows) > 500000:
+              rows = random.Random(int(__import__("os").environ.get("GITHUB_RUN_NUMBER", "1"))).sample(rows, 500000)
+          temp = replay.with_suffix(".jsonl.tmp")
+          with temp.open("w", encoding="utf-8") as stream:
+              for row in rows:
+                  stream.write(json.dumps(row, separators=(",", ":")) + "\\n")
+          temp.replace(replay)
+          print(f"Replay buffer now contains {len(rows)} pure self-play positions.")
+          PY
+
+      - name: Train SNN3 with resume, early stopping and 70/30 replay batches
         env:
           EPOCHS: ${{ inputs.epochs || '20' }}
         run: |
@@ -111,7 +139,9 @@ jobs:
           args=(--dataset training/data/shadowbot4-selfplay.jsonl
                 --output training/artifacts/shadowbot4-sbnnue3-float.npz
                 --checkpoint-output training/artifacts/shadowbot4-sbnnue3.pt
-                --epochs "$EPOCHS" --batch-size 32 --device cpu)
+                --epochs "$EPOCHS" --batch-size 32 --device cpu \\
+                --patience 5 --min-delta 0.001 \\
+                --metrics training/artifacts/sbnnue3-metrics.jsonl)
           if [ -s training/artifacts/shadowbot4-sbnnue3.pt ]; then
             args+=(--resume-checkpoint training/artifacts/shadowbot4-sbnnue3.pt)
           fi
@@ -186,7 +216,7 @@ jobs:
                   else: losses += 1
           score = (wins + 0.5 * draws) / games if games else 0.0
           print(f"Candidate match: {wins}W {draws}D {losses}L, score={score:.1%}, games={games}")
-          if games < 20 or score < 0.45:
+          if games < 40 or score < 0.50:
               raise SystemExit("SNN3 candidate rejected: insufficient games or score below 45%")
           PY
 
@@ -198,8 +228,6 @@ jobs:
           test -s "$candidate"
           cp "$candidate" "${champion}.tmp"
           mv "${champion}.tmp" "$champion"
-          cp training/data/shadowbot4-selfplay.jsonl training/data/snn3-replay.jsonl.tmp
-          mv training/data/snn3-replay.jsonl.tmp training/data/snn3-replay.jsonl
 
       - uses: actions/upload-artifact@v4
         if: always()
