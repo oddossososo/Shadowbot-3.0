@@ -128,6 +128,7 @@ void Engine::new_game(){
     for(auto& s:history_)for(auto& f:s)f.fill(0);
     for(auto& row:countermove_)row.fill(sb::Move::NO_MOVE);
     for(auto& row:continuation_)row.fill(0);
+    for(auto& side:correction_history_)for(auto& row:side)row.fill(0);
     stop_.store(false);nodes_=0;
 }
 void Engine::set_hybrid_eval(bool enabled,int hce_weight_percent){
@@ -330,7 +331,10 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
     int tt_depth=-1,tt_score=0;
     if(entry.key==p.key){ttmove=entry.move;tt_depth=entry.depth;tt_score=score_from_tt(entry.score,ply);if(excluded.from<0&&entry.depth>=depth&&!pv){const int v=tt_score;if(entry.flag==0)return v;if(entry.flag==1&&v<=alpha)return v;if(entry.flag==2&&v>=beta)return v;}}
     if(depth>=4&&ttmove.from<0&&!check)--depth;
-    const int static_eval=evaluate(p,acc);
+    const int raw_static_eval=evaluate(p,acc);
+    const int correction=(previous.from>=0&&previous.to>=0)
+        ? correction_history_[p.side][previous.from][previous.to]/64 : 0;
+    const int static_eval=raw_static_eval+std::clamp(correction,-160,160);
 
     // Conservative razoring: at shallow non-PV nodes, let quiescence
     // establish whether the position is already too far below alpha.
@@ -451,6 +455,11 @@ int Engine::search_node(sb::Position& p,nnue3::Accumulator& acc,int depth,int al
                 if(previous.from>=0&&previous.to>=0){
                     countermove_[previous.from][previous.to]=m;
                     update_history_score(continuation_[previous.to][m.to],depth*depth*2);
+                    // Learn a small, bounded correction for evaluations following this move.
+                    const int residual=std::clamp((best-raw_static_eval)*depth*2,-512,512);
+                    int& correction_value=correction_history_[mover][previous.from][previous.to];
+                    correction_value+=residual-(correction_value*std::abs(residual))/32768;
+                    correction_value=std::clamp(correction_value,-8192,8192);
                 }
             }
             break;
