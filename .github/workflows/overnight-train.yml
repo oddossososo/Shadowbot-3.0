@@ -179,7 +179,7 @@ jobs:
             cutechess-cli \
               -engine cmd=build-sb4/shadowbot4 name=Candidate option.EvalFile="$candidate" \
               -engine cmd=build-sb4/shadowbot4 name=CurrentBest $champion_option \
-              -each tc=10+0.1 -rounds 20 -repeat -concurrency 2 \
+              -each tc=10+0.1 -rounds 40 -repeat -concurrency 2 \
               -pgnout training/artifacts/snn3-candidate-vs-best.pgn
           else
             cutechess-cli \
@@ -217,7 +217,7 @@ jobs:
           score = (wins + 0.5 * draws) / games if games else 0.0
           print(f"Candidate match: {wins}W {draws}D {losses}L, score={score:.1%}, games={games}")
           if games < 40 or score < 0.50:
-              raise SystemExit("SNN3 candidate rejected: insufficient games or score below 45%")
+              raise SystemExit("SNN3 candidate rejected: insufficient games or score below 50%")
           PY
 
       - name: Promote validated SNN3 candidate and refresh replay buffer
