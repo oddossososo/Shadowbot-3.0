@@ -1,0 +1,86 @@
+name: SBNNUE3 PyTorch-to-C++ smoke test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "shadowbot4/**"
+      - ".github/workflows/sbnnue3-smoke.yml"
+      - "Dockerfile"
+      - "Dockerfile.railway"
+      - "requirements.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sbnnue3-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  end-to-end:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Create isolated Python environment and install CPU dependencies
+        run: |
+          python -m venv .venv
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Build C++20 engine and run CTest
+        run: |
+          cmake -S shadowbot4 -B build-sb4 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-sb4 --parallel 2
+          ctest --test-dir build-sb4 --output-on-failure
+      - name: Generate 8 pure Shadowbot games at depth 6 on four workers
+        run: |
+          python -m py_compile shadowbot4/generate_selfplay.py shadowbot4/train_nnue3.py shadowbot4/export_nnue3.py
+          python shadowbot4/generate_selfplay.py \
+            --engine build-sb4/shadowbot4 \
+            --book-zip DCbook_large.zip \
+            --output training/data/sbnnue3-smoke-selfplay.jsonl \
+            --games 8 --depth 6 --workers 4 \
+            --mistake-multiplier 3 --mistake-threshold-cp 180
+          test -s training/data/sbnnue3-smoke-selfplay.jsonl
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows = [json.loads(line) for line in Path("training/data/sbnnue3-smoke-selfplay.jsonl").read_text().splitlines()]
+          assert rows and all(row.get("source") == "shadowbot4-selfplay" for row in rows)
+          assert all("teacher" not in row and "stockfish" not in row.get("source", "").lower() for row in rows)
+          print(f"Verified {len(rows)} pure Shadowbot self-play rows.")
+          PY
+      - name: Train one PyTorch QAT epoch and export SBNNUE3
+        run: |
+          mkdir -p training/smoke
+          python shadowbot4/train_nnue3.py \
+            --dataset training/data/sbnnue3-smoke-selfplay.jsonl \
+            --output training/smoke/sbnnue3-smoke-float.npz \
+            --checkpoint-output training/smoke/sbnnue3-smoke.pt \
+            --epochs 1 --batch-size 8 --device cpu
+          python shadowbot4/export_nnue3.py \
+            --input training/smoke/sbnnue3-smoke-float.npz \
+            --output training/smoke/sbnnue3-smoke.nnue
+          test -s training/smoke/sbnnue3-smoke.nnue
+      - name: Load exported network in C++, run bench and repeat CTest
+        run: |
+          build-sb4/shadowbot4_nnue3_test training/smoke/sbnnue3-smoke.nnue
+          output="$( { printf 'uci\nsetoption name EvalFile value training/smoke/sbnnue3-smoke.nnue\nisready\nposition startpos\nbench 6\n'; sleep 2; printf 'quit\n'; } | build-sb4/shadowbot4 )"
+          echo "$output"
+          grep -q 'loaded SBNNUE3' <<< "$output"
+          grep -Eq 'bench depth [1-6]( seldepth [0-9]+)? nodes [0-9]+ time [0-9]+ nps [1-9][0-9]*' <<< "$output"
+          ctest --test-dir build-sb4 --output-on-failure
+      - name: Upload smoke-test outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbnnue3-pytorch-cpp-smoke
+          path: training/smoke/
+          if-no-files-found: warn
