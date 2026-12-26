@@ -200,13 +200,25 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
             for future in futures:
                 future.result()
         temp_output = output.with_suffix(output.suffix + ".tmp")
+        seen_games = set()
+        game_order = 0
         with temp_output.open("w", encoding="utf-8") as merged:
             for part in parts:
                 with part.open(encoding="utf-8") as source:
                     for line in source:
-                        if json.loads(line).get("source") != SOURCE:
+                        row = json.loads(line)
+                        if row.get("source") != SOURCE:
                             raise RuntimeError("refusing non-Shadowbot provenance row")
-                        merged.write(line)
+                        game_id = row.get("game_id")
+                        if not isinstance(game_id, str) or not game_id:
+                            raise RuntimeError("refusing self-play row without a game_id")
+                        if game_id not in seen_games:
+                            seen_games.add(game_id)
+                            game_order += 1
+                        # Assign validation by global game order, not per worker.
+                        # This guarantees a validation split even in tiny 8-game smoke runs.
+                        row["split"] = "validation" if game_order % 5 == 0 else "train"
+                        merged.write(json.dumps(row, separators=(",", ":")) + "\\n")
         temp_output.replace(output)
     finally:
         for part in parts:
