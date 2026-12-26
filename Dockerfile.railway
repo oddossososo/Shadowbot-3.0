@@ -1,26 +1,8 @@
-# Isolated Shadowbot 4.0 self-play + SBNNUE3 CPU training image.
+# Retired trainer image. Heavy self-play and PyTorch training run only on GitHub Actions.
+# The separate Shadowbot-Live service uses the production Dockerfile at repository root.
 FROM python:3.12-slim
-
-ENV DEBIAN_FRONTEND=noninteractive \
-    PYTHONUNBUFFERED=1 \
-    OMP_NUM_THREADS=1 \
-    MKL_NUM_THREADS=1 \
-    OPENBLAS_NUM_THREADS=1
-WORKDIR /workspace
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential cmake g++ ca-certificates bash \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN python -m pip install --no-cache-dir --upgrade pip \
-    && python -m pip install --no-cache-dir numpy python-chess \
-    && python -m pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
-
-COPY shadowbot4/ ./shadowbot4/
-COPY DCbook_large.zip ./
-RUN cmake -S shadowbot4 -B build-sb4 -DCMAKE_BUILD_TYPE=Release \
-    && cmake --build build-sb4 --parallel 1 \
-    && test -x build-sb4/shadowbot4 \
-    && python -m py_compile shadowbot4/generate_selfplay.py shadowbot4/train_nnue3.py shadowbot4/export_nnue3.py
-
-ENTRYPOINT ["bash", "/workspace/shadowbot4/railway_overnight.sh"]
+ENV PYTHONUNBUFFERED=1 \
+    SHADOWBOT_ALLOW_RATED=false \
+    SHADOWBOT_SELFPLAY=0
+WORKDIR /app
+CMD ["python", "-c", "print('Shadowbot Railway trainer is retired; use GitHub Actions for SBNNUE3 training.')"]
