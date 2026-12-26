@@ -21,6 +21,21 @@ import chess.polyglot
 SOURCE = "shadowbot4-selfplay"
 
 
+def apply_random_opening(board: chess.Board, rng: random.Random,
+                         min_plies: int = 4, max_plies: int = 12) -> list[chess.Move]:
+    """Apply a reproducible legal random opening; used by lightweight tests."""
+    if not 0 <= min_plies <= max_plies <= 40:
+        raise ValueError("opening plies must satisfy 0 <= min <= max <= 40")
+    moves = []
+    for _ in range(rng.randint(min_plies, max_plies)):
+        if board.is_game_over(claim_draw=True):
+            break
+        move = rng.choice(list(board.legal_moves))
+        board.push(move)
+        moves.append(move)
+    return moves
+
+
 def cp_white(engine: chess.engine.SimpleEngine, board: chess.Board, depth: int) -> int:
     info = engine.analyse(board, chess.engine.Limit(depth=depth))
     score = info["score"].pov(chess.WHITE).score(mate_score=12000)
@@ -214,8 +229,8 @@ def main() -> None:
     parser.add_argument("--mistake-multiplier", type=int, default=3)
     parser.add_argument("--mistake-threshold-cp", type=int, default=180)
     args = parser.parse_args()
-    if not 2 <= args.games <= 200:
-        parser.error("--games must be between 2 and 200")
+    if not 2 <= args.games <= 250:
+        parser.error("--games must be between 2 and 250")
     if not 1 <= args.depth <= 20 or not 10 <= args.max_plies <= 400:
         parser.error("depth must be 1..20 and max-plies 10..400")
     if not 0 <= args.opening_min_plies <= args.opening_max_plies <= 40:
