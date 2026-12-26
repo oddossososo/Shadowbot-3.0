@@ -66,6 +66,8 @@ private:
     std::array<std::array<std::array<int,64>,64>,2> history_{};
     std::array<std::array<sb::Move,64>,64> countermove_{};
     std::array<std::array<int,64>,64> continuation_{};
+    // Move-conditioned evaluation correction history (bounded, learned from quiet cutoffs).
+    std::array<std::array<std::array<int,64>,64>,2> correction_history_{};
     std::array<std::uint64_t,MAX_PLY> path_keys_{};
     std::array<bool,MAX_PLY> repetition_path_{};
     std::array<bool,MAX_PLY> path_capture_{};
