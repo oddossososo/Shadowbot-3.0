@@ -2,6 +2,9 @@ name: Shadowbot 4.0 SNN3 self-play training
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["SBNNUE3 PyTorch-to-C++ smoke test"]
+    types: [completed]
     inputs:
       selfplay_games:
         description: Number of Shadowbot self-play games
@@ -33,6 +36,7 @@ concurrency:
 
 jobs:
   train:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
