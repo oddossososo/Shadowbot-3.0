@@ -10,6 +10,7 @@ import argparse
 import json
 import random
 import tempfile
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -79,7 +80,8 @@ def apply_opening(board: chess.Board, reader, rng: random.Random,
 def _generate_single(engine_path: str, output: Path, games: int, depth: int,
                      max_plies: int, seed: int, book_zip: str,
                      opening_min_plies: int, opening_max_plies: int,
-                     mistake_multiplier: int, mistake_threshold_cp: int) -> None:
+                     mistake_multiplier: int, mistake_threshold_cp: int,
+                     move_timeout: float, game_timeout: float) -> None:
     rng = random.Random(seed)
     output.parent.mkdir(parents=True, exist_ok=True)
     failed = 0
@@ -87,7 +89,8 @@ def _generate_single(engine_path: str, output: Path, games: int, depth: int,
     with tempfile.TemporaryDirectory(prefix="shadowbot4-book-") as temp:
         reader = open_polyglot(book_zip, temp)
         try:
-            with chess.engine.SimpleEngine.popen_uci(engine_path, timeout=30) as engine:
+            with chess.engine.SimpleEngine.popen_uci(engine_path, timeout=move_timeout) as engine:
+                engine.timeout = move_timeout
                 options = {name.lower(): name for name in engine.options}
                 config = {}
                 if "threads" in options:
@@ -97,8 +100,9 @@ def _generate_single(engine_path: str, output: Path, games: int, depth: int,
                 if config:
                     engine.configure(config)
 
-                temp_output = output.with_suffix(output.suffix + ".tmp")
-                with temp_output.open("w", encoding="utf-8") as stream:
+                # Write each completed game directly and flush it. If a later game
+                # times out, earlier complete games remain recoverable on disk.
+                with output.open("w", encoding="utf-8") as stream:
                     for game_no in range(1, games + 1):
                         board = chess.Board()
                         apply_opening(board, reader, rng,
@@ -108,8 +112,11 @@ def _generate_single(engine_path: str, output: Path, games: int, depth: int,
                         # before each new game, preventing stale search state.
                         game_token = object()
                         positions = []
+                        game_started = time.monotonic()
                         try:
                             for _ in range(max_plies):
+                                if time.monotonic() - game_started > game_timeout:
+                                    raise TimeoutError(f"game exceeded {game_timeout:.0f}s limit")
                                 if board.is_game_over(claim_draw=True):
                                     break
                                 result = engine.play(
@@ -123,7 +130,7 @@ def _generate_single(engine_path: str, output: Path, games: int, depth: int,
                                       if score is not None else cp_white(engine, board, depth))
                                 positions.append({"fen": board.fen(), "cp": int(cp or 0)})
                                 board.push(result.move)
-                        except (chess.engine.EngineError, RuntimeError) as exc:
+                        except (chess.engine.EngineError, RuntimeError, TimeoutError) as exc:
                             failed += 1
                             raise RuntimeError(
                                 f"Pure self-play aborted on game {game_no}; "
@@ -164,7 +171,6 @@ def _generate_single(engine_path: str, output: Path, games: int, depth: int,
                     raise RuntimeError(
                         f"Only {completed} complete self-play games were generated"
                     )
-                temp_output.replace(output)
         finally:
             if reader is not None:
                 reader.close()
@@ -177,12 +183,13 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
              max_plies: int, seed: int, book_zip: str,
              opening_min_plies: int, opening_max_plies: int,
              workers: int = 1, mistake_multiplier: int = 3,
-             mistake_threshold_cp: int = 180) -> None:
+             mistake_threshold_cp: int = 180, move_timeout: float = 45.0,
+             game_timeout: float = 900.0) -> None:
     if workers == 1:
         return _generate_single(engine_path, output, games, depth, max_plies,
                                 seed, book_zip, opening_min_plies,
                                 opening_max_plies, mistake_multiplier,
-                                mistake_threshold_cp)
+                                mistake_threshold_cp, move_timeout, game_timeout)
     if games < workers * 2:
         raise ValueError("parallel generation requires at least two games per worker")
     counts = [games // workers + (1 if i < games % workers else 0)
@@ -195,7 +202,8 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
             futures = [pool.submit(
                 _generate_single, engine_path, parts[i], counts[i], depth,
                 max_plies, seed + i * 1000003, book_zip, opening_min_plies,
-                opening_max_plies, mistake_multiplier, mistake_threshold_cp
+                opening_max_plies, mistake_multiplier, mistake_threshold_cp,
+                move_timeout, game_timeout
             ) for i in range(workers)]
             for future in futures:
                 future.result()
@@ -221,8 +229,8 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
                         merged.write(json.dumps(row, separators=(",", ":")) + "\n")
         temp_output.replace(output)
     finally:
-        for part in parts:
-            part.unlink(missing_ok=True)
+        # Keep worker partial files after failure so completed games are not lost.
+        pass
     print(f"Parallel pure Shadowbot self-play complete: {games} games, {workers} workers", flush=True)
 
 
@@ -240,6 +248,8 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--mistake-multiplier", type=int, default=3)
     parser.add_argument("--mistake-threshold-cp", type=int, default=180)
+    parser.add_argument("--move-timeout", type=float, default=45.0)
+    parser.add_argument("--game-timeout", type=float, default=900.0)
     args = parser.parse_args()
     if not 2 <= args.games <= 250:
         parser.error("--games must be between 2 and 250")
@@ -249,6 +259,8 @@ def main() -> None:
         parser.error("opening plies must satisfy 0 <= min <= max <= 40")
     if not 1 <= args.workers <= 16 or args.games < args.workers * 2:
         parser.error("--workers must be 1..16 with at least two games per worker")
+    if args.move_timeout <= 0 or args.game_timeout <= 0:
+        parser.error("move/game timeouts must be positive")
     if not 1 <= args.mistake_multiplier <= 5 or not 50 <= args.mistake_threshold_cp <= 2000:
         parser.error("mistake mining multiplier must be 1..5 and threshold 50..2000 cp")
     generate(args.engine, Path(args.output), args.games, args.depth,
