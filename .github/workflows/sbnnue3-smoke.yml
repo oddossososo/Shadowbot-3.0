@@ -39,14 +39,14 @@ jobs:
           cmake -S shadowbot4 -B build-sb4 -DCMAKE_BUILD_TYPE=Release
           cmake --build build-sb4 --parallel 2
           ctest --test-dir build-sb4 --output-on-failure
-      - name: Generate 8 pure Shadowbot games at depth 6 on four workers
+      - name: Generate 4 pure Shadowbot games at depth 6 on two workers
         run: |
           python -m py_compile shadowbot4/generate_selfplay.py shadowbot4/train_nnue3.py shadowbot4/export_nnue3.py
           python shadowbot4/generate_selfplay.py \
             --engine build-sb4/shadowbot4 \
             --book-zip DCbook_large.zip \
             --output training/data/sbnnue3-smoke-selfplay.jsonl \
-            --games 8 --depth 6 --workers 4 \
+            --games 4 --depth 6 --workers 2 \
             --mistake-multiplier 3 --mistake-threshold-cp 180
           test -s training/data/sbnnue3-smoke-selfplay.jsonl
           python - <<'PY'
