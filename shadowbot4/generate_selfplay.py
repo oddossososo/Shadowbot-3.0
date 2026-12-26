@@ -218,7 +218,7 @@ def generate(engine_path: str, output: Path, games: int, depth: int,
                         # Assign validation by global game order, not per worker.
                         # This guarantees a validation split even in tiny 8-game smoke runs.
                         row["split"] = "validation" if game_order % 5 == 0 else "train"
-                        merged.write(json.dumps(row, separators=(",", ":")) + "\\n")
+                        merged.write(json.dumps(row, separators=(",", ":")) + "\n")
         temp_output.replace(output)
     finally:
         for part in parts:
