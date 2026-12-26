@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline trainer for the isolated SBNNUE3 32-bucket clipped-pair network."""
 from __future__ import annotations
-import argparse, json, math, os
+import argparse, json, math, os, time
 from pathlib import Path
 import numpy as np
 import chess
@@ -190,7 +190,7 @@ def _to_device(data, device):
 
 def train(train_data, valid_data, epochs, batch_size, seed, resume_checkpoint=None,
           replay_data=None, threads=0, device_name="auto", checkpoint_output=None,
-          patience=5, min_delta=0.001, metrics_path=None):
+          patience=5, min_delta=0.001, metrics_path=None, max_minutes=60):
     if torch is None:
         raise RuntimeError("PyTorch is required for SNN3 training; install torch")
     torch.manual_seed(seed)
@@ -242,6 +242,8 @@ def train(train_data, valid_data, epochs, batch_size, seed, resume_checkpoint=No
                 optimizer.load_state_dict(saved["optimizer"])
         print(f"Resumed SNN3 checkpoint: {checkpoint_path}", flush=True)
 
+    training_started = time.monotonic()
+    training_deadline = training_started + max_minutes * 60 if max_minutes > 0 else None
     best_state = None
     best_loss = float("inf")
     best_optimizer = None
@@ -321,6 +323,9 @@ def train(train_data, valid_data, epochs, batch_size, seed, resume_checkpoint=No
         if stale_epochs >= patience:
             print(f"early stopping after {epoch + 1} epochs; patience={patience}", flush=True)
             break
+        if training_deadline is not None and time.monotonic() >= training_deadline:
+            print(f"training time budget reached after {epoch + 1} complete epochs; checkpoint saved for resume", flush=True)
+            break
     if best_state is None:
         raise RuntimeError("No SNN3 checkpoint was produced")
     model.load_state_dict(best_state)
@@ -349,12 +354,13 @@ def main():
     ap.add_argument("--patience",type=int,default=5)
     ap.add_argument("--min-delta",type=float,default=0.001)
     ap.add_argument("--metrics",default="training/artifacts/sbnnue3-metrics.jsonl")
+    ap.add_argument("--max-minutes",type=float,default=60.0,help="Stop cleanly after an epoch once this training-time budget is reached; checkpoint is resumable")
     a=ap.parse_args()
-    if a.epochs<1 or a.batch_size<2 or a.patience<1 or a.min_delta<0: ap.error("invalid training options")
+    if a.epochs<1 or a.batch_size<2 or a.patience<1 or a.min_delta<0 or a.max_minutes<=0: ap.error("invalid training options")
     tr,va=load_dataset(a.dataset)
     replay=load_dataset(a.replay_dataset)[0] if a.replay_dataset else None
     print(f"Loaded SNN3 rows: train={len(tr[0])}, validation={len(va[0])}, replay={len(replay[0]) if replay else 0}",flush=True)
-    fb,fw,ow,bias=train(tr,va,a.epochs,a.batch_size,a.seed,a.resume_checkpoint,replay,a.threads,a.device,a.checkpoint_output,a.patience,a.min_delta,a.metrics)
+    fb,fw,ow,bias=train(tr,va,a.epochs,a.batch_size,a.seed,a.resume_checkpoint,replay,a.threads,a.device,a.checkpoint_output,a.patience,a.min_delta,a.metrics,a.max_minutes)
     out=Path(a.output); out.parent.mkdir(parents=True,exist_ok=True)
     np.savez(out,feature_bias=fb,feature_weights=fw,output_weights=ow,output_bias=np.asarray(bias,np.float32))
     print(f"Saved exporter-compatible float checkpoint: {out}",flush=True)
